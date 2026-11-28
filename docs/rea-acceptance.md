@@ -1,4 +1,4 @@
-> 历史验收记录；2026-11-15 起工具集合改为固定平台集合，当前行为见 rea-integration.md。以下旧数量不作为当前注册表。
+> 历史验收记录；2026-11-15 起工具集合改为固定平台集合，当前行为见 rea-integration.md。2026-11-28 已删除 Step 级 `requires`/`plugins` 声明机制，当前能力契约见 [capability-registry.md](specs/capability-registry.md)。以下旧数量和声明行为不作为当前注册表或执行契约。
 
 # REA 集成验收（2026-10-11，macOS ARM64）
 
@@ -81,7 +81,9 @@ ELF 约 **5.7 秒**；第二次普通函数查询在 REA 日志中约 **2–3 ms
   Radare2/Rizin 与 GDB/angr/Z3/Unicorn/Frida/pwntools 也保留。仅移除旧 Skill
   中重复的安装说明和基础工具命令，不删除有效 CTF reference 文件。
 
-## Step 级插件声明补充验收
+## Step 级插件声明补充验收（历史机制，已退役）
+
+> 以下保留当时的执行结果。当前实现已删除 Step 声明字段、校验和转发，不再按 Step 选择插件；DSH 的实际插件目录和生命周期保留。旧数据库 JSON 不做清洗，HTTP 对遗留请求字段沿用未知字段忽略行为，不新增兼容或拒绝路径。
 
 - `Step.plugins` 为可选字段；仅 `redtrace-reverse` 可选，省略不保存空数组。
   现有 Reason 创建/更新工具及 v2/兼容 HTTP API 共用校验；未知、重复或

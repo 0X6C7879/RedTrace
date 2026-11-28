@@ -51,9 +51,7 @@ export interface Goal extends NodeBase { kind: 'goal'; description: string; pare
 export interface Step extends NodeBase, LegionAssignment {
   kind: 'step'; description: string; goalId: string; sourceIds: string[]; dependsOn?: string[]; factIds: string[]
   status: StepStatus; priority: number; worker: string | null; executionProfile: 'direct' | 'isolated'
-  /** Legacy declarations; ignored by execution. */
-  requires?: string[]; attempts: number; endedAt: string | null; failure: string | null
-  plugins?: string[]
+  attempts: number; endedAt: string | null; failure: string | null
   scoutVerdict?: {difficulty:'easy'|'medium'|'hard'|'unclear';family?:string}
   bootstrap: boolean; deleted?: boolean; resultGoalId?: string; sourceGoalId?: string
   failureCount?: number; retryAfter?: number | null; circuitOpen?: boolean; runtimeMs?: number

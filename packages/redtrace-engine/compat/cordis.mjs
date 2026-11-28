@@ -299,7 +299,7 @@ export async function apply(ctx, options) {
           if (result.terminate) execution.concludeTurn?.()
           return result
         } }, platformToolOptions(engine, t.name, task.type))
-      const liveVerbs = !reporting && !planning ? verbTools(context, verbRuntime, step) : []
+      const liveVerbs = !reporting && !planning ? verbTools(context, verbRuntime) : []
       const resources = !reporting && !planning ? resourceTools(context,verbRuntime) : []
       let registrations=[],signature=''
       refreshLiveTools = () => {

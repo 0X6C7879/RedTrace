@@ -53,7 +53,7 @@ export async function inspectToolCatalog(ctx, engine, manager, runtime) {
         add(graphSchemas, role, tool => efficiencyToolAvailable(context, tool.name))
         if (role !== 'general') {
           add(resourceTools(context, verbs), role)
-          add(verbTools(context, verbs, step), role, tool => verbToolAvailable(verbs, tool.name))
+          add(verbTools(context, verbs), role, tool => verbToolAvailable(verbs, tool.name))
         }
         store.finishRun(run.id, 'cancelled')
       }

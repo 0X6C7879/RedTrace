@@ -331,17 +331,6 @@ export async function verbTask(runtime: VerbRuntime, taskId: string, projectId?:
   return { task_id: task.id, attempt_id: task.attempt_id, resource_id: task.resource_id, action: task.action, status: task.status, output: output ?? task.output_summary ?? null, result: JSON.parse(task.result_json || '{}'), result_ref: task.result_ref ?? null }
 }
 
-/** Available channels for a Step's declared verbs, for the launch prompt slice. */
-export function channelsFor(runtime: VerbRuntime, requires: readonly string[], limit = 8, projectId?: string) {
-  const requested = requires.length ? requires : verbIds
-  const kinds = [...new Set(requested.flatMap(verb => availableAdapters(runtime, verb).flatMap(adapter => adapter.kinds)))]
-  if (!kinds.length) return []
-  const rows = runtime.operations.store.db
-    .prepare(`SELECT id,kind,name,target,status,last_seen_at,metadata_json FROM shared_resources WHERE kind IN (${kinds.map(() => '?').join(',')}) AND status='available' ORDER BY last_seen_at DESC`)
-    .all(...kinds) as unknown as Array<ChannelRow & { status: string }>
-  return rows.filter(row => (projectId === undefined || runtime.operations.resource(row.id).project_id === projectId) && requested.some(verb => channelSupports(row, verb))).slice(0, limit).map(({ metadata_json: _metadata, name: _name, last_seen_at: _seen, ...row }) => row)
-}
-
 // ─── Agent tool factory ───────────────────────────────────────────────────────
 
 const toolName = (verb: string) => verb.replaceAll('.', '_')
@@ -372,7 +361,7 @@ const wrapDispatch = (runtime: VerbRuntime, context: TaskContext) => async (verb
 }
 
 /** Tools follow live adapter availability, never Reason declarations. */
-export function verbTools(context: TaskContext, runtime: VerbRuntime, _step?: Step): AgentTool[] {
+export function verbTools(context: TaskContext, runtime: VerbRuntime): AgentTool[] {
   const dispatch = wrapDispatch(runtime, context)
   return verbRegistry.filter(verb => !['remote.file.touch'].includes(verb.id)).filter(verb => verb.id === 'remote.task' || ADAPTERS.some(adapter => !adapter.stub && adapter.verbs.includes(verb.id)))
     .map(verb => verbTool(toolName(verb.id), verb.description, verb.parameters, async args => dispatch(verb.id, args as Record<string, unknown>)))

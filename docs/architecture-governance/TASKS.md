@@ -2,7 +2,7 @@
 
 ## Next
 
-- [x] Inventory direct Engine → DSH TypeScript imports; classify and guard the current source allowlist.
+- [x] Inventory direct Engine → DSH TypeScript imports; classify and guard the current two-module source allowlist (`roles.ts`, `tool-domains.ts`).
 - [x] Trace the principal DSH-to-Engine plugin, host lifecycle, native loading and dependency-resolution paths; keep the all-generated/dynamic graph explicitly out of scope until fully traced.
 - [x] Trace CLI bootstrap roots, generated Cordis profile rewriting, DSH build output, session-scoped module loading, native-addon consumers, and staged DSH update paths; record unresolved deployment-root/path coverage.
 - [x] Guard the confirmed Engine rule that implementation modules do not import the package composition root.
@@ -25,6 +25,7 @@
 - [x] Scan the resolvable Engine/compat/DSH source import graph, including literal dynamic imports and `require()` calls; no cycle was found.
 - [ ] Complete the runtime dependency graph for computed plugin loading, generated JavaScript, and native/vendor resolution before declaring cycle analysis complete.
 - [ ] Compare every literal/computed plugin path with actual build outputs and document supported launcher/runtime/source/code root combinations.
+- [x] Verify the host `redtrace-scheduler` static import, source-to-generated output, and injected Engine lifecycle; distinguish this path from loader-selected dynamic roots without claiming all runtime paths are covered.
 - [x] Review the oneliner-kinds listener lookup with its caller and align it with project resource ownership.
 - [x] Scope Operations audit-event and C2-event deletions to the requested project while preserving `_global` behavior.
 - [x] Cover the audit-delete project boundary and `_global` exception in the existing HTTP contract test.
@@ -43,3 +44,4 @@
 - [x] Remove settings' legacy configuration snapshot conversion and `/runtime/config` supplement; use `Configuration.snapshot()` directly while retaining independent editable drafts.
 - [x] Make raw model numeric fields optional to match accepted YAML input; keep resolved runtime model values required.
 - [x] Remove repeated numeric defaults from the Provider UI request; let the existing Provider API materialize omitted values.
+- [x] Delete retired per-Step `requires`/`plugins` declarations across Engine and DSH, remove their dead helpers/parameters and Engine catalog dependency, and mark historical declaration acceptance as retired.

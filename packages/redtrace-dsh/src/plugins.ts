@@ -534,7 +534,7 @@ export class PluginManager {
       && !(this.manifest.disabled ?? []).includes(id) && this.statuses.get(id) !== 'error'
   }
 
-  availableForTask(id: string, _legacyPlugins: readonly string[] = []): boolean {
+  availableForTask(id: string): boolean {
     return TASK_PLUGINS.some(p => p.id === id)
       ? this.running(id) && this.taskPluginAllowed(id) : this.running(id)
   }

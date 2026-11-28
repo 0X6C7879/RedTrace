@@ -8,7 +8,7 @@ const sourceRoot = path.resolve(import.meta.dirname, '../src')
 const packageRoot = path.join(sourceRoot, 'index')
 const dshRoot = path.resolve(sourceRoot, '../../redtrace-dsh')
 const dshSourceRoot = path.join(dshRoot, 'src')
-const sharedDshSources = new Set(['roles.ts', 'task-plugins.ts', 'tool-domains.ts'].map(file => path.join(dshSourceRoot, file)))
+const sharedDshSources = new Set(['roles.ts', 'tool-domains.ts'].map(file => path.join(dshSourceRoot, file)))
 const sourceFiles = (directory: string): string[] => readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
   const filename = path.join(directory, entry.name)
   return entry.isDirectory() ? sourceFiles(filename) : filename.endsWith('.ts') ? [filename] : []
