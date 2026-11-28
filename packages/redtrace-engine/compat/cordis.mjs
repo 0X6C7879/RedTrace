@@ -1,7 +1,7 @@
 import { domainTools, originalTool, rewriteToolNames } from '../../redtrace-dsh/lib/tool-domains.js'
 import { toolAllowed } from '../src/console-api.ts'
 import { executionRole, coordinatorRole, isReportStep } from '../../redtrace-dsh/lib/roles.js'
-import { runtimeCatalog, mountToolSettings, mountMcpRoleTools, platformToolOptions, mountSystemLogs } from './console.mjs'
+import { runtimeCatalog, mountToolSettings, mountMcpRoleTools, platformToolEnabled, mountSystemLogs } from './console.mjs'
 import { inspectToolCatalog } from './tool-catalog.mjs'
 import { mountLegionContext } from './legion-context.mjs'
 import { Type } from 'typebox'
@@ -140,7 +140,7 @@ export async function apply(ctx, options) {
   const verbRuntime = { operations: engine.operations, isAdapterAvailable: pluginId => manager.running(pluginId) }
   // The engine handler serves the Web UI and the whole API; the Cordis web
   // server only owns the plugin-manager routes and falls through to it.
-  ctx.effect(() => ctx.webServer.registerFallback(engine.handler))
+  ctx.effect(() => ctx.webServer.registerFallback({ handler: engine.handler, auth: 'anonymous' }))
   let profileRevision = '', profileSignature = '', watcher, mcpWatcher
   let refreshPending = Promise.resolve()
   const refresh = () => refreshPending = refreshPending.catch(() => {}).then(refreshProfiles)
@@ -181,7 +181,7 @@ export async function apply(ctx, options) {
   try {
     await manager.boot(); registerPluginRoutes(ctx, manager)
     await mountSystemLogs(ctx, engine)
-    mountToolSettings(ctx, engine)
+    await mountToolSettings(ctx, engine)
     closeGlobalChat = mountGlobalChat(ctx,engine,refresh)
     commanderController = createCommanderController(ctx, engine,mode=>!!state()?.presets.has(coordinatorRole(mode??'benchmark')))
     engine.commanderController=commanderController
@@ -235,15 +235,15 @@ export async function apply(ctx, options) {
     const { sessionDir } = await load('vendor/deepseek-harness/packages/spill/spill-local/lib/index.js')
     const ownSpillRead = executionEvidenceReadGuard(sessionDir(path.join(runtime.sessionRoot, 'spill'), run.id), cwd)
     const setup = async scoped => {
-      let refreshMcp=()=>{}
+      let refreshMcp=()=>{}, refreshExecutionTools=async()=>{}
       if (!reporting && !planning) {
         // Skills mount DSH-natively from the project root skills catalog; the
         // agent discovers and loads them through the skill tool on demand.
         scoped = await mountExecutionTools(scoped, { task, cwd, sessionRoot: runtime.sessionRoot, skillsDir: runtime.skillsDir, toolsDir: path.join(repoRoot, 'tools'), available: id => manager.availableForTask(id),
-          toolEnabled: name => platformToolOptions(engine, name, task.type).when(),
-          onRefresh: refresh => sessionRefresh.set(run.id, async () => { await refresh(); refreshMcp(); refreshLiveTools() }) })
+          toolEnabled: name => platformToolEnabled(engine, name, task.type),
+          onRefresh: refresh => { refreshExecutionTools=refresh } })
       }
-      if (!reporting && !planning) refreshMcp=mountMcpRoleTools(scoped,ctx,engine,task.type)
+      if (!reporting && !planning) refreshMcp=mountMcpRoleTools(scoped,ctx)
       if (reporting || planning) scoped.tools.restrict({ allow: planning ? ['read'] : [] })
       if (planning) scoped.tools.guard(ownSpillRead)
       if (!reporting) {
@@ -273,7 +273,7 @@ export async function apply(ctx, options) {
           if (result.isError) throw new HarnessError(result.content.filter(block => block.type === 'text').map(block => block.text).join('\n'), result.details?.context?.code ?? 'REDTRACE_TOOL_ERROR')
           if (result.terminate) execution.concludeTurn?.()
           return result
-        } }, platformToolOptions(engine, t.name, task.type))
+        } })
       const liveVerbs = !reporting && !planning ? verbTools(context, verbRuntime) : []
       const resources = !reporting && !planning ? resourceTools(context,verbRuntime) : []
       let registrations=[],signature=''
@@ -293,7 +293,8 @@ export async function apply(ctx, options) {
         }}))
         signature=key
       }
-      scoped.on('agent/request', (_request, next) => { refreshLiveTools(); return next() })
+      scoped.on('session/event', (_session, event) => { if(event.type==='step/end')refreshLiveTools() })
+      sessionRefresh.set(run.id, async () => { await refreshExecutionTools(); refreshMcp(); refreshLiveTools() })
       refreshLiveTools()
       scoped.tools.guard(exec => !verbToolAvailable(verbRuntime, exec.name) ? 'Capability adapter is disabled' : undefined)
     }
@@ -309,6 +310,7 @@ export async function apply(ctx, options) {
     let cursor = store.run(run.id).deliveredGraphCursor ?? 0
     const steer = projectId => {
       if (projectId !== run.projectId || finished || concludeOnly || signal.aborted || !handle) return
+      refreshLiveTools()
       if(planning||reporting)return
       const update = graphUpdate(store, projectId, cursor, run.stepId, run.id, manager.running('redtrace-critical-events'))
       queueGraphNotice(handle.agent, update, message)

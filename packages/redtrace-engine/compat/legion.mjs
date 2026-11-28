@@ -2,7 +2,7 @@ import { recoverableModelFailure, modelRecoveryDelay, recoveryWorker } from '../
 import { generalPlanningContext } from '../src/runner.ts'
 import { domainTools } from '../../redtrace-dsh/lib/tool-domains.js'
 import { coordinatorRole } from '../../redtrace-dsh/lib/roles.js'
-import { platformToolOptions } from './console.mjs'
+import { platformToolEnabled } from './console.mjs'
 // Adapted from sapper-v2 7b75e6f docker/commander/{SKILL.md §§2,4.6,5, watchdog.sh}; native DSH replaces tmux.
 import { accumulateUsage, eventProjection } from '../../redtrace-dsh/lib/audit.js'
 import { chatSlots, conversationWorkers, conversationWorker, configuredConversationModels } from '../src/chat.ts'
@@ -135,8 +135,8 @@ export async function runCommander(ctx, engine, worker, signal, projectId) {
         scoped.tools.restrict({allow:[]})
         scoped.systemPrompt.section({name:'redtrace:planning-capacity',order:1,text:()=>{const current=configuration.resolvedSnapshot().config;return '当前规划容量：'+JSON.stringify(periodic?{...legion.questionCapacity(current.maxBenchmarkTasks??null),maxSteps:current.maxSteps}:store.planningCapacity(projectId,current.maxSteps))}})
         scoped.systemPrompt.section({name:'redtrace:commander',order:0,text:()=>legionMission(role,store.project(projectId).mode)+'\n分配 Project='+projectId+(periodic?'\n用户任务：'+JSON.stringify({scope:store.scopeFact(projectId).description,objective:store.project(projectId).objective}):'；读 FGS 增量/相关节点，按需查 Worker。')})
-        let domainRegistrations=[],domainRevision=''
-        const refreshDomains=()=>{const revision=configuration.resolvedSnapshot().revision;if(revision===domainRevision)return;for(const dispose of domainRegistrations)dispose();domainRegistrations=domainTools(originalTools,name=>platformToolOptions(engine,name,role).when()).map(tool=>scoped.tools.register({redtrace:true,name:tool.name,description:tool.description,parameters:JSON.parse(JSON.stringify(tool.parameters)),
+        let domainRegistrations=[],domainSettings=''
+        const refreshDomains=()=>{const settings=JSON.stringify(configuration.resolvedSnapshot().raw.tool_settings);if(settings===domainSettings)return;for(const dispose of domainRegistrations)dispose();domainRegistrations=domainTools(originalTools,name=>platformToolEnabled(engine,name,role)).map(tool=>scoped.tools.register({redtrace:true,name:tool.name,description:tool.description,parameters:JSON.parse(JSON.stringify(tool.parameters)),
           output:{schema:{type:'object',additionalProperties:true},render:(_args,value)=>value.content},
           async execute(args,execution){
             if(resident.cycle.finished||resident.cycle.signal.aborted)throw new Error('Commander has stopped')
@@ -144,8 +144,11 @@ export async function runCommander(ctx, engine, worker, signal, projectId) {
             const result=await tool.execute(execution.callId??'',args,execution.signal)
             if(result.terminate)execution.concludeTurn?.()
             return result
-          }},platformToolOptions(engine,tool.name,role)));domainRevision=revision}
-        scoped.on('agent/request',(_request,next)=>{refreshDomains();return next()});refreshDomains()
+          }}));domainSettings=settings}
+        scoped.on('session/event',(_session,event)=>{if(event.type==='step/end')refreshDomains()})
+        resident.refreshDomains=refreshDomains
+        engine.sessionRefresh?.set(campaign.sessionId,refreshDomains)
+        refreshDomains()
       }
       handle=await activateAgent(ctx.get('agents'),SessionId(campaign.sessionId),cwd,{agentOptions:{provider:worker.provider,model:worker.model,...(effort?{reasoningEffort:effort}:{})},setup},resume)
       resident.handle=handle;residents?.set(projectId,resident);legion.saveCampaign({...legion.campaign(),hasSession:true})
@@ -156,6 +159,7 @@ export async function runCommander(ctx, engine, worker, signal, projectId) {
       ? {patrol:true,...(freshActivation?{instruction:'仅首次恢复调度 STATE，再读 Board/未处理增量；丢弃旧攻击计划，保留归属/未完用户指令。',state:legion.commanderState(),...(campaign.stateScope==='scheduling'&&campaign.nativeCompactionSummary?{nativeSummary:campaign.nativeCompactionSummary}:{})}:{}),...(inbox.length?{messages:inbox}:{}),cursor:campaign.cursors[projectId]?.acknowledged??0}
       : {...generalPlanningContext(store,projectId,resume),...(!resume&&campaign.nativeCompactionSummary?{nativeSummary:campaign.nativeCompactionSummary}:{})}
     if(periodic){let state=legion.commanderState();try{const saved=JSON.parse(state);if(saved.source==='commander-checkpoint')state=saved.notes}catch{}checkpointCommanderPatrol(handle.agent,{instruction:'按当前 Board/未处理增量继续调度；旧巡检工具记录/战术 STATE 留审计，不重复注入。',state,instructions:legion.messages(projectId,'commander').filter(m=>['human','user','chief','global-assistant'].includes(m.sender)&&(m.eventId?m.eventId>(campaign.cursors[projectId]?.acknowledged??0):m.status!=='admitted')).map(m=>({id:m.id,content:m.content,attachments:m.attachments,createdAt:m.createdAt})),board:legion.boardSummary().lines,cursor:campaign.cursors[projectId]?.acknowledged??0},message,pendingCalls)}
+    resident.refreshDomains()
     handle.agent.followup(message(JSON.stringify(payload),{redtraceLegionMessages:inbox.map(m=>m.id)},inbox.flatMap(m=>m.attachments??[])))
     if(!periodic)mailbox=attachLegionMailbox(ctx,legion,{projectId,actor:'commander',sessionId:campaign.sessionId,agent:handle.agent,message,closing:()=>cycle.finished||signal.aborted})
     await handle.agent.whenIdle()

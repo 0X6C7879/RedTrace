@@ -60,10 +60,10 @@
       "path": "./packages/core/system-prompt/tsconfig.json"
     },
     {
-      "path": "./packages/core/tool-executor-native/tsconfig.json"
+      "path": "./packages/core/tool-registry-native/tsconfig.json"
     },
     {
-      "path": "./packages/core/tool-executor-ptc/tsconfig.json"
+      "path": "./packages/core/tool-registry-ptc/tsconfig.json"
     },
     {
       "path": "./packages/core/tools/tsconfig.json"
@@ -148,6 +148,9 @@
     },
     {
       "path": "./packages/mcp/mcp-resources/tsconfig.json"
+    },
+    {
+      "path": "./packages/preset/agent-preset-registry/tsconfig.json"
     },
     {
       "path": "./packages/ptc-runtime/ptc-runtime/tsconfig.json"

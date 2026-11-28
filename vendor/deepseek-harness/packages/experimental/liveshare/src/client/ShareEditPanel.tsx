@@ -7,8 +7,8 @@
 
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { CreatedShare } from '../share-api-types.ts'
 import type { NS } from './locales.ts'
@@ -128,7 +128,7 @@ export function useShareEdit({
   /** The share whose stored record this dialog edits; nothing until the host lists one. */
   const [editableShare, setEditableShare] = useState<string>()
   /** The same share, readable from the polling closure without re-subscribing it on every adoption. */
-  const permissionShare = useRef<string>()
+  const permissionShare = useRef<string>(undefined)
   /** Whether the owner holds unsaved picks, readable from that same closure. */
   const unsaved = useRef(false)
 
@@ -204,29 +204,33 @@ export function useShareEdit({
   useEffect(() => {
     let cancelled = false
     const load = async (): Promise<void> => {
+      let listed
       try {
-        const listed = await shares.list()
-        if (cancelled || !listed.ok) return
-        const existing = listed.value.shares.find(share =>
-          share.sessionId === sessionId || share.sessionIds.includes(sessionId))
-        if (existing !== undefined) {
-          onLink(existing.link)
-          setConfirmedAccess(readAccess(existing.access))
-          // The editable record belongs to one share: the first sight of that share adopts it, and
-          // every later poll leaves the owner's own unsaved picks alone.
-          if (permissionShare.current !== existing.shareId) {
-            setSaveNotice('')
-            setSaveError('')
-            adoptShare(existing)
-          /* v8 ignore start -- polling adoption is covered by the first-adoption path. */
-          } else if (!unsaved.current) {
-            // The owner holds nothing unconfirmed, so this panel follows the host's record: a change
-            // made in Share management shows here instead of two panels stating different values.
-            adoptShare(existing)
-          }
-          /* v8 ignore stop */
+        listed = await shares.list()
+      } catch (_pollFailed) {
+        // The dialog keeps the last known list when polling fails.
+        return
+      }
+      if (cancelled || !listed.ok) return
+      const existing = listed.value.shares.find(share =>
+        share.sessionId === sessionId || share.sessionIds.includes(sessionId))
+      if (existing !== undefined) {
+        onLink(existing.link)
+        setConfirmedAccess(readAccess(existing.access))
+        // The editable record belongs to one share: the first sight of that share adopts it, and
+        // every later poll leaves the owner's own unsaved picks alone.
+        if (permissionShare.current !== existing.shareId) {
+          setSaveNotice('')
+          setSaveError('')
+          adoptShare(existing)
+        /* v8 ignore start -- polling adoption is covered by the first-adoption path. */
+        } else if (!unsaved.current) {
+          // The owner holds nothing unconfirmed, so this panel follows the host's record: a change
+          // made in Share management shows here instead of two panels stating different values.
+          adoptShare(existing)
         }
-      } catch { /* The dialog keeps the last known list when polling fails. */ }
+        /* v8 ignore stop */
+      }
     }
     void load()
     const timer = setInterval(() => { void load() }, 3000)
@@ -241,10 +245,14 @@ export function useShareEdit({
   useEffect(() => {
     let cancelled = false
     const load = async (): Promise<void> => {
+      let offeredNow
       try {
-        const offeredNow = await shares.capabilities()
-        if (!cancelled && offeredNow.ok) setOffered(readOfferedPlugins(offeredNow.value.capabilities))
-      } catch { /* A host that cannot answer offers nothing; the section stays hidden. */ }
+        offeredNow = await shares.capabilities()
+      } catch (_hostUnanswered) {
+        // A host that cannot answer offers nothing; the section stays hidden.
+        return
+      }
+      if (!cancelled && offeredNow.ok) setOffered(readOfferedPlugins(offeredNow.value.capabilities))
     }
     void load()
     return () => { cancelled = true }

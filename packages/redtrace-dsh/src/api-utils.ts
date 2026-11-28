@@ -29,13 +29,13 @@ export interface ToolDefinition {
 }
 
 export interface ToolContext {
-  readonly tools: { register(definition: ToolDefinition & { redtrace: true }, options?: { when: () => boolean }): void }
+  readonly tools: { register(definition: ToolDefinition & { redtrace: true }): void }
   [key: string]: unknown
 }
 
 export const text = { type: 'string' } as const
 
-export function register(ctx: ToolContext, definition: Omit<ToolDefinition, 'output'>, enabled?: (name: string) => boolean): void {
+export function register(ctx: ToolContext, definition: Omit<ToolDefinition, 'output'>): void {
   ctx.tools.register({
     ...definition,
     redtrace: true,
@@ -43,7 +43,7 @@ export function register(ctx: ToolContext, definition: Omit<ToolDefinition, 'out
       schema: { type: 'object', additionalProperties: true },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
     },
-  }, enabled ? { when: () => enabled(definition.name) } : undefined)
+  })
 }
 
 function runtimeValue(name: string): string {
@@ -121,5 +121,5 @@ export function registerDomain(ctx:ToolContext, definitions:Omit<ToolDefinition,
     if(errors.length)throw new Error(errors.join('; '))
     return definition.execute(args,execution)
   }}))
-  for(const tool of domainTools(actions,enabled))register(ctx,tool,enabled)
+  for(const tool of domainTools(actions,enabled))register(ctx,tool)
 }

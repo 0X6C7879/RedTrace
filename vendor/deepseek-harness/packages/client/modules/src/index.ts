@@ -39,19 +39,35 @@ import { Service } from '@deepseek-ai/cordis'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Entry } from '@deepseek-ai/cordis-plugin-loader'
 import type { IndexInjection } from '@deepseek-ai/dsh-host-webserver'
+import type { Principal } from '@deepseek-ai/dsh-typert-protocol'
 import { PACKAGE_ASSET_SEGMENT, packageAssetMediaType } from './assets.ts'
-import { exactPackageSpecifier, parseDshClient, stripClientSuffix } from './client/manifest.ts'
-import type { WebBootBatch, WebBootBatchPhase, WebBootEntry, WebBootGraph, WebBootRelease } from './client/manifest.ts'
+import { CLIENT_CHUNK_FILE } from './chunks.ts'
+import { exactPackageSpecifier, parseClientIsolation, parseDshClient, stripClientSuffix } from './client/manifest.ts'
+import { SyncedConfigPublisher } from './config-sync.ts'
+import type {
+  ClientIsolation, ClientIsolationFlags, WebBootBatch, WebBootBatchPhase, WebBootEntry, WebBootGraph, WebBootRelease,
+} from './client/manifest.ts'
 
 export { stripClientSuffix } from './client/manifest.ts'
 export type {
-  BootManifest, BootModuleRow, BootPluginRow, WebBootBatch, WebBootBatchPhase, WebBootEntry, WebBootGraph, WebBootRelease,
+  BootManifest, BootModuleRow, BootPluginRow, ClientIsolation, WebBootBatch, WebBootBatchPhase, WebBootEntry, WebBootGraph, WebBootRelease,
 } from './client/manifest.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
     /** The web plugin table (provided by the client-modules node half). */
     clientModules: ClientModuleRegistry
+  }
+}
+
+declare module '@deepseek-ai/cordis-plugin-loader' {
+  interface EntryOptions {
+    /**
+     * Test this Client package with script isolation in an iframe (`script`), scoped stylesheets (`style`),
+     * or both (`scriptandstyle`). Omission or null requests neither. Unknown modes and script isolation of
+     * a stage-one (`immediately`) row fail composition. Loaded module records retain their package’s stylesheet choice.
+     */
+    __unstable_enable_client_isolation?: ClientIsolation | null
   }
 }
 
@@ -91,6 +107,9 @@ interface ResolvedPkgMeta {
 interface ClientPackageSource extends ResolvedPkgMeta {
   /** Loader specifier from the active row. */
   loaderName: string
+  /** Validated Loader spelling published in the boot graph. */
+  isolationMode: ClientIsolation | undefined
+  isolation: ClientIsolationFlags
   /** Resolution base of the config tree that owns the row. */
   baseUrl: string
   /** Stable source identity and contribution key. */
@@ -141,6 +160,7 @@ class ClientPackageCompositionError extends AggregateError {
 /** One composed table row: the wire entry plus the resolved package metadata behind it. */
 interface WebPluginRecord {
   entry: WebBootEntry
+  isolation: ClientIsolationFlags
   /** Loader specifier whose active row contributes this browser module. */
   loaderName: string
   /** Loader resolution input that selected this package instance. */
@@ -197,8 +217,6 @@ const COMBO_REVISION_PLACEHOLDER = '0'.repeat(HASH_REVISION_LENGTH)
 const SOURCE_MAP_TRAILER = /(?:\r?\n)?\/\/# sourceMappingURL=[^\r\n]*(?:\r?\n)?$/
 /** Debugger source name appended to page bundles in the WebWorker image. */
 const SOURCE_URL_TRAILER = /(?:\r?\n)?\/\/# sourceURL=([^\r\n]+)(?:\r?\n)?$/
-/** Published package-local client chunk names accepted by the on-demand route. */
-const CLIENT_CHUNK = /^client\.[A-Za-z0-9][A-Za-z0-9._-]*\.js$/
 
 /** Resolve `exports["./client"]` to a relative path, accepting the string and one-level conditional forms. */
 function clientExportOf(pkgName: string, exportsField: unknown): string | undefined {
@@ -469,7 +487,7 @@ function buildComboSourceMap(
     if (sourceMap !== undefined) {
       try {
         section = comboSectionMap(resource, sourceMap)
-      } catch {
+      } catch (_malformedSourceMap) {
         // An invalid authored source URL is a malformed map, so the generated
         // bundle remains debuggable through the same identity fallback.
       }
@@ -527,7 +545,7 @@ function buildBatch(
 }
 
 /** Graph row for one bundle rev (the reference carries the rev as its cache-busting query). */
-function graphRow(id: string, rev: string, fields: WebBootRowFields): WebBootEntry {
+function graphRow(id: string, rev: string, fields: WebBootRowFields, isolation: ClientIsolation | undefined): WebBootEntry {
   return {
     id,
     url: comboReference([id], rev),
@@ -535,6 +553,7 @@ function graphRow(id: string, rev: string, fields: WebBootRowFields): WebBootEnt
     ...(fields.inject !== undefined ? { inject: fields.inject } : {}),
     ...(fields.immediately ? { immediately: true } : {}),
     ...(fields.external.length > 0 ? { external: fields.external } : {}),
+    ...(isolation === undefined ? {} : { isolation }),
   }
 }
 
@@ -662,6 +681,7 @@ export class ClientModuleRegistry extends Service {
   private previousBatchResponses = new Map<string, LazyResponse>()
   private flushQueued = false
   private composed: WebBootGraph
+  private readonly syncedConfig: SyncedConfigPublisher
 
   /**
    * Build the service: subscribe, seed, and run the activation flush.
@@ -692,7 +712,14 @@ export class ClientModuleRegistry extends Service {
     // Activation pass: the initial scan IS the incremental path over the
     // current entries, flushed synchronously (nothing async between subscribe,
     // seed, and flush).
-    for (const entry of ctx.loader.entries()) this.dirty.add(entry.options.name)
+    const entries = [...ctx.loader.entries()]
+    for (const entry of entries) this.dirty.add(entry.options.name)
+    this.syncedConfig = new SyncedConfigPublisher(ctx, entries, () => {
+      // Only rows and rev change: the batch artifacts and the prior batch generation stay.
+      const rows = this.syncedConfig.apply(this.composed.entries, this.table)
+      this.composed = { ...this.composed, entries: rows, rev: shortHash(JSON.stringify({ entries: rows, batches: this.composed.batches })) }
+      this.notifyGraphChanged()
+    })
     this.composed = this.compose()
     const failures: Error[] = []
     this.flush(err => failures.push(err))
@@ -702,22 +729,32 @@ export class ClientModuleRegistry extends Service {
 
     const registerWebCarrier = (webCtx: Context): void => {
       webCtx.effect(
-        () => webCtx.webServer.register({ kind: 'prefix', path: PLUGIN_ROUTE, resource: request => this.fetchBundle(request) }),
+        () => webCtx.webServer.register({ kind: 'prefix', path: PLUGIN_ROUTE, auth: 'anonymous', resource: request => this.fetchBundle(request) }),
         'client-modules: bundle route',
       )
     }
     ctx.inject(['webServer'], registerWebCarrier)
-    ctx.on('webserver/index-inject', (table) => {
-      table.push(...bootInjections(this.composed))
+    ctx.on('webserver/index-inject', (table, peer) => {
+      table.push(...bootInjections(this.graphFor(peer.principal)))
     })
   }
 
   /**
-   * Current composed entry graph (stable object between changes).
-   * @returns the graph served as `window.__DSH_BOOT__`.
+   * Current composed entry graph (stable object between changes), carrying the configured synced values.
+   * @returns the graph served as the owner's `window.__DSH_BOOT__`.
    */
   graph(): WebBootGraph {
     return this.composed
+  }
+
+  /**
+   * The current graph as one Peer may see it: the owner receives the configured synced values, and every other Peer
+   * receives each row's schema defaults in their place.
+   * @param principal - the Peer's principal; undefined for the owner or an in-process caller.
+   * @returns the graph served to that Peer at first render and in plugin-events frames.
+   */
+  graphFor(principal: Principal | undefined): WebBootGraph {
+    return this.syncedConfig.graphFor(this.composed, principal)
   }
 
   /**
@@ -780,7 +817,7 @@ export class ClientModuleRegistry extends Service {
     if (rev === record.entry.rev) return rev
     const bundle = readFileSync(record.meta.clientPath)
     record.baseline = baseline
-    record.entry = graphRow(id, rev, record.meta)
+    record.entry = { ...record.entry, rev, url: comboReference([id], rev) }
     record.bundle = bundle
     this.composed = this.compose()
     for (const notify of this.rebuildListeners) {
@@ -808,8 +845,10 @@ export class ClientModuleRegistry extends Service {
   }
 
   /**
-   * Fires after any flush that recomposed the graph (row added/removed, or a
-   * rebuilt rev change). Pull model: listeners re-read {@link graph}.
+   * Fires after the graph's rows or rev change: a flush that recomposed the
+   * graph (row added/removed, or a rebuilt rev change), or a republication of
+   * synced configuration alone, which leaves the batch artifacts unchanged.
+   * Pull model: listeners re-read {@link graph}.
    * @param listener - notified with no payload.
    * @returns the unsubscriber.
    */
@@ -824,10 +863,10 @@ export class ClientModuleRegistry extends Service {
       .map(id => this.table.get(id))
       .filter((record): record is WebPluginRecord => record !== undefined)
     const bootstrapIds = new Set(bootstrap.map(record => record.entry.id))
+    // A script-isolated row executes in its own Realm, never inside a Main Realm batch.
     const application = entries
-      .filter(entry => !bootstrapIds.has(entry.id))
       .map(entry => this.table.get(entry.id))
-      .filter((record): record is WebPluginRecord => record !== undefined)
+      .filter((record): record is WebPluginRecord => record !== undefined && !bootstrapIds.has(record.entry.id) && !record.isolation.script)
     const artifacts: BatchArtifact[] = []
     for (const records of partitionComboRecords(bootstrap)) {
       artifacts.push(buildBatch('bootstrap', records, this.readSourceMap))
@@ -868,10 +907,11 @@ export class ClientModuleRegistry extends Service {
     this.batchResponses = batchResponses
     this.responses = responses
     const batches = artifacts.map(artifact => artifact.descriptor)
+    const rows = this.syncedConfig.apply(entries, this.table)
     return {
-      rev: shortHash(JSON.stringify({ entries, batches })),
+      rev: shortHash(JSON.stringify({ entries: rows, batches })),
       release: this.release,
-      entries,
+      entries: rows,
       batches,
     }
   }
@@ -974,14 +1014,15 @@ export class ClientModuleRegistry extends Service {
     while (true) {
       const candidate = join(dir, 'package.json')
       if (existsSync(candidate)) {
+        let name: unknown
         try {
-          const name = (JSON.parse(readFileSync(candidate, 'utf8')) as { name?: unknown }).name
-          if (typeof name === 'string' && (expectedPackageName === undefined || name === expectedPackageName)) {
-            return { path: candidate, packageName: name }
-          }
-        } catch {
+          name = (JSON.parse(readFileSync(candidate, 'utf8')) as { name?: unknown }).name
+        } catch (_unreadableManifest) {
           // An unreadable or malformed intermediate manifest cannot own the
           // module; keep walking toward the declaring package root.
+        }
+        if (typeof name === 'string' && (expectedPackageName === undefined || name === expectedPackageName)) {
+          return { path: candidate, packageName: name }
         }
       }
       const parent = dirname(dir)
@@ -1077,7 +1118,16 @@ export class ClientModuleRegistry extends Service {
     }
     const resolved = this.resolveMeta(loaderName, baseUrl)
     if (resolved === null) return undefined
-    return { ...resolved, loaderName, baseUrl, sourceKey: this.sourceKey(loaderName, baseUrl) }
+    const isolationMode = entry.options.__unstable_enable_client_isolation ?? undefined
+    const isolation = parseClientIsolation(
+      `loader entry ${JSON.stringify(entry.options.id)} (${resolved.packageName})`,
+      '__unstable_enable_client_isolation',
+      isolationMode,
+    )
+    if (isolation.script && resolved.meta.immediately) {
+      throw new Error(`client-modules: ${resolved.packageName} is a stage-one (immediately) row and cannot isolate its scripts`)
+    }
+    return { ...resolved, loaderName, isolationMode, isolation, baseUrl, sourceKey: this.sourceKey(loaderName, baseUrl) }
   }
 
   private reconcilePackage(packageName: string): boolean {
@@ -1098,7 +1148,7 @@ export class ClientModuleRegistry extends Service {
     const { clientPath } = source.meta
     // Startup and HMR share revisions so unchanged artifacts survive a server restart.
     const baseline = this.readClientBundle(packageName, clientPath, () => this.captureArtifactBaseline(clientPath))
-    const entry = graphRow(packageName, artifactRevision(baseline), source.meta)
+    const entry = graphRow(packageName, artifactRevision(baseline), source.meta, source.isolationMode)
     const current = this.table.get(packageName)
     // A restart that finds the same manifest and bundle metadata leaves the published graph as it is, unread.
     const unchanged = current?.sourceKey === source.sourceKey
@@ -1106,6 +1156,7 @@ export class ClientModuleRegistry extends Service {
     if (unchanged) return false
     this.table.set(packageName, {
       entry,
+      isolation: source.isolation,
       loaderName: source.loaderName,
       sourceKey: source.sourceKey,
       meta: source.meta,
@@ -1174,7 +1225,7 @@ export class ClientModuleRegistry extends Service {
       const fileName = sourceMap ? requested.slice(0, -'.map'.length) : requested
       // The Node Client entry and its split chunks share this directory but
       // must never be served as browser factory scripts.
-      if (!CLIENT_CHUNK.test(fileName) || fileName === 'client.node.js' || fileName.startsWith('client.node.')) return undefined
+      if (!CLIENT_CHUNK_FILE.test(fileName) || fileName === 'client.node.js' || fileName.startsWith('client.node.')) return undefined
       if (resourceUrl !== chunkUrl(record.entry.id, fileName, record.entry.rev, sourceMap)) return undefined
       return { record, fileName, sourceMap, resourceUrl }
     }
@@ -1288,7 +1339,7 @@ export class ClientModuleRegistry extends Service {
       }
     }
     // Anything else under /plugins (including unadvertised combinations and
-    // /plugins/events when the HMR row is absent) is an unknown resource.
+    // an unknown path) is an unknown resource.
     return { status: 404 }
   }
 

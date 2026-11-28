@@ -34,8 +34,8 @@ export type { StepUpdate } from './store.ts'
 export type { TaskContext, RunTask } from './scheduler.ts'
 
 export async function createEngine(options: { root: string; database?: string; configuration?: string; runTask?: RunTask; selectWorker?: SelectWorker; autoStart?: boolean; probeModel?: ProbeModel; runtimeCatalog?: (namesOnly?: boolean) => RuntimeCatalog | Promise<RuntimeCatalog>; commanderEvents?: (offset:number,limit:number,signal:AbortSignal,projectId?:string,sessionId?:string)=>Promise<unknown>; adapterAvailability?: () => (adapter: string) => boolean }) {
-  const [major, minor] = process.versions.node.split('.').map(Number)
-  if (major < 24 || major === 25 || (major === 24 && minor < 11)) throw new Error('RedTrace requires Node 24.11+ or 26+')
+  const [major, minor, patch] = process.versions.node.split('.').map(Number)
+  if (major < 24 || major === 25 || (major === 24 && (minor < 22 || minor === 22 && patch < 3)) || (major === 26 && (minor < 13 || minor === 13 && patch < 1))) throw new Error('RedTrace requires Node 24.22.3+ or 26.13.1+')
   const root = path.resolve(options.root), configuration = new Configuration(root, options.configuration)
   const managed = path.dirname(configuration.filename), staticRoot = path.resolve(import.meta.dirname, '../../../static')
   configuration.initialize()

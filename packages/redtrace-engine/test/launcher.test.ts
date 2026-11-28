@@ -10,7 +10,7 @@ test('platform launchers use the native DSH host without Python', () => {
   const root = path.resolve(import.meta.dirname, '../../..')
   for (const name of ['start-redtrace.cmd', 'start-redtrace.sh']) {
     const source = readFileSync(path.join(root, name), 'utf8')
-    assert.match(source, /Node\.js 24\.11/)
+    assert.match(source, /Node\.js 24\.22\.3/)
     assert.match(source, /(?:run-redtrace-node\.mjs|\$RUN_SCRIPT)["']? --root/)
     assert.doesNotMatch(source, /\b(?:python|uv run|uv sync)\b/i)
   }
@@ -35,17 +35,17 @@ test('Node version checks accept newer majors without a Node 24 ceiling', () => 
     const manifest = JSON.parse(readFileSync(path.join(root, filename), 'utf8'))
     const lock = JSON.parse(readFileSync(path.join(root, filename.replace('package.json', 'package-lock.json')), 'utf8'))
     assert.equal(manifest.engines.node, lock.packages[''].engines.node)
-    assert.match(manifest.engines.node, /^\^24\.11\.0 \|\| >=26\.0\.0$/)
+    assert.match(manifest.engines.node, /^\^24\.22\.3 \|\| >=26\.13\.1$/)
   }
   for (const filename of ['scripts/run-redtrace-node.mjs', 'packages/redtrace-engine/src/index.ts']) {
     const source = readFileSync(path.join(root, filename), 'utf8')
-    const guard = source.match(/const \[major, minor\] = process\.versions\.node[^\n]+\n\s*if \([^\n]+/)
+    const guard = source.match(/const \[major, minor, patch\] = process\.versions\.node[^\n]+\n\s*if \([^\n]+/)
     assert.ok(guard, `${filename} must check the runtime minimum`)
-    for (const node of ['24.11.0', '24.15.0', '26.0.0', '26.13.1', '28.0.0']) {
+    for (const node of ['24.22.3', '24.23.0', '26.13.1', '26.14.0', '28.0.0']) {
       assert.doesNotThrow(() => runInNewContext(guard[0], { process: { versions: { node } } }), `${filename}: ${node}`)
     }
-    for (const node of ['20.19.0', '22.23.5', '24.10.0', '25.0.0']) {
-      assert.throws(() => runInNewContext(guard[0], { process: { versions: { node } } }), /24\.11/)
+    for (const node of ['20.19.0', '22.23.5', '24.22.2', '25.0.0', '26.13.0']) {
+      assert.throws(() => runInNewContext(guard[0], { process: { versions: { node } } }), /24\.22\.3/)
     }
   }
 })
@@ -54,7 +54,7 @@ test('Unix launcher accepts newer Node majors', { skip: process.platform === 'wi
   const source = readFileSync(path.resolve(import.meta.dirname, '../../../start-redtrace.sh'), 'utf8')
   const check = source.match(/node_is_supported\(\) \{[\s\S]*?\n\}/)
   assert.ok(check)
-  const cases: Array<[string, string]> = [['20.19.0', 'no'], ['22.23.5', 'no'], ['24.10.0', 'no'], ['24.11.0', 'yes'], ['25.0.0', 'no'], ['26.0.0', 'yes'], ['26.13.1', 'yes']]
+  const cases: Array<[string, string]> = [['20.19.0', 'no'], ['22.23.5', 'no'], ['24.22.2', 'no'], ['24.22.3', 'yes'], ['24.23.0', 'yes'], ['25.0.0', 'no'], ['26.13.0', 'no'], ['26.13.1', 'yes'], ['26.14.0', 'yes'], ['27.0.0', 'yes']]
   for (const [version, expected] of cases) {
     const result: string = execFileSync('bash', ['-c', `${check[0]}\nnode_version="$1"\nnode() { printf 'v%s\\n' "$node_version"; }\nif node_is_supported node; then printf yes; else printf no; fi`, 'node-version-test', version], { encoding: 'utf8' })
     assert.equal(result, expected, version)

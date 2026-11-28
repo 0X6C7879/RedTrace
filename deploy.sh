@@ -248,12 +248,13 @@ ensure_brew_formula_cli_path() {
 }
 
 ensure_node() {
-  local major=0 minor=0
+  local major=0 minor=0 patch=0
   if has node; then
     major="$(node --version 2>/dev/null | sed -E 's/^v([0-9]+).*/\1/' || true)"
     minor="$(node --version 2>/dev/null | cut -d. -f2 | tr -cd '0-9' || true)"
+    patch="$(node --version 2>/dev/null | cut -d. -f3 | tr -cd '0-9' || true)"
   fi
-  if has npm && ((major > 25 || (major == 24 && minor >= 11))); then
+  if has npm && ((major > 26 || (major == 24 && (minor > 22 || minor == 22 && patch >= 3)) || (major == 26 && (minor > 13 || minor == 13 && patch >= 1)))); then
     log "Node.js $(node --version) and npm are already installed"
     return
   fi
@@ -263,9 +264,9 @@ ensure_node() {
     export PATH="$(brew --prefix node)/bin:$PATH"
   else
     if ldd --version 2>&1 | grep -qi musl; then
-      die "Node.js 24.11+ or 26+ is required on musl Linux; install a compatible Node package"
+      die "Node.js 24.22.3+ or 26.13.1+ is required on musl Linux; install a compatible Node package"
     fi
-    local machine node_arch version=v24.21.0 archive base temp_dir node_dir
+    local machine node_arch version=v24.22.3 archive base temp_dir node_dir
     machine="$(uname -m)"
     case "$machine" in
       x86_64|amd64) node_arch="x64" ;;
@@ -293,8 +294,9 @@ ensure_node() {
   hash -r
   major="$(node --version 2>/dev/null | sed -E 's/^v([0-9]+).*/\1/' || true)"
   minor="$(node --version 2>/dev/null | cut -d. -f2 | tr -cd '0-9' || true)"
-  has npm && has npx && ((major > 25 || (major == 24 && minor >= 11))) \
-    || die "Node.js 24.11+ or 26+ with npm/npx is required"
+  patch="$(node --version 2>/dev/null | cut -d. -f3 | tr -cd '0-9' || true)"
+  has npm && has npx && ((major > 26 || (major == 24 && (minor > 22 || minor == 22 && patch >= 3)) || (major == 26 && (minor > 13 || minor == 13 && patch >= 1)))) \
+    || die "Node.js 24.22.3+ or 26.13.1+ with npm/npx is required"
 }
 
 ensure_java() {

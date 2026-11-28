@@ -40,14 +40,15 @@ export async function mountSystemLogs(ctx, engine) {
   })
 }
 
-export function platformToolOptions(engine, name, role) {
-  return { when: () => toolAllowed(engine.configuration.resolvedSnapshot().raw.tool_settings, name, role) }
+export function platformToolEnabled(engine, name, role) {
+  return toolAllowed(engine.configuration.resolvedSnapshot().raw.tool_settings, name, role)
 }
 
 export async function runtimeCatalog(ctx, engine, catalog = [], namesOnly = false) {
-  const registry = ctx.get('tools'), agents = ctx.get('agents')?.list() ?? []
+  const registry = ctx.get('tools'), root = ctx.get('redtraceToolRegistry'), agents = ctx.get('agents')?.list() ?? []
+  const { projectToolSchema } = await load('vendor/deepseek-harness/packages/core/tools/lib/index.js')
   const campaigns = namesOnly ? [] : engine?.legion.campaigns() ?? [], chats = namesOnly ? [] : engine?.chats.all() ?? []
-  const definitions = agent => (registry?.definitions(agent) ?? []).filter(tool=>agent||tool.name.startsWith('mcp__'))
+  const definitions = agent => (root?.catalog(agent) ?? []).filter(tool=>agent||tool.name.startsWith('mcp__'))
   const source = tool => tool.name.startsWith('mcp__') ? 'MCP' : tool.redtrace ? 'RedTrace' : 'DSH'
   const settings = engine?.configuration.resolvedSnapshot().raw.tool_settings
   const scopes = [{ scope: 'global', agent: undefined }, ...agents.map(agent => ({ scope: String(agent.session.id), agent }))]
@@ -64,10 +65,9 @@ export async function runtimeCatalog(ctx, engine, catalog = [], namesOnly = fals
       const role = step ? executionRole(engine.store.project(record.projectId).mode,step.role) : campaign ? coordinatorRole(engine.store.project(campaign.projectId).mode) : undefined
       const projectId = record?.projectId ?? campaign?.projectId ?? chat?.projectId
       const mode = projectId ? engine.store.project(projectId).mode : undefined
-      const selection = agent ? await registry.resolve({agent,modelSelection:agent.model.current(),signal:new AbortController().signal}) : undefined
-      const visible = new Set(agent ? registry.schemas(agent,selection).map(t=>t.name) : [])
-      if(agent){const selectedSchemas=registry.schemas(agent,selection);const wire=JSON.stringify(selectedSchemas);runs.push({runId:scope,role,mode,visibleSchemas:visible.size,schemaBytes:Buffer.byteLength(wire),schemaEstimatedTokens:Math.ceil(wire.length/4),schemaTokenMethod:'ceil(serialized chars/4), not billing'})}
-      selection?.dispose()
+      const selectedSchemas = agent ? registry.getAll(agent).map(tool => projectToolSchema(tool, false)) : []
+      const visible = new Set(selectedSchemas.map(tool => tool.name))
+      if(agent){const wire=JSON.stringify(selectedSchemas);runs.push({runId:scope,role,mode,visibleSchemas:visible.size,schemaBytes:Buffer.byteLength(wire),schemaEstimatedTokens:Math.ceil(wire.length/4),schemaTokenMethod:'ceil(serialized chars/4), not billing'})}
       return definitions(agent).flatMap(tool => (tool.name.startsWith('mcp__')&&!agent?['soldier']:[role]).map(binding=>({ name: tool.name, description: tool.description, parameters: tool.parameters,
         scope, role:binding, mode, status: 'registered',
         enabled: toolAllowed(settings, tool.name, binding), visible: visible.has(tool.name),
@@ -79,7 +79,7 @@ export async function runtimeCatalog(ctx, engine, catalog = [], namesOnly = fals
 }
 // User tool switches apply at native dispatch, including PTC and Commander calls.
 function agentRole(engine, agent) {
-  const id=String(agent?.session.id??'')
+  const id=String(agent?.session?.id??'')
   const row=engine.store.db.prepare('SELECT data FROM runs WHERE id=?').get(id),run=row&&JSON.parse(row.data)
   if(run?.activity==='plan')return 'general'
   if(run?.stepId){
@@ -89,27 +89,23 @@ function agentRole(engine, agent) {
   const campaign=engine.legion.campaigns().find(c=>c.sessionId===id)
   return campaign?coordinatorRole(engine.store.project(campaign.projectId).mode):undefined
 }
-export function mountToolSettings(ctx, engine) {
-  const tools=ctx.get('tools'),nativeResolve=tools.resolve.bind(tools)
-  // Keep native activation/ownership/disposal; filter its selected definitions, never wrap execution.
-  tools.resolve=async context=>{
-    const selected=await nativeResolve(context),role=agentRole(engine,context.agent)
-    return {dispose:()=>selected.dispose(),view:scope=>{
-      const settings=engine.configuration.resolvedSnapshot().raw.tool_settings
-      return new Map([...selected.view(scope)].filter(([name])=>toolAllowed(settings,name,role)))
-    }}
-  }
-  ctx.effect(()=>()=>{tools.resolve=nativeResolve})
+export async function mountToolSettings(ctx, engine) {
+  const tools = ctx.get('tools')
+  const { configureToolVisibility } = await load('packages/redtrace-dsh/lib/tool-registry.js')
+  ctx.effect(() => configureToolVisibility(ctx.get('redtraceToolRegistry'), agent => {
+    const settings = engine.configuration.resolvedSnapshot().raw.tool_settings, role = agentRole(engine, agent)
+    return name => toolAllowed(settings, name, role)
+  }))
   tools.guard(exec=>{const settings=engine.configuration.resolvedSnapshot().raw.tool_settings,role=agentRole(engine,exec.agent),original=originalTool(exec.name,exec.arguments?.action);return toolAllowed(settings,exec.name,role)&&(!original||toolAllowed(settings,original,role))?undefined:'工具已在管理配置中停用或未绑定此角色'})
 }
 
-/** Keep native MCP definitions/ownership; refresh scoped conditions with each native remount. */
-export function mountMcpRoleTools(scoped, global, engine, role) {
+/** Keep native MCP definitions/ownership; refresh scoped registrations with each native remount. */
+export function mountMcpRoleTools(scoped, global) {
   const active=new Map()
   const refresh=()=>{
-    const definitions=new Map(global.get('tools').definitions().filter(t=>t.name.startsWith('mcp__')).map(t=>[t.name,t]))
+    const definitions=new Map(global.get('redtraceToolRegistry').catalog().filter(t=>t.name.startsWith('mcp__')).map(t=>[t.name,t]))
     for(const [name,entry] of active)if(definitions.get(name)!==entry.definition){entry.dispose();active.delete(name)}
-    for(const [name,definition] of definitions)if(!active.has(name))active.set(name,{definition,dispose:scoped.tools.register(definition,platformToolOptions(engine,name,role))})
+    for(const [name,definition] of definitions)if(!active.has(name))active.set(name,{definition,dispose:scoped.tools.register(definition)})
   }
   refresh()
   return refresh

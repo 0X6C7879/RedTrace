@@ -38,7 +38,7 @@ export async function session(ctx, available, type = 'soldier') {
     task: { type, executionProfile: 'direct' }, available,
     onRefresh: fn => { refresh = fn } })
   let id = 0
-  return { cwd, agent, scope, scoped, refresh: () => refresh(), schemas: () => ctx.tools.schemas(agent),
+  return { cwd, agent, scope, scoped, refresh: () => refresh(), schemas: () => ctx.tools.getAll(agent),
     call: (name, args, signal = new AbortController().signal) => ctx.tools.execute({ calls: [{ type: 'tool-call', name, arguments: JSON.stringify(args), id: `test-${++id}` }], agent, signal }).then(batch => batch.results[0].result),
     dispose: async () => { await scope.dispose(); await carrier.dispose() },
   }

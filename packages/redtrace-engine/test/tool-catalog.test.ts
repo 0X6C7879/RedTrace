@@ -17,9 +17,20 @@ test('idle tool page lists real role/native/REA Schemas, including disabled tool
     await inspectToolCatalog(ctx, engine, manager, { skillsDir: root + '/skills' })) })
   try {
     for (const module of ['vendor/deepseek-harness/packages/session/session-projection/lib/index.js', 'vendor/deepseek-harness/packages/subprocess/subprocess-local/lib/index.js', 'packages/redtrace-dsh/lib/core.js']) await mount(ctx, module)
-    const before = ctx.get('tools').definitions().map((t: any) => t.name)
+    const before = ctx.get('redtraceToolRegistry').catalog().map((t: any) => t.name)
     const projects = engine.store.projects().length
+    const { ToolStep } = await load('vendor/deepseek-harness/packages/core/tools/lib/pipeline.js')
+    const viewer = {}, toolStep = ToolStep.capture(ctx.get('tools'), viewer)
+    const assemble = () => ctx.get('systemPrompt').assemble({ scope: viewer, toolStep })
+    const original = await assemble(), during: Promise<any>[] = []
+    const stop = ctx.on('tools/change', () => { during.push(assemble()) })
     await inspectToolCatalog(ctx, engine, manager, { skillsDir: root + '/skills' })
+    stop()
+    assert(during.length > 0, 'observe host assembly while inspection registrations are alive')
+    for (const assembly of await Promise.all(during)) {
+      assert.deepEqual(assembly.tools, original.tools, 'inspection cannot duplicate a captured model step declaration')
+      assert.deepEqual(assembly.sections, original.sections, 'inspection cannot inject management prompt sections')
+    }
     const get = async () => (await (await fetch('http://127.0.0.1:' + (engine.server.address() as any).port + '/console/tools')).json()) as any
     const first = await get(), find = (name: string) => first.tools.find((tool: any) => tool.name === name)
     for (const name of ['read', 'bash', 'skill', 'terminal_open', 'legion_inspect', 'fgs_publish', 'resource_manage', 'c2_manage']) assert(find(name), name)
@@ -48,7 +59,7 @@ test('idle tool page lists real role/native/REA Schemas, including disabled tool
     assert.equal(second.tools.length, first.tools.length)
     stopped.delete('redtrace-c2')
     assert.equal((await get()).tools.find((t: any) => t.name === 'c2_manage').enabled, true)
-    assert.deepEqual(ctx.get('tools').definitions().map((t: any) => t.name), before)
+    assert.deepEqual(ctx.get('redtraceToolRegistry').catalog().map((t: any) => t.name), before)
     assert.equal(ctx.get('agents').list().length, 0)
     assert.equal(engine.store.projects().length, projects)
     console.log('CATALOG=' + JSON.stringify({ schemas: first.tools.length, enabled: first.tools.filter((t: any) => t.enabled).length, disabled: first.tools.filter((t: any) => !t.enabled).length, agents: 0 }))

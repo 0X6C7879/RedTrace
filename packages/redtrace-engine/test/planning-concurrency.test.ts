@@ -149,7 +149,7 @@ test('native planners fill distinct ready slots and read hot-loaded targets in t
     let raw = ''; for await (const chunk of req) raw += chunk
     const body = domainFixtureRequest(JSON.parse(raw),res), text = body.messages.map((m: any) => typeof m.content === 'string' ? m.content : (m.content ?? []).map((b: any) => b.text ?? '').join('\n')).join('\n')
     const id = text.match(/分配 Project=(proj_\d+)/)![1]
-    const capacity = JSON.parse(text.match(/当前规划容量：(\{[^\n]+\})/)![1]); observed.push({ id, ...capacity })
+    const capacity = JSON.parse([...text.matchAll(/当前规划容量：(\{[^\n]+\})/g)].at(-1)![1]); observed.push({ id, ...capacity })
     const bench = id === benchmark.id
     const queued=store.nodes(general.id,['step']).length
     const available = bench ? capacity.taskSlots : Math.max(0,Math.min(3,capacity.maxSteps)-queued)
@@ -168,12 +168,18 @@ test('native planners fill distinct ready slots and read hot-loaded targets in t
     raw.workers = [{ name: 'general', provider: 'fixture', model: 'fixture', roles: ['commander','general'], max_running: 5 }]
   })
   const { Context } = await load('vendor/deepseek-harness/vendor/cordis/lib/index.js'), ctx = new Context()
-  const engine: any = { store, legion, configuration, commanderSessions: new Map() }
+  const engine: any = { store, legion, configuration, commanderSessions: new Map(), sessionRefresh: new Map() }
+  let changedDuringStep=false;const nativeToolErrors:any[]=[]
   try {
     for (const file of ['vendor/deepseek-harness/packages/session/session-projection/lib/index.js','packages/redtrace-dsh/lib/core.js']) { const m = await load(file); await ctx.plugin(m.default ?? m).await() }
     const persistence = await load('vendor/deepseek-harness/packages/session/session-persistence-jsonl/lib/index.js'); await ctx.plugin(persistence, { root: root + '/sessions' }).await()
     const llm = await import(new URL('../compat/llm.mjs', import.meta.url).href)
     await ctx.plugin(llm, { providers: providerProfiles(configuration.resolvedSnapshot().config).providers, credentialSource: { root, filename: configuration.filename, revision: configuration.read().revision } }).await()
+    ctx.on('agent/pre-step', async (_request:any,next:any)=>{
+      if(!changedDuringStep){changedDuringStep=true;configuration.commit(configuration.read().revision,raw=>{raw.tool_settings={web_fetch:{enabled:false}}})}
+      return next()
+    })
+    ctx.on('session/event',(_session:any,event:any)=>{if(event.type==='tool/result'&&event.data.message?.isError)nativeToolErrors.push(event.data)})
     const { runCommander } = await import(new URL('../compat/legion.mjs', import.meta.url).href)
     const cycle = (id: string) => runCommander(ctx, engine, configuration.resolvedSnapshot().config.workers[0], AbortSignal.timeout(10000), id)
     await cycle(benchmark.id); await cycle(general.id)
@@ -191,6 +197,8 @@ test('native planners fill distinct ready slots and read hot-loaded targets in t
     assert.equal(store.nodes(general.id, ['step']).length, 3, 'fewer distinct viable directions: do not manufacture work to fill Max Step')
     assert(observed.some(c => c.id === general.id && c.maxSteps === 3 && c.remainingSteps === 3))
     assert(observed.some(c => c.id === benchmark.id && c.maxTasks === 5 && c.targetTasks === 3 && c.taskSlots === 0))
+    assert(changedDuringStep,'configuration changed after the native step captured its declarations')
+    assert.deepEqual(nativeToolErrors,[],'configuration refresh must preserve the current step tool identities')
   } finally {
     for (const resident of engine.commanderSessions.values()) await resident.handle.dispose()
     await ctx.fiber.dispose(); store.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); rmSync(root, { recursive: true, force: true })

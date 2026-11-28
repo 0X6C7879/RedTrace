@@ -77,7 +77,7 @@ FGS Store 负责唯一持久状态，Scheduler 只领取 Step 和分配配额，
 
 ### 环境要求
 
-- Node.js 24.11–24.x 或 26 及更高版本；Node 20–23 和 25 暂不支持，锁定的 DSH/REA 依赖使用较新的 Node API，且 REA 未声明兼容 Node 25
+- Node.js 24.22.3–24.x 或 26.13.1 及更高版本；Node 20–23 和 25 暂不支持，锁定的 DSH/REA 依赖使用较新的 Node API，且 REA 未声明兼容 Node 25
 - npm（首次安装锁定的 Node 依赖时使用；Corepack 随项目依赖安装，不依赖 Node 自带版本）
 - 一个 OpenAI 兼容或 Anthropic 兼容的模型 API 端点与密钥
 
@@ -99,7 +99,7 @@ bash install-security-toolchain.sh --dry-run apt
 
 ### 一键启动（Windows / macOS / Linux）
 
-源码启动需要 Node 24.11+ 或 26+、Rust 1.88+ 与本机 C 链接器。Rust 工具链可通过 [rustup](https://rustup.rs) 安装；首次启动及 Rust 源码变化后自动构建原生 Audit/工具文本模块，后续启动复用产物。Docker 使用独立 Rust 构建阶段，运行镜像不携带 Rust 编译器。
+源码启动需要 Node 24.22.3–24.x 或 26.13.1 及更高版本、Rust 1.88+ 与本机 C 链接器。Rust 工具链可通过 [rustup](https://rustup.rs) 安装；首次启动及 Rust 源码变化后自动构建原生 Audit/工具文本模块，后续启动复用产物。Docker 使用独立 Rust 构建阶段，运行镜像不携带 Rust 编译器。
 
 Windows 先在 PowerShell 中复制配置，然后可双击 `start-redtrace.cmd`，也可在终端启动：
 
@@ -261,7 +261,7 @@ docker compose config -q
 
 Node 测试覆盖 FGS 事务、并发领取、事实触发规划、暂停恢复、旧 API 投影、配置密钥、外围能力、Cordis 生命周期、启动脚本和 Mock 端到端流程；DSH 扩展继续用 `node:test` 覆盖插件与旧 Agent 钩子。
 
-CI 在 Windows、macOS 与 Ubuntu 三个平台上运行 Node 24.x / 26.x：内核类型检查与测试 → DSH 构建、测试与探针 → 启动脚本冒烟。
+CI 在 Windows、macOS 与 Ubuntu 三个平台上运行最低支持版本 Node 24.22.3 / 26.13.1：DSH 构建 → 内核类型检查与测试 → DSH 测试 → 启动脚本冒烟。
 
 ## 安全边界
 

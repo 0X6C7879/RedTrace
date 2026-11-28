@@ -9,8 +9,9 @@
  * cannot be outvoted by accident.
  *
  * The shipped guide is a muted compass over the pinned entry capsules every
- * registered type contributed, centred in the body, with no heading, as a
- * browser start page shows its doors without a caption. While at most four
+ * registered type contributed, centred in the body (scrolling from the top when
+ * taller than the pane), with no heading, as a browser start page shows its
+ * doors without a caption. While at most four
  * capsules are visible, a capsule with a description shows it under the title;
  * a longer list drops every description to stay light. A More card follows
  * while `sidebar.right.tab.guide.actions` has registrations.
@@ -19,13 +20,13 @@
  * open.
  */
 import { useState } from 'react'
-import { Menu, ShortcutKeys } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Menu, ShortcutKeys } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ShortcutCatalogEntry } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { ReactNode } from 'react'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type {
   ChainRenderOpts, HookContextOf, InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime,
-} from '@deepseek-ai/dsh-client-ui-slots'
+} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SidebarRightGuideActionsOwnerProps } from '../../contract/slots.ts'
 import type { SidebarRightGuideBox } from '../../tab-registry.ts'
 import { CompassGlyph, CubeGlyph } from './GuideTitle.tsx'

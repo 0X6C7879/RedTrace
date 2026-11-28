@@ -12,8 +12,9 @@ import type { BigIntStats, Dirent, Stats } from 'node:fs'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { TextDecoder, promisify } from 'node:util'
 import { homedir } from 'node:os'
-import { FsError, FsTargetKey, FsVersion, fsErrorFromErrno } from '@deepseek-ai/dsh-fs'
+import { FsError, type FsTargetKey, type FsVersion, fsErrorFromErrno } from '@deepseek-ai/dsh-fs'
 import { copyFileDaclWin32, replaceFileWin32 } from './win32.ts'
+import { brandString } from '@deepseek-ai/dsh-brand'
 
 const BINARY_SAMPLE_BYTES = 8192
 const realpath = promisify(realpathCallback.native)
@@ -73,7 +74,7 @@ async function readFileAbortable(absolutePath: string, displayPath: string, verb
 
 /** Opaque version token from high-resolution identity and freshness metadata. */
 function versionOf(info: BigIntStats): FsVersion {
-  return FsVersion(`${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`)
+  return brandString<FsVersion>(`${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`)
 }
 
 /**
@@ -180,7 +181,7 @@ export async function resolveLocalTarget(cwd: string, path: string): Promise<Loc
   const displayPath = localDisplayPath(cwd, path)
   try {
     // Prefer the file's own realpath (resolves a symlinked file to its target).
-    return { displayPath, targetKey: FsTargetKey(await realpath(displayPath)) }
+    return { displayPath, targetKey: brandString<FsTargetKey>(await realpath(displayPath)) }
   } catch (error: unknown) {
     // A path component is a file, not a directory (e.g. "afile/child.txt" where
     // "afile" is a regular file): the target can neither exist nor be created,
@@ -211,7 +212,7 @@ export async function resolveLocalTarget(cwd: string, path: string): Promise<Loc
         }
       }
       /* v8 ignore stop */
-      return { displayPath, targetKey: FsTargetKey(join(realAncestor, ...missing)) }
+      return { displayPath, targetKey: brandString<FsTargetKey>(join(realAncestor, ...missing)) }
     } catch (error: unknown) {
       /* v8 ignore next -- native Windows coverage exercises the FsError raised by the repair above. */
       if (error instanceof FsError) throw error
@@ -219,7 +220,7 @@ export async function resolveLocalTarget(cwd: string, path: string): Promise<Loc
       if (!isENOENT(error)) throw fsErrorFromErrno('resolve', displayPath, error)
       const parent = dirname(ancestor)
       /* v8 ignore next -- the filesystem root always realpaths, so the walk terminates before parent === ancestor. */
-      if (parent === ancestor) return { displayPath, targetKey: FsTargetKey(displayPath) }
+      if (parent === ancestor) return { displayPath, targetKey: brandString<FsTargetKey>(displayPath) }
       missing.unshift(basename(ancestor))
       ancestor = parent
     }
@@ -591,7 +592,7 @@ function writeIoError(path: string, error: unknown): unknown {
  * onto the empty temp before writing and preserves the target descriptor at publication.
  * Node write errors become FsError; permission refusals use FS_PERMISSION_DENIED and other I/O uses FS_IO_ERROR.
  * @param absolutePath - destination; missing parent directories are created.
- * @param content - the full UTF-8 text to write.
+ * @param content - the full UTF-8 text to write, or exact bytes stored without decoding.
  * @param mode - POSIX mode to apply, or undefined to retain the new-file default.
  * @param signal - cancellation checked before final publication.
  * @param internals - Test hook for pinning temp names and observing the staged file.
@@ -603,7 +604,7 @@ function writeIoError(path: string, error: unknown): unknown {
  */
 export async function writeFileAtomic(
   absolutePath: string,
-  content: string,
+  content: string | Uint8Array,
   mode: number | undefined,
   signal: AbortSignal | undefined,
   internals: FsIoInternals = {},
@@ -640,7 +641,11 @@ export async function writeFileAtomic(
     if (platform === 'win32' && existingDestination) {
       await copyFileDacl(absolutePath, tempPath)
     }
-    await handle.writeFile(content, { encoding: 'utf8', ...signal ? { signal } : {} })
+    // Text is written as UTF-8; bytes are stored verbatim, so no encoding is named for them.
+    await handle.writeFile(content, {
+      ...typeof content === 'string' ? { encoding: 'utf8' as const } : {},
+      ...signal ? { signal } : {},
+    })
     await handle.sync()
     await internals.inspectTemp?.({ stagingDir, tempPath })
     if (mode !== undefined) await handle.chmod(mode)

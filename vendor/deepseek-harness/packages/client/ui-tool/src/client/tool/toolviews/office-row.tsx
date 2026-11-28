@@ -1,7 +1,8 @@
 // Office toolview links target the input, not the temporary output. Rows show the
 // result's text blocks; rendered page images reach the model but are not displayed.
 
-import { IconBrowseOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { extractTextContent } from '@deepseek-ai/dsh-llm/message'
+import { IconBrowseOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Context } from '@deepseek-ai/cordis'
 import { toolFileInject } from '../file-menu.ts'
 import { officeRowModel } from '../models/office-card-model.ts'
@@ -26,7 +27,7 @@ export function OfficeRow({
   const row = toolRowModel(toolName, block, cwd, home)
   // Image blocks flatten to JSON attachment references, so a settled result with only images shows no body.
   const output = 'kind' in block
-    ? block.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n') || null
+    ? extractTextContent(block.content, { separator: '\n' }) || null
     : row.output
   const path = office.filePath
   return (
@@ -52,7 +53,7 @@ export function OfficeRow({
   )
 }
 
-/** Registers the three Office toolviews. */
+/** Registers the Office toolviews under the current and earlier tool names. */
 export const officeToolview = {
   name: 'office-toolview',
   inject: ['slots', 'sessions'],
@@ -62,6 +63,10 @@ export const officeToolview = {
    */
   apply(ctx: Context): void {
     ctx.slots.inject('tool.call.toolview', function* () {
+      yield ctx.slots.register({ name: 'tool.call.toolview', key: 'document_render', locale: NS, inject: toolFileInject(ctx) }, OfficeRow)
+      yield ctx.slots.register({ name: 'tool.call.toolview', key: 'document_convert', locale: NS, inject: toolFileInject(ctx) }, OfficeRow)
+      yield ctx.slots.register({ name: 'tool.call.toolview', key: 'document_recalculate', locale: NS, inject: toolFileInject(ctx) }, OfficeRow)
+      // The `office_*` keys are the earlier tool names, kept so calls in older Sessions keep the Office row.
       yield ctx.slots.register({ name: 'tool.call.toolview', key: 'office_render', locale: NS, inject: toolFileInject(ctx) }, OfficeRow)
       yield ctx.slots.register({ name: 'tool.call.toolview', key: 'office_convert', locale: NS, inject: toolFileInject(ctx) }, OfficeRow)
       yield ctx.slots.register({ name: 'tool.call.toolview', key: 'office_recalculate', locale: NS, inject: toolFileInject(ctx) }, OfficeRow)

@@ -68,4 +68,4 @@
 - [x] Delete unread startup configuration storage, RuntimeOptions, dead RuntimeConfig declarations and Domain prerequisites; keep required paths at real consumers and migrate all fixtures.
 
 - [x] Make DSH installation, type checking and bundling consume one explicit RedTrace dependency closure; migrate shell/npm/update entry points and delete excluded workspace development edges/unused patches.
-- [ ] Upgrade DSH to the latest published release and migrate tool-registry API callers directly; retain narrowed installation/build and remove replaced API usage rather than add a compatibility facade.
+- [x] Upgrade DSH to the latest published release (`dsh-v0.2.3-alpha.3`) and migrate tool-registry API callers directly; retain narrowed installation/build and remove replaced API usage rather than add a compatibility facade.

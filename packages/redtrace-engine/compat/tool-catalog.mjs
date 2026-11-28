@@ -9,7 +9,7 @@ import { legionTools } from '../src/legion-tools.ts'
 import { CommanderTodos } from '../src/legion-todos.ts'
 import { chatTools, ChatStore } from '../src/chat.ts'
 import { resourceTools, verbTools, verbToolAvailable } from '../src/capability-verbs.ts'
-import { load } from '../../redtrace-dsh/lib/loader.js'
+import { load, mount } from '../../redtrace-dsh/lib/loader.js'
 import { mountExecutionTools } from '../../redtrace-dsh/lib/execution-tools.js'
 import { toolAllowed } from '../src/console-api.ts'
 
@@ -25,16 +25,20 @@ export async function inspectToolCatalog(ctx, engine, manager, runtime) {
       enabled: enabled(tool) && toolAllowed(raw.tool_settings, tool.name, role) })
   }
   const verbs = { operations: engine.operations, isAdapterAvailable: id => manager.running(id) }
-  let store, cwd, carrier, scope
+  let store, cwd, carrier
   try {
     store = new Store(':memory:')
     cwd = await mkdtemp(path.join(os.tmpdir(), 'redtrace-schema-'))
-    const { createScope } = await load('vendor/deepseek-harness/packages/core/scope/lib/index.js')
-    carrier = ctx.plugin({ inject: ['tools', 'systemPrompt'], apply() {} })
+    carrier = ctx.plugin({ inject: ['systemPrompt'], apply() {} })
     await carrier.await()
-    scope = createScope(carrier.ctx, {})
+    const inspection = carrier.ctx.isolate('tools').isolate('redtraceToolRegistry').isolate('systemPrompt')
+    await mount(inspection, 'vendor/deepseek-harness/packages/core/system-prompt/lib/index.js', { includeHarnessIdentity: false, includeRuntimeContext: false })
+    await mount(inspection, 'vendor/deepseek-harness/packages/core/tools/lib/index.js')
+    await mount(inspection, 'packages/redtrace-dsh/lib/tool-registry.js')
+    const toolScope = inspection.plugin({ inject: ['systemPrompt', 'tools'], apply() {} })
+    await toolScope.await()
     // This mounts definitions only; no Agent, model call, CLI or REA backend is started.
-    await mountExecutionTools(scope.ctx, { task: { type: 'soldier', executionProfile: 'direct' }, cwd,
+    await mountExecutionTools(toolScope.ctx, { task: { type: 'soldier', executionProfile: 'direct' }, cwd,
       sessionRoot: cwd, skillsDir: runtime.skillsDir, available: () => true,
       onSchemas(plugin, tools) {
         for (const role of executionRoles) add(tools.map(tool => ({ ...tool, redtrace: !!tool.redtrace })), role,
@@ -69,13 +73,10 @@ export async function inspectToolCatalog(ctx, engine, manager, runtime) {
     add(chatTools(store, { id: 'schema' }, new ChatStore(store)), undefined)
     return rows
   } finally {
-    try { await scope?.dispose() }
+    try { await carrier?.dispose() }
     finally {
-      try { await carrier?.dispose() }
-      finally {
-        try { store?.close() }
-        finally { if (cwd) await rm(cwd, { recursive: true, force: true }) }
-      }
+      try { store?.close() }
+      finally { if (cwd) await rm(cwd, { recursive: true, force: true }) }
     }
   }
 }
