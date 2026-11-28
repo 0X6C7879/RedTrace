@@ -46,6 +46,9 @@
 - Batch 11 baseline: role-system, activity-prompt, and native-runtime tests passed (23/23) before adding the cross-language role-matrix assertion. Temporary links supplied the worktree with ignored dependencies, DSH build output, and native binary.
 - Batch 11 after change: the same three test files passed (24/24), Engine type-check passed, and `git diff --check` passed. Temporary symlinks were removed after verification.
 - Batch 12: ownership-map and decision records only; source review corrected HTTP error-path, resource-scope, and C2 token-storage wording and added test/build tooling ownership. `git diff --check` passed. No runtime code or contract changed, so no build or tests were run.
+- Batch 13 baseline: a local HTTP probe returned 200 for both the listener's owning project and a different project (`kinds: ["curl_beacon"]`); `operations.ts` SHA-256 was `42be4af533f85b1fdd123dc0aba1922fe912c2c88c7270ddc4aeb604d4ab0d41`.
+- Batch 13 change: the oneliner-kinds handler now applies the existing `ownedResource()` check for project-scoped requests while preserving `_global` lookup and the authorized response shape. Caller review found one DSH tool consumer and no UI consumer; external callers that depended on cross-project lookup will now receive 404.
+- Batch 13 after: the same local HTTP probe returned 200 for the owner (`["curl_beacon"]`) and 404 for the other project (`{"detail":"Resource not found in this Project"}`); `operations.test.ts` and `runtime-contract.test.ts` passed (5/5); Engine type-check passed; `git diff --check` passed. Temporary links to the primary checkout's dependencies/build output were removed.
 
 ## Scope limits
 
