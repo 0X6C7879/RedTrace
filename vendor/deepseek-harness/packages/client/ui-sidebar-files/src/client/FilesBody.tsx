@@ -7,15 +7,16 @@
  * it is and opens the file where the right Sidebar places it by default
  * (`FileNavigator`).
  */
+import { selectSessionDirectory } from '@deepseek-ai/dsh-api-session-controller/client/directories'
 import { useCallback, useEffect } from 'react'
 import type { ReactNode } from 'react'
 import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import type {
   InjectFace, PropsLocale, PropsRenderFactories, PropsRenderSlots, PropsRuntime, PropsStore,
-} from '@deepseek-ai/dsh-client-ui-slots'
+} from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
   IconPauseOutlineRegular, IconPlayOutlineRegular, IconRefreshOutlineRegular, IconSearchOutlineRegular, PathLabel, Tooltip,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { FilesInjected } from './face.ts'
 import type {} from './FileNavigator.tsx'
 import type {} from './locales.ts'
@@ -51,7 +52,7 @@ export function FilesBody(props: FilesBodyProps): ReactNode {
     () => tab.actions.bindCommands({ refresh: () => { refresh(panel.id) } }),
     [tab.actions, panel.id, refresh],
   )
-  const cwd = useSessions(sessions => sessions.byId[sessionId]?.cwd)
+  const cwd = useSessions(sessions => selectSessionDirectory(sessions, sessionId))
   // The setting belongs to a listed tree, so there is nothing to set before one.
   const autoRefresh = useStore((store) => {
     const tree = store.byPane[panel.id]?.tree
@@ -111,9 +112,11 @@ export function FilesBody(props: FilesBodyProps): ReactNode {
             <IconSearchOutlineRegular />
           </button>
         </Tooltip>
-        {renderSlot('sidebar.right.tab.files.actions', { absolutePath: cwd })}
+        <div className={css.externalActions}>
+          {renderSlot('sidebar.right.tab.files.actions', { absolutePath: cwd })}
+        </div>
       </div>
-      <div className={css.content} data-files-content data-files-navigator-row>{navigator}</div>
+      <div className={css.content} data-files-content>{navigator}</div>
     </div>
   )
 }

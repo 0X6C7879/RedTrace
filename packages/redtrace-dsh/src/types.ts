@@ -132,8 +132,8 @@ export interface RuntimeContext extends ScopedContext {
   sessions: { flush(session: unknown): Promise<void> }
   sessionPersistence?: SessionPersistence
   webServer?: {
-    register(route: { kind: 'exact' | 'prefix'; path: string; handler(req: any, res: any): void | Promise<void> }): () => void
-    registerFallback(handler: (req: any, res: any) => void | Promise<void>): () => void
+    register(route: { kind: 'exact' | 'prefix'; path: string; auth?: 'anonymous' | 'required' | 'deny'; handler(req: any, res: any): void | Promise<void> }): () => void
+    registerFallback(fallback: { handler(req: any, res: any): void | Promise<void>; auth?: 'anonymous' | 'required' | 'deny' }): () => void
   }
   on(event: string, listener: (...args: any[]) => void): () => void
   effect(factory: () => (() => void | Promise<void>), label?: string): void

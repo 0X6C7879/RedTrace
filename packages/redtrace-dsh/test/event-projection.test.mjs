@@ -218,3 +218,21 @@ test('native persisted event times and separate system messages survive repeated
   assert.equal(eventProjection(task,event).length,1)
   assert.equal(eventProjection(task,{...event,seq:8}).length,0)
 })
+
+test('native section admissions preserve instruction boundaries, updates and retirements', () => {
+  const task = { sessionId: 'sections' }
+  const admission = (seq, content, sections, reset = false) => eventProjection(task, {
+    type: 'system/message', seq, data: { message: {
+      content: content.map(text => ({ type: 'text', text })), source: { kind: 'system-prompt', sections, reset },
+    } },
+  })
+  const active = (name, contentIndex = 0) => ({ name, order: 1, state: 'active', contentIndex })
+  assert.equal(admission(1, ['Role instructions', 'Workspace instructions'], [active('role'), active('workspace', 1)], true)[0].content,
+    'Role instructions\n\nWorkspace instructions')
+  assert.equal(admission(2, ['The following replaces the earlier instructions from role.', 'New role'], [active('role', 1)])[0].content,
+    'The following replaces the earlier instructions from role.\n\nNew role')
+  assert.equal(admission(3, ['New role'], [active('role')])[0].content, 'New role')
+  assert.equal(admission(4, ['New role'], [active('another-role')])[0].content, 'New role')
+  assert.equal(admission(5, ['Workspace instructions no longer apply.'], [{ name: 'workspace', state: 'retired', noticeIndex: [0] }])[0].content,
+    'Workspace instructions no longer apply.')
+})

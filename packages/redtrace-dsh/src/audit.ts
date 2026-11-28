@@ -26,8 +26,8 @@ export function accumulateUsage(task: RuntimeTask, event: SessionEvent): void {
   }
 }
 
-function textBlocksOf(blocks: Array<{ type?: string; text?: string }> | undefined): string {
-  return (blocks ?? []).filter(block => block.type === 'text').map(block => block.text ?? '').join('')
+function textBlocksOf(blocks: Array<{ type?: string; text?: string }> | undefined, separator = ''): string {
+  return (blocks ?? []).filter(block => block.type === 'text').map(block => block.text ?? '').join(separator)
 }
 
 function reasoningBlocksOf(blocks: Array<{ type?: string; text?: string }> | undefined): string {
@@ -42,11 +42,12 @@ export function eventProjection(task: RuntimeTask, event: SessionEvent): Record<
     timestamp: event.time === undefined ? event.ts ?? new Date().toISOString() : new Date(event.time).toISOString(),
   }
   if (event.type === 'system/message' || event.type === 'request/header') {
-    // Current DSH stores system messages separately; old headers can retain the same prompt.
+    // Native admissions contain separate instruction and replacement/retirement blocks.
+    const message = data.message as { content?: Array<{ type?: string; text?: string }>; source?: { sections?: unknown[] } } | undefined
     const system = event.type === 'system/message'
-      ? textBlocksOf((data.message as { content?: Array<{ type?: string; text?: string }> } | undefined)?.content)
+      ? textBlocksOf(message?.content, '\n\n')
       : (data.header as { system?: string } | undefined)?.system ?? ''
-    if (system === '' || system === task.projectedSystem) return []
+    if (system === '' || (message?.source?.sections === undefined && system === task.projectedSystem)) return []
     task.projectedSystem = system
     return [{ ...base, kind: 'system.prompt', role: 'system', content: system }]
   }

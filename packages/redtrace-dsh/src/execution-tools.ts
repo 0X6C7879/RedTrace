@@ -31,9 +31,8 @@ const WEB_SEARCH_FREE_KEYS: Record<string, string> = {
   jinaApiKey: 'JINA_API_KEY',
 }
 
-/** The free web-search plugin's mount config: every engine key currently in
- * the environment. With none set the provider reports its structured
- * "no providers configured" error at call time. */
+/** The free web-search plugin's mount config: current engine keys. Native
+ * Web readiness owns per-Agent visibility when no provider is configured. */
 function webSearchFreeConfig(): Record<string, string> {
   const config: Record<string, string> = {}
   for (const [field, envName] of Object.entries(WEB_SEARCH_FREE_KEYS)) {
@@ -142,7 +141,7 @@ export function toolsSectionText(toolsDir: string): string {
  * `jobs` would otherwise collide in the process-global service store. */
 export async function mountExecutionTools(scoped: ScopedContext, config: ExecutionToolsConfig): Promise<ScopedContext> {
   const { scopeOf } = config.onSchemas ? await load('vendor/deepseek-harness/packages/core/scope/lib/index.js') : { scopeOf: undefined }
-  const definitions = () => (scoped as any).get('tools').definitions(scopeOf!(scoped))
+  const definitions = () => (scoped as any).get('redtraceToolRegistry').catalog(scopeOf!(scoped))
   if (config.task.type !== 'soldier') return scoped
   const available = config.available ?? (() => false)
   const active = new Map<string, CordisFiber[]>()
@@ -184,7 +183,7 @@ export async function mountExecutionTools(scoped: ScopedContext, config: Executi
   let shellFiber = await mount(scoped, shellTool, { enableRunInBackground: jobs })
   let background = jobs
   await mount(scoped, `${VENDOR}/fs/fs-observation-policy/lib/index.js`)
-  await mount(scoped, `${VENDOR}/fs/tool-fs/lib/index.js`)
+  await mount(scoped, `${VENDOR}/fs/tool-fs/lib/index.js`, { applyPatch: false })
   await mount(scoped, `${VENDOR}/skill/skill/lib/index.js`)
   await mount(scoped, `${VENDOR}/skill/skill-filesystem/lib/index.js`, {
     includeDefaultRoots: false,

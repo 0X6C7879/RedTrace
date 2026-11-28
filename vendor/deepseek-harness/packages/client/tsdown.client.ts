@@ -1,20 +1,29 @@
 /**
  * Shared tsdown preset for UI plugin client bundles. Emits a closure-factory
- * artifact: the bundle calls window.__ModuleLoader__.load({id, factory})
+ * artifact: the bundle calls window.__ModuleLoader__.load({id, factory, meta})
  * and resolves externals through the injected require (loader module table —
  * cordis DI entities, no globals, no import map). CSS is compiled by
  * lightningcss inside the bundle: `x.module.css` yields its hashed class map
- * and injects a tagged style at factory execution, while `x.css?inline`
- * exports compiled text for a plugin-owned lifecycle effect. The virtual
- * loaders register each real stylesheet as a watch dependency. Images under
+ * while each output chunk exposes deferred stylesheet text through its metadata
+ * factory. `x.css?inline` exports compiled text without registering a resource. The virtual
+ * loaders register each real stylesheet as a watch dependency. Images and fonts under
  * `src/client/assets/`, imported from Client code or referenced by relative
  * `url()` in the package's own stylesheets, are emitted under `lib/assets/`
  * with their content revision in the file name and become document-relative
- * URLs served by the
- * client-modules asset route; such a package exports `./assets/*` as
- * `./lib/assets/*`, and its Node Client face rejects asset imports.
+ * URLs served by the client-modules asset route. The files that an imported
+ * dependency stylesheet references are emitted under
+ * `lib/assets/vendor/<dependency>/`, keeping only the first `url()` source of
+ * each `@font-face`. Such a package exports `./assets/*` as `./lib/assets/*`,
+ * and its Node Client face rejects asset imports.
  * Non-experimental client outputs reject experimental module and stylesheet
  * inputs, including origins recorded by chained source maps.
+ * A source `import()` of a package module becomes `require.async` on a split
+ * `client.<name>.js` chunk. Chunks may require each other synchronously: each
+ * registration lists those chunks as `deps`, each `require.async` names the
+ * target's remaining chunk group in a `{ deps }` prefetch hint, and the chunks
+ * the entry requires move into `client.js` ahead of the entry's registration,
+ * without source mappings for their lines; a dynamic import of one of those
+ * chunks stays a synchronous `require` because no file is left to download.
  */
 import { randomBytes } from 'node:crypto'
 import { readFile, readdir, rm, rmdir, stat, utimes } from 'node:fs/promises'
@@ -23,7 +32,7 @@ import { createRequire, isBuiltin } from 'node:module'
 import { basename, dirname, isAbsolute, join, posix, relative, resolve as resolvePath, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Rolldown, type TsdownPlugin, type UserConfig } from 'tsdown'
-import { transform, type CustomAtRules, type Url, type Visitor } from 'lightningcss'
+import { transform, type CSSModuleExports, type CustomAtRules, type Url, type Visitor } from 'lightningcss'
 import {
   PACKAGE_ASSET_EXPORT,
   PACKAGE_ASSET_EXPORT_TARGET,
@@ -34,8 +43,9 @@ import {
   packageAssetRevision,
   packageAssetRevisionedPath,
 } from './modules/src/assets.ts'
-import { optionalStringArray } from './modules/src/client/manifest.ts'
-import { PLATFORM_MODULES, PRELOADED_CLIENT_EXTERNALS } from './web/src/platform.ts'
+import { CLIENT_CHUNK_FILE } from './modules/src/chunks.ts'
+import { optionalStringArray, stripClientSuffix } from './modules/src/client/manifest.ts'
+import { PLATFORM_MODULES, PRELOADED_CLIENT_EXTERNALS, STATIC_MODULE_MANIFEST_EXPORT } from './web/src/platform.ts'
 import { clientBuildEnvironmentDefines, clientBuildValueDefines } from '../../scripts/client-build-environment.ts'
 import { isExperimentalPackageName } from '../../scripts/experimental-package-policy.ts'
 import { BundleInputIsolation, physicalBundleInput } from '../../scripts/bundle-input-isolation.ts'
@@ -51,29 +61,44 @@ const INLINE_CSS_VIRTUAL_PREFIX = '\0dsh-inline-css:'
 const CSS_VIRTUAL_SUFFIX = '.mjs'
 const INLINE_CSS_QUERY = '?inline'
 
+/** Compiled stylesheet expression retained until its resource's text function runs. */
+interface CompiledClientStyle {
+  /** Stylesheet path within the importing package, the key of its metadata record. */
+  readonly path: string
+  readonly expression: string
+}
+
 /**
- * Emit one plugin-owned style injector and an optional CSS Modules export.
- * @param css - JavaScript expression yielding the stylesheet text; see {@link stylesheetSource}.
+ * Name a compiled stylesheet by its path within the importing package: the package's own files by their
+ * `src`-relative path, and a dependency's file as `node_modules/<package>/<path>`.
+ * @param id - Importing package, used in diagnostics.
+ * @param packageDir - Importing package directory.
+ * @param fileId - Physical stylesheet path.
+ * @param expression - Compiled stylesheet text expression.
+ * @returns The stylesheet's metadata key and expression.
  */
-function styleInjectionModule(
+function compiledClientStyle(
   id: string,
+  packageDir: string,
   fileId: string,
-  css: string,
-  classMap?: Readonly<Record<string, string>>,
-): string {
-  const source = [
-    `const css = ${css};`,
-    `const tagId = ${JSON.stringify(`${id}/${basename(fileId)}`)};`,
-    'if (typeof document !== \'undefined\' && document.querySelector(\'style[data-plugin-css=\' + JSON.stringify(tagId) + \']\') === null) {',
-    '  const tag = document.createElement(\'style\');',
-    `  tag.dataset.plugin = ${JSON.stringify(id)};`,
-    '  tag.dataset.pluginCss = tagId;',
-    '  tag.textContent = css;',
-    '  document.head.appendChild(tag);',
-    '}',
-  ]
-  source.push(classMap === undefined ? 'export {};' : `export default ${JSON.stringify(classMap)};`)
-  return source.join('\n')
+  expression: string,
+): CompiledClientStyle {
+  // Rolldown canonicalizes module ids through symbolic links; the package directory arrives as the caller wrote it.
+  const file = realpathSync(fileId)
+  const local = pathBelow(realpathSync(packageDir), file)
+  if (local !== undefined) return { path: local.split(sep).join('/').replace(/^lib\/types\//, 'src/'), expression }
+  let directory = dirname(file)
+  while (dirname(directory) !== directory) {
+    const manifestPath = join(directory, 'package.json')
+    if (existsSync(manifestPath)) {
+      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as { name?: string }
+      if (typeof manifest.name === 'string') {
+        return { path: `node_modules/${manifest.name}/${relative(directory, file).split(sep).join('/')}`, expression }
+      }
+    }
+    directory = dirname(directory)
+  }
+  throw new Error(`tsdown: ${id}: stylesheet ${fileId} has no package owner`)
 }
 
 /**
@@ -82,7 +107,7 @@ function styleInjectionModule(
  * Everything else under @deepseek-ai/* is either a module-table entry
  * (external) or a leak the purity gate rejects.
  */
-export const INLINE_SAFE = /^(?:@deepseek-ai\/dsh-(?:file-reference|fs-patch|session|llm|tools|brand|official-bundles|deque|output-retention|typert-protocol|util-crypto|util-time|util-values|util-workspace-path)(?:\/|$)|@deepseek-ai\/dsh-util-file-drag$|@deepseek-ai\/dsh-token-meter\/client$|@deepseek-ai\/dsh-commands\/builtin$|@deepseek-ai\/dsh-native-command\/types$|@deepseek-ai\/dsh-host-open-in-app\/shared$|@deepseek-ai\/dsh-plugin-manager\/registry$|@deepseek-ai\/dsh-agent-preset-registry\/display$|@deepseek-ai\/dsh-api-workspace-controller\/default-workspace$|@deepseek-ai\/dsh-spill-policy\/notice$)/
+export const INLINE_SAFE = /^(?:@deepseek-ai\/dsh-(?:file-reference|fs-patch|session|llm|tools|brand|error|official-bundles|deque|output-retention|typert-protocol|util-code-language|util-crypto|util-text-search|util-time|util-values|util-workspace-path)(?:\/|$)|@deepseek-ai\/dsh-util-file-drag$|@deepseek-ai\/dsh-token-meter\/client$|@deepseek-ai\/dsh-commands\/builtin$|@deepseek-ai\/dsh-native-command\/types$|@deepseek-ai\/dsh-host-open-in-app\/shared$|@deepseek-ai\/dsh-plugin-manager\/(?:grammar|registry)$|@deepseek-ai\/dsh-plugin-market-index\/source$|@deepseek-ai\/dsh-agent-preset-registry\/display$|@deepseek-ai\/dsh-api-workspace-controller\/default-workspace$|@deepseek-ai\/dsh-api-session-controller\/client\/directories$|@deepseek-ai\/dsh-spill-policy\/notice$)/
 
 /**
  * Vendored framework libraries: rescoped into @deepseek-ai, so the gate below
@@ -102,6 +127,9 @@ const GENERATED_REMOTE = /^@deepseek-ai\/dsh-[a-z0-9]+(?:-[a-z0-9]+)*\/remote$/
 const SKIP_WORKSPACE_BUILD: UserConfig = { entry: '' }
 
 const REPOSITORY_ROOT = fileURLToPath(new URL('../..', import.meta.url))
+
+/** The baseline module-table requests of a static library's manifest factory. */
+const PLATFORM_REQUESTS: ReadonlySet<string> = new Set(PLATFORM_MODULES)
 
 /** Rebase a physical lib-relative source onto a browser URL that mirrors the repository directories. */
 function browserSourcePath(source: string, sourcemapPath: string): string {
@@ -124,7 +152,8 @@ function browserSourcePath(source: string, sourcemapPath: string): string {
  * `import.meta.dirname`. Its `package.json` name is the plugin id stamped into
  * the __ModuleLoader__.load handoff and onto the injected style tags, and the
  * owner segment of its asset URLs; its `src/client/assets/` holds the only
- * images the browser bundle may reference.
+ * own images and fonts the browser bundle may reference, beside the files its
+ * imported dependency stylesheets reference.
  * @param libEntry - node-half entries.
  * @param options - phase placement, lib overrides, optional independently bundled Node Client, companion configs, and per-file Client banner.
  * @returns ENV-selected tsdown config for the current build face.
@@ -154,44 +183,37 @@ export function clientBundle(
 }
 
 /**
- * Build the tsdown config for a client library the compile shell links
- * statically (the static assembly channel: `apps/web` resolves the package
- * name, bundles the artifact, and owns the chunk layout and the CSS pipeline).
- *
- * Calling this preset is what puts a package in the static assembly channel,
- * so the call sites are the roster: gates read it through
- * {@link isStaticLinkedConfig} rather than a second hand-kept list. A package on
- * this roster must not be a module-table row as well — the browser would take
- * the statically linked copy and a provider's bytes would sit unused in its
- * bundle.
- *
- * Four artifact contracts:
- * 1. every bare specifier stays an import. The shell attributes chunk bytes by
- *    `node_modules/<pkg>`, so a dependency inlined into a workspace file is
- *    attributed to no npm package and its bytes fall into the index chunk,
- *    which collapses the vendor/index cache split.
- * 2. `esm` on `platform: 'browser'` — the shell is the only consumer.
- * 3. sourcemaps, chained through the tsc maps under `lib/types` to the sources.
- * 4. stylesheets ship with the package: a relative `.css` import survives as a
- *    relative external and the sheet is emitted under `lib/` at its
- *    `src`-relative path, so vite stays the only owner of class hashing.
- * @param packageDir - the package's own directory, normally the config's
- * `import.meta.dirname`; its `package.json` name is used in tsdown diagnostics.
- * @param libEntry - emitted JavaScript entries consumed from `lib/types`, one
- * bundle each: a multi-entry build would emit a hash-named shared chunk that
- * the exact `files` list cannot publish.
- * @returns ENV-selected tsdown config for the Client build face.
- * @throws {Error} when `<packageDir>/package.json` is unreadable or declares no name.
+ * Build one statically delivered Client module as an ESM manifest in `lib/index.js`.
+ * Shared workspace dependencies resolve through the module loader; third-party
+ * imports remain ESM dependencies of the final shell build.
+ * @param packageDir - Package directory containing the module's package.json.
+ * @param libEntry - Single emitted index entry consumed from `lib/types`.
+ * @returns ENV-selected config for the Client build face.
+ * @throws {Error} when the package manifest or index entry is invalid.
  */
 export function staticLinked(packageDir: string, libEntry: readonly string[]): BuildFaceConfig {
-  const id = readPackageManifest(packageDir).name
-  // Each entry names its own output file, so two entries with the same basename
-  // would overwrite one artifact instead of emitting two.
+  const manifest = readPackageManifest(packageDir)
+  const entry = libEntry[0]
+  if (libEntry.length !== 1 || entry === undefined || basename(entry, '.js') !== 'index') {
+    throw new Error(`tsdown: ${manifest.name} staticLinked requires one index entry`)
+  }
+  return clientOnly([staticManifestConfig(manifest.name, packageDir, entry)])
+}
+
+/**
+ * Build native ESM bootstrap entries whose CSS loads before the module renderer.
+ * Bare imports remain available for the final shell bundle to resolve.
+ * @param packageDir - Package directory containing the shell's package.json.
+ * @param libEntry - Emitted JavaScript entries, each with a distinct output basename.
+ * @returns ENV-selected configs for the Client build face.
+ */
+export function clientShell(packageDir: string, libEntry: readonly string[]): BuildFaceConfig {
+  const { name } = readPackageManifest(packageDir)
   const names = new Set(libEntry.map(entry => basename(entry, '.js')))
   if (names.size !== libEntry.length) {
-    throw new Error(`tsdown: ${id} entries collide on an output name: ${libEntry.join(', ')}`)
+    throw new Error(`tsdown: ${name} entries collide on an output name: ${libEntry.join(', ')}`)
   }
-  return clientOnly(libEntry.map(entry => staticLinkedConfig(id, entry)))
+  return clientOnly(libEntry.map(entry => staticLinkedConfig(name, entry)))
 }
 
 /**
@@ -199,7 +221,7 @@ export function staticLinked(packageDir: string, libEntry: readonly string[]): B
  * The roster has no separate list: gates load each package's own
  * `tsdown.config.ts`, call it for the Client face, and ask this.
  * @param configs - configs a package's build-face function returned.
- * @returns true when at least one config was built by {@link staticLinked}.
+ * @returns true when at least one config belongs to static module or shell assembly.
  */
 export function isStaticLinkedConfig(configs: readonly UserConfig[]): boolean {
   return configs.some(config => (config.plugins as readonly { name?: string }[] | undefined ?? [])
@@ -303,7 +325,9 @@ interface AssetContext extends AssetEmitter {
   addWatchFile(id: string): void
 }
 
-function staticLinkedConfig(id: string, entry: string, outputName = basename(entry, '.js')): UserConfig {
+function staticLinkedConfig(
+  id: string, entry: string, outputName = basename(entry, '.js'),
+): UserConfig {
   const emitted = new Set<string>()
   const isolation = clientInputIsolation(id)
   return {
@@ -326,10 +350,9 @@ function staticLinkedConfig(id: string, entry: string, outputName = basename(ent
       sourcemapPathTransform: isolation.sourcePath,
     },
     plugins: [{
-      // Contract 1. `pre` because tsdown's own deps plugin would otherwise
-      // resolve and inline every specifier missing from the npm production
-      // sections, which is the coupling this preset exists to remove. The name
-      // is also the roster marker {@link isStaticLinkedConfig} reads.
+      // Resolve before tsdown's dependency plugin so the shell retains bare
+      // imports independently of npm dependency sections. The name also marks
+      // this config for the static assembly roster.
       name: STATIC_LINKED_PLUGIN,
       resolveId: {
         order: 'pre' as const,
@@ -340,8 +363,7 @@ function staticLinkedConfig(id: string, entry: string, outputName = basename(ent
         },
       },
     }, tscSourceMapPlugin(), isolation.plugin, {
-      // Contract 4. The import survives verbatim and the sheet lands beside the
-      // JavaScript, so the shell's CSS Modules pipeline sees a real stylesheet.
+      // Preserve stylesheet imports for the shell's final CSS build.
       name: 'dsh-css-asset',
       async resolveId(this: AssetEmitter, source: string, importer: string | undefined) {
         if (!source.endsWith('.css') || importer === undefined) return null
@@ -358,6 +380,169 @@ function staticLinkedConfig(id: string, entry: string, outputName = basename(ent
       },
     }],
   }
+}
+
+/**
+ * An ordinary ESM library with one more export, the {@link STATIC_MODULE_MANIFEST_EXPORT} manifest. Every import stays
+ * for the shell build, including third-party stylesheets; one that names a module-table entry also leaves a `require`
+ * call in the manifest factory, as in a dynamic bundle, so Modules records the dependency. The package's own CSS
+ * imports become the manifest's deferred stylesheet metadata instead of installing styles.
+ */
+function staticManifestConfig(id: string, packageDir: string, entry: string): UserConfig {
+  const config = staticLinkedConfig(id, entry, 'index')
+  const styles = new Map<string, CompiledClientStyle>()
+  const imports = new Map<string, string>()
+  const emitted = new Set<string>()
+  const sourceRoot = realDirectory(resolvePath(packageDir, 'src'))
+  const resource = (context: AssetContext, file: string): string => {
+    const real = realpathSync(file)
+    context.addWatchFile(real)
+    const local = pathBelow(sourceRoot, real)
+    if (local !== undefined) {
+      const name = local.split(sep).join('/')
+      if (!emitted.has(name)) {
+        emitted.add(name)
+        context.emitFile({ type: 'asset', fileName: name, source: readFileSync(real), originalFileName: real })
+      }
+      return `new URL(${JSON.stringify(`./${name}`)}, import.meta.url).href`
+    }
+    let directory = dirname(real)
+    while (dirname(directory) !== directory) {
+      const manifestPath = join(directory, 'package.json')
+      if (existsSync(manifestPath)) {
+        const owner = JSON.parse(readFileSync(manifestPath, 'utf8')) as { name?: string }
+        if (typeof owner.name === 'string') {
+          const specifier = `${owner.name}/${relative(directory, real).split(sep).join('/')}?url`
+          let binding = imports.get(specifier)
+          if (binding === undefined) {
+            binding = `__dshStaticAsset${imports.size}`
+            imports.set(specifier, binding)
+          }
+          return binding
+        }
+      }
+      directory = dirname(directory)
+    }
+    throw new Error(`tsdown: ${id}: asset ${file} has no package owner`)
+  }
+  const css: TsdownPlugin = {
+    name: 'dsh-static-css-metadata',
+    buildStart() { styles.clear(); imports.clear(); emitted.clear() },
+    resolveId: {
+      order: 'pre',
+      handler(source, importer) {
+        if (importer === undefined) return null
+        const file = source.endsWith(INLINE_CSS_QUERY) ? source.slice(0, -INLINE_CSS_QUERY.length) : source
+        // A third-party stylesheet stays a bare import, so the shell's Vite build applies its own processing.
+        if (!file.endsWith('.css') || isBareSpecifier(file)) return null
+        const resolved = sourceAssetPath(file, importer)
+        return (source.endsWith(INLINE_CSS_QUERY) ? INLINE_CSS_VIRTUAL_PREFIX : CSS_VIRTUAL_PREFIX) + resolved + CSS_VIRTUAL_SUFFIX
+      },
+    },
+    async load(virtualId) {
+      const inline = virtualId.startsWith(INLINE_CSS_VIRTUAL_PREFIX)
+      if (!inline && !virtualId.startsWith(CSS_VIRTUAL_PREFIX)) return null
+      const file = virtualId.slice((inline ? INLINE_CSS_VIRTUAL_PREFIX : CSS_VIRTUAL_PREFIX).length, -CSS_VIRTUAL_SUFFIX.length)
+      this.addWatchFile(file)
+      const references = new Map<string, string>()
+      const nonce = randomBytes(8).toString('hex')
+      const rewrite = (url: Url): Url | undefined => {
+        if (url.url === '' || url.url.startsWith('#') || url.url.startsWith('/') || URL_SCHEME.test(url.url)) return undefined
+        const parts = /^([^?#]+)(.*)$/.exec(url.url)!
+        const expression = resource(this, resolvePath(dirname(file), decodeURIComponent(parts[1]!)))
+        const marker = `__dshStaticCss_${nonce}_${references.size}__`
+        references.set(marker, parts[2] === '' ? expression : `(${expression} + ${JSON.stringify(parts[2])})`)
+        return { ...url, url: marker }
+      }
+      const result = transform({ filename: file, code: await readFile(file), minify: true,
+        ...(file.endsWith('.module.css') ? { cssModules: { pattern: '[hash]_[local]' } } : {}),
+        visitor: {
+          Url: rewrite,
+          Image(image) {
+            if (image.type !== 'image-set') return undefined
+            return { ...image, value: { ...image.value, options: image.value.options.map(option => {
+              const url = option.image.type === 'url' ? rewrite(option.image.value) : undefined
+              return url === undefined ? option : { ...option, image: { type: 'url' as const, value: url } }
+            }) } }
+          },
+        },
+      })
+      const text = result.code.toString()
+      const pieces: string[] = []
+      let last = 0
+      if (references.size > 0) for (const match of text.matchAll(new RegExp([...references.keys()].join('|'), 'gu'))) {
+        pieces.push(JSON.stringify(text.slice(last, match.index)), references.get(match[0])!)
+        last = match.index + match[0].length
+      }
+      pieces.push(JSON.stringify(text.slice(last)))
+      const expression = pieces.join(' + ')
+      if (inline) return `export default ${expression};`
+      const classMap = Object.fromEntries(Object.entries(result.exports ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([key, value]) => [key, value.name]))
+      styles.set(virtualId, compiledClientStyle(id, packageDir, file, expression))
+      return { code: `export default ${JSON.stringify(classMap)};`, moduleSideEffects: 'no-treeshake' }
+    },
+  }
+  const envelope: TsdownPlugin = {
+    name: 'dsh-static-module-manifest',
+    renderChunk(code, chunk) {
+      if (!chunk.isEntry) throw new Error(`tsdown: ${id}: static module unexpectedly emitted ${chunk.fileName}`)
+      const output = new Rolldown.RolldownMagicString(code)
+      const imported: string[] = []
+      const getters: string[] = []
+      const stars: string[] = []
+      // Each module-table import also leaves a require in the factory, so Modules records the dependency.
+      const required = new Set<string>()
+      const table = (specifier: string): void => {
+        if (coversRequest(PLATFORM_REQUESTS, specifier)) required.add(specifier)
+      }
+      let exportObject = '__dshModuleExports'
+      while (code.includes(exportObject)) exportObject += '_'
+      const key = (name: { type: string; name?: string; value?: unknown }): string => name.type === 'Identifier' ? name.name! : String(name.value)
+      const getter = (exported: string, value: string): void => {
+        if (exported === STATIC_MODULE_MANIFEST_EXPORT) throw new Error(`tsdown: ${id}: ${exported} is reserved for the module manifest`)
+        getters.push(`${JSON.stringify(exported)}: { enumerable: true, get: () => ${value} }`)
+      }
+      // The ordinary exports stay as written; the manifest factory returns live views of the same bindings.
+      for (const statement of this.parse(code).body) {
+        if (statement.type === 'ImportDeclaration') {
+          table(String(statement.source.value))
+        } else if (statement.type === 'ExportNamedDeclaration') {
+          if (statement.declaration !== null) throw new Error(`tsdown: ${id}: unsupported generated declaration export`)
+          let source: string | undefined
+          if (statement.source !== null) {
+            table(String(statement.source.value))
+            source = `__dshReexport${imported.length}`
+            imported.push(`import * as ${source} from ${JSON.stringify(String(statement.source.value))};`)
+          }
+          for (const specifier of statement.specifiers) {
+            getter(key(specifier.exported), source === undefined ? key(specifier.local) : `${source}[${JSON.stringify(key(specifier.local))}]`)
+          }
+        } else if (statement.type === 'ExportAllDeclaration') {
+          table(String(statement.source.value))
+          const binding = `__dshReexport${imported.length}`
+          imported.push(`import * as ${binding} from ${JSON.stringify(String(statement.source.value))};`)
+          if (statement.exported !== null) getter(key(statement.exported), binding)
+          else stars.push(binding)
+        } else if (statement.type === 'ExportDefaultDeclaration') {
+          throw new Error(`tsdown: ${id}: unsupported generated default declaration`)
+        }
+      }
+      for (const [source, binding] of imports) imported.push(`import ${binding} from ${JSON.stringify(source)};`)
+      const resources = Object.keys(chunk.modules).flatMap(module => {
+        const style = styles.get(module)
+        return style === undefined ? [] : [`${JSON.stringify(style.path)}: { text: (context) => ${style.expression} }`]
+      })
+      if (imported.length > 0) output.prepend(`${imported.join('\n')}\n`)
+      const starExports = stars.map(binding => `for (const key of Object.keys(${binding})) if (key !== 'default' && !Object.hasOwn(${exportObject}, key)) Object.defineProperty(${exportObject}, key, { enumerable: true, get: () => ${binding}[key] });`).join('\n')
+      const metadata = resources.length === 0 ? '' : `, meta: () => ({ stylesheets: {${resources.join(',')}} })`
+      const requires = [...required].map(specifier => `require(${JSON.stringify(specifier)});\n`).join('')
+      output.append(`\nexport const ${STATIC_MODULE_MANIFEST_EXPORT} = { id: ${JSON.stringify(id)}, factory: (require) => {\n${requires}`
+        + `const ${exportObject} = Object.defineProperties({}, {${getters.join(',')}});\n${starExports}\nreturn ${exportObject};\n}${metadata} };\n`)
+      return output
+    },
+  }
+  config.plugins = [css, ...(config.plugins as TsdownPlugin[]).filter(plugin => plugin.name !== 'dsh-css-asset'), envelope]
+  return config
 }
 
 /** Whether a specifier names a package rather than a file next to its importer. */
@@ -432,9 +617,8 @@ function productionExternals(manifest: PackageManifest): readonly RegExp[] {
 }
 
 /**
- * Module-table specifiers one `dsh.client` declaration requests. Matching is
- * exact, never normalized: a package declares the specifier its own code
- * imports, and the loader keys static entries the same way.
+ * Module-table specifiers one `dsh.client` declaration requests, as declared.
+ * {@link coversRequest} decides which import specifiers a request covers.
  * @param subject - package name, used in diagnostics.
  * @param declaration - the package's `dsh.client` object.
  * @returns the requested specifiers, empty when the package declares none.
@@ -445,6 +629,19 @@ export function requestedExternals(
   declaration: { readonly external?: unknown },
 ): ReadonlySet<string> {
   return new Set(optionalStringArray(subject, 'dsh.client.external', declaration.external) ?? [])
+}
+
+/**
+ * Whether module-table requests cover one import specifier: the specifier itself is requested, or it ends in
+ * `/client` and the specifier without that suffix is requested. The module table resolves a `<specifier>/client` it
+ * does not hold exactly through {@link stripClientSuffix}, so a bundle that imports either spelling of a requested
+ * row leaves both to the same module-table entry and never inlines a private copy.
+ * @param requested - the baseline plus the package's explicit requests.
+ * @param specifier - import specifier as the bundled code writes it.
+ * @returns true when the specifier stays a module-table `require`.
+ */
+export function coversRequest(requested: ReadonlySet<string>, specifier: string): boolean {
+  return requested.has(specifier) || requested.has(stripClientSuffix(specifier))
 }
 
 /**
@@ -472,30 +669,116 @@ function matchesSpecifier(patterns: readonly RegExp[], specifier: string): boole
   return patterns.some(pattern => pattern.test(specifier))
 }
 
-/** Render package-local dynamic imports through the Client module loader's asynchronous operation. */
-function asyncChunkRequirePlugin(): TsdownPlugin {
+/** The static imports of a rendered or emitted chunk, by emitted file name. */
+interface ChunkImports {
+  readonly imports: readonly string[]
+}
+
+/**
+ * Package-local chunks one chunk requires synchronously.
+ * @param chunk - Rendered or emitted chunk.
+ * @returns The `client.<name>.js` file names among its static imports.
+ */
+function localImports(chunk: ChunkImports): string[] {
+  return chunk.imports.filter(file => CLIENT_CHUNK_FILE.test(file))
+}
+
+/**
+ * Package-local chunks reachable through synchronous requires, dependencies before their dependents.
+ * @param chunks - Chunks of one output by file name.
+ * @param start - Chunk whose synchronous requires are followed; not part of the result.
+ * @returns The reachable chunk file names.
+ */
+function localClosure(chunks: Readonly<Record<string, ChunkImports>>, start: string): string[] {
+  const order: string[] = []
+  const seen = new Set([start])
+  const visit = (file: string): void => {
+    for (const dependency of localImports(chunks[file] ?? { imports: [] })) {
+      if (seen.has(dependency)) continue
+      seen.add(dependency)
+      visit(dependency)
+      order.push(dependency)
+    }
+  }
+  visit(start)
+  return order
+}
+
+/** Trailing source-map reference of one emitted chunk, removed when the chunk moves into the entry file. */
+const CHUNK_SOURCEMAP_COMMENT = /\n\/\/# sourceMappingURL=\S+\s*$/u
+
+/**
+ * Render package-local chunk requests for the Client module loader. A dynamic import becomes `require.async`
+ * with a `deps` prefetch hint naming the target's synchronous chunk closure; the chunks the entry requires
+ * synchronously, transitively, move into the entry file ahead of its own registration. A dynamic import of such a
+ * chunk keeps Rolldown's synchronous `require` inside a resolved promise: the entry file registers the chunk before
+ * any code of the package runs, and the chunk has no file left to download.
+ * @param entryFileName - The package entry's emitted file name.
+ * @returns The rendering plugin.
+ */
+function asyncChunkRequirePlugin(entryFileName: string): TsdownPlugin {
   return {
     name: 'dsh-client-async-chunk-require',
-    renderChunk(code, chunk, outputOptions) {
+    renderChunk(code, chunk, outputOptions, meta) {
       if (outputOptions.format !== 'cjs') return null
+      // The loader keys the entry by its package id, so a chunk has no relative specifier that reaches it.
+      if (!chunk.isEntry && [...chunk.imports, ...chunk.dynamicImports.map(file => file.replace(/^\.\//u, ''))].includes(entryFileName)) {
+        throw new Error(
+          `client bundle compiler: ${chunk.fileName} imports the package entry ${entryFileName}; `
+          + 'move the code it shares with the entry into a module that both import',
+        )
+      }
       const transformed = new Rolldown.RolldownMagicString(code)
+      const colocated = new Set(localClosure(meta.chunks, entryFileName))
       for (const dynamicImport of chunk.dynamicImports) {
         const fileName = dynamicImport.startsWith('./') ? dynamicImport.slice(2) : dynamicImport
-        if (!/^client\.[A-Za-z0-9][A-Za-z0-9._-]*\.js$/.test(fileName)) continue
+        if (!CLIENT_CHUNK_FILE.test(fileName) || colocated.has(fileName)) continue
         const specifier = `./${fileName}`
-        const call = new RegExp(
+        const expression = new RegExp(
           `Promise\\.resolve\\(\\)\\.then\\(\\(\\)\\s*=>\\s*require\\((['"])${escapeSpecifier(specifier)}\\1\\)\\)`,
           'gu',
         )
-        const matches = [...code.matchAll(call)]
+        const matches = [...code.matchAll(expression)]
         if (matches.length === 0) {
           throw new Error(`client bundle compiler: dynamic chunk ${JSON.stringify(specifier)} has no generated import expression`)
         }
+        const preload = localClosure(meta.chunks, fileName).filter(file => !colocated.has(file)).map(file => `./${file}`)
+        const call = preload.length === 0
+          ? `require.async(${JSON.stringify(specifier)})`
+          : `require.async(${JSON.stringify(specifier)}, { deps: ${JSON.stringify(preload)} })`
         for (const match of matches) {
-          transformed.overwrite(match.index, match.index + match[0].length, `require.async(${JSON.stringify(specifier)})`)
+          transformed.overwrite(match.index, match.index + match[0].length, call)
         }
       }
       return transformed.hasChanged() ? transformed : null
+    },
+    generateBundle: {
+      // After every other check, so input isolation still reads each chunk's own modules and imports.
+      order: 'post',
+      handler(_options, bundle) {
+        const entry = bundle[entryFileName]
+        if (entry?.type !== 'chunk') return
+        const chunks: Record<string, Rolldown.OutputChunk> = {}
+        for (const output of Object.values(bundle)) if (output.type === 'chunk') chunks[output.fileName] = output
+        const colocated = localClosure(chunks, entryFileName)
+        if (colocated.length === 0) return
+        // Each chunk keeps its own registration, so the entry file registers them before the entry.
+        const prefix = colocated.map(file => `${chunks[file]!.code.replace(CHUNK_SOURCEMAP_COMMENT, '')}\n`).join('')
+        entry.code = prefix + entry.code
+        // The moved chunks have no mappings; the entry's own lines move down by the inserted line count.
+        const shift = ';'.repeat(prefix.split('\n').length - 1)
+        if (entry.map !== null) entry.map.mappings = shift + entry.map.mappings
+        const mapAsset = bundle[`${entryFileName}.map`]
+        if (mapAsset?.type === 'asset' && typeof mapAsset.source === 'string') {
+          const map = JSON.parse(mapAsset.source) as { mappings: string }
+          map.mappings = shift + map.mappings
+          mapAsset.source = JSON.stringify(map)
+        }
+        for (const file of colocated) {
+          delete bundle[file]
+          delete bundle[`${file}.map`]
+        }
+      },
     },
     async writeBundle(outputOptions, bundle) {
       const entry = Object.values(bundle).find(output => output.type === 'chunk' && output.isEntry)
@@ -541,14 +824,16 @@ function packageAssetCall(reference: string): string {
  * or drops a declaration.
  * @param css - stylesheet text after the rewrite.
  * @param references - reference of each placeholder the rewrite inserted into this stylesheet.
+ * @param resolver - Resolver expression in the generated factory's execution context.
  * @returns a string literal, or a concatenation of literals and resolver calls.
  */
-function stylesheetSource(css: string, references: ReadonlyMap<string, string>): string {
+function stylesheetSource(css: string, references: ReadonlyMap<string, string>, resolver = PACKAGE_ASSET_CALL): string {
   if (references.size === 0) return JSON.stringify(css)
   const parts: string[] = []
   let last = 0
   for (const match of css.matchAll(new RegExp([...references.keys()].join('|'), 'gu'))) {
-    parts.push(JSON.stringify(css.slice(last, match.index)), packageAssetCall(references.get(match[0]) as string))
+    const reference = JSON.stringify(references.get(match[0]) as string)
+    parts.push(JSON.stringify(css.slice(last, match.index)), `${resolver}(${reference})`)
     last = match.index + match[0].length
   }
   parts.push(JSON.stringify(css.slice(last)))
@@ -557,10 +842,73 @@ function stylesheetSource(css: string, references: ReadonlyMap<string, string>):
 
 /** One stylesheet's `url()` rewrite: the lightningcss options and the references they insert while transforming. */
 interface StylesheetAssets {
-  /** lightningcss options; empty when the stylesheet lies outside the package's own `src`. */
+  /** lightningcss options; empty when the stylesheet belongs neither to the package's own `src` nor to a dependency package. */
   readonly options: { readonly visitor?: Visitor<CustomAtRules> }
   /** Reference of each placeholder inserted during the transform that uses {@link options}. */
   readonly references: ReadonlyMap<string, string>
+  /** Rewrite the stylesheet source before the transform that uses {@link options}. */
+  readonly prepare: (code: Uint8Array) => Uint8Array
+}
+
+/** Directory whose files one stylesheet may publish as package assets, and their path prefix below `lib/assets/`. */
+interface AssetBase {
+  /** Real directory path, or undefined when it does not exist. */
+  readonly dir: string | undefined
+  /** Prefix of the emitted asset path below `lib/assets/`. */
+  readonly prefix: string
+  /** Allowed location named in the diagnostic for a file outside {@link dir}. */
+  readonly label: string
+}
+
+/**
+ * Find the dependency package that owns a file outside the package's own sources.
+ * @param ownDir - Real directory of the package being built.
+ * @param file - Real file path.
+ * @returns The nearest package directory above the file that declares a name, with that name; undefined when it is
+ *   the package being built or no named package owns the file.
+ */
+function dependencyPackageOf(ownDir: string, file: string): { readonly dir: string, readonly name: string } | undefined {
+  let directory = dirname(file)
+  while (dirname(directory) !== directory) {
+    const manifestPath = join(directory, 'package.json')
+    if (existsSync(manifestPath)) {
+      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as { name?: string }
+      if (typeof manifest.name === 'string') return directory === ownDir ? undefined : { dir: directory, name: manifest.name }
+    }
+    directory = dirname(directory)
+  }
+  return undefined
+}
+
+/**
+ * Keep only the first `url()` source of every `@font-face` rule, the source a browser that supports it loads, so a
+ * dependency stylesheet publishes one font file per face. Other sources, such as `local()`, stay.
+ * @param filename - Stylesheet path, used in diagnostics.
+ * @param code - Stylesheet source.
+ * @returns The stylesheet with at most one `url()` source per font face.
+ */
+function firstFontSources(filename: string, code: Uint8Array): Uint8Array {
+  return transform({
+    filename,
+    code,
+    visitor: { Rule: { 'font-face'(rule) {
+      let changed = false
+      for (const property of rule.value.properties) {
+        if (property.type !== 'source') continue
+        const first = property.value.find(source => source.type === 'url')
+        const kept = property.value.filter(source => source.type !== 'url' || source === first)
+        if (kept.length === property.value.length) continue
+        changed = true
+        // lightningcss reports a source without format() as `format: null` but accepts it back only without the field.
+        property.value = kept.map((source) => {
+          if (source.type !== 'url' || source.value.format !== null) return source
+          const { format: _absent, ...value } = source.value
+          return { ...source, value }
+        })
+      }
+      return changed ? rule : undefined
+    } } },
+  }).code
 }
 
 /** Browser-face package assets: the import plugin and the stylesheet `url()` rewrite share one per-build emission record. */
@@ -571,19 +919,23 @@ interface PackageAssets {
    * Select the lightningcss options that rewrite one stylesheet's relative `url()` values.
    * @param context - plugin context of the stylesheet loader, which emits each referenced asset.
    * @param stylesheet - physical stylesheet path.
-   * @returns a `url()` visitor when the stylesheet lies inside the package's own `src`, otherwise no options,
-   *   and the references the visitor inserts.
+   * @returns a `url()` visitor when the stylesheet lies inside the package's own `src` or inside a dependency
+   *   package, otherwise no options; the references the visitor inserts; and the source rewrite, which keeps the
+   *   first font source of a dependency stylesheet and leaves other stylesheets unchanged.
    * @throws {Error} from the visitor when a relative `url()` does not name a publishable package asset.
    */
   urlRewrite(context: AssetContext, stylesheet: string): StylesheetAssets
 }
 
 /**
- * Build the package-asset rules of one dynamic browser bundle. A referenced
- * file must lie under the package's own `src/client/assets/`, have a supported
- * extension, and be published by the `./assets/*` export; it is emitted once
- * per build under `lib/assets/` at its relative path with the content revision
- * inserted before the extension, and the reference compiles to the module loader's
+ * Build the package-asset rules of one dynamic browser bundle. A file that the
+ * package's own sources reference must lie under its `src/client/assets/`; a
+ * file that a dependency package's stylesheet references must lie inside that
+ * dependency package and is emitted under `vendor/<dependency name>/` at its
+ * path within the dependency. Either file must have a supported extension, and
+ * the package must publish the `./assets/*` export; it is emitted once per build
+ * under `lib/assets/` at its relative path with the content revision inserted
+ * before the extension, and the reference compiles to the module loader's
  * synchronous resolver call on its document-relative URL.
  * A one-shot build deletes files under `lib/assets/` that it did not emit; a
  * watch build keeps them for pages still running an earlier generation.
@@ -597,8 +949,9 @@ function packageAssets(manifest: PackageManifest, packageDir: string): PackageAs
   const assetsDir = resolvePath(sourceDir, 'client', 'assets')
   /** Reference of every asset emitted in the current build, keyed by its real path. */
   const references = new Map<string, string>()
+  const ownAssets = (): AssetBase => ({ dir: realDirectory(assetsDir), prefix: '', label: 'src/client/assets; move the asset there' })
 
-  const reference = (context: AssetContext, file: string): string => {
+  const reference = (context: AssetContext, file: string, base: AssetBase = ownAssets()): string => {
     let realPath: string
     try {
       realPath = realpathSync(file)
@@ -607,9 +960,9 @@ function packageAssets(manifest: PackageManifest, packageDir: string): PackageAs
     }
     const emitted = references.get(realPath)
     if (emitted !== undefined) return emitted
-    const below = pathBelow(realDirectory(assetsDir), realPath)
-    if (below === undefined) throw new Error(`tsdown: ${name}: ${file} is outside src/client/assets; move the asset there`)
-    const assetPath = below.split(sep).join('/')
+    const below = pathBelow(base.dir, realPath)
+    if (below === undefined) throw new Error(`tsdown: ${name}: ${file} is outside ${base.label}`)
+    const assetPath = base.prefix + below.split(sep).join('/')
     if (assetPath.split('/').some(segment => UNSERVABLE_ASSET_SEGMENT.test(segment) || segment.toLowerCase() === 'node_modules')) {
       throw new Error(`tsdown: ${name}: ${file} has a node_modules path segment or one containing %, #, ?, \\ or NUL, which the asset route cannot serve; rename it`)
     }
@@ -668,7 +1021,17 @@ function packageAssets(manifest: PackageManifest, packageDir: string): PackageAs
     urlRewrite(context, stylesheet) {
       const inserted = new Map<string, string>()
       const nonce = randomBytes(6).toString('hex')
-      if (pathBelow(realDirectory(sourceDir), realpathSync(stylesheet)) === undefined) return { options: {}, references: inserted }
+      const realStylesheet = realpathSync(stylesheet)
+      let assetBase: AssetBase
+      let prepare = (code: Uint8Array): Uint8Array => code
+      if (pathBelow(realDirectory(sourceDir), realStylesheet) !== undefined) {
+        assetBase = ownAssets()
+      } else {
+        const dependency = dependencyPackageOf(realpathSync(packageDir), realStylesheet)
+        if (dependency === undefined) return { options: {}, references: inserted, prepare }
+        assetBase = { dir: dependency.dir, prefix: `vendor/${dependency.name}/`, label: `dependency ${dependency.name}` }
+        prepare = code => firstFontSources(stylesheet, code)
+      }
       const base = dirname(stylesheet)
       const rewrite = (url: Url): Url | undefined => {
         // Empty values, fragments, root-relative paths, schemes such as `data:`, and placeholders name no package file.
@@ -678,7 +1041,7 @@ function packageAssets(manifest: PackageManifest, packageDir: string): PackageAs
           throw new Error(`tsdown: ${name}: ${stylesheet} references ${JSON.stringify(url.url)}; a package asset url() takes no fragment or query`)
         }
         const placeholder = `__dshPackageAsset_${nonce}_${String(inserted.size)}__`
-        inserted.set(placeholder, reference(context, resolvePath(base, url.url)))
+        inserted.set(placeholder, reference(context, resolvePath(base, url.url), assetBase))
         return { ...url, url: placeholder }
       }
       return {
@@ -697,6 +1060,7 @@ function packageAssets(manifest: PackageManifest, packageDir: string): PackageAs
           },
         },
         references: inserted,
+        prepare,
       }
     },
   }
@@ -784,9 +1148,37 @@ function clientConfig(
 ): UserConfig {
   const id = manifest.name
   let requested: ReadonlySet<string> | undefined
-  const isRequested = (specifier: string): boolean => (requested ??= clientExternals(manifest)).has(specifier)
+  const isRequested = (specifier: string): boolean => coversRequest(requested ??= clientExternals(manifest), specifier)
   const isolation = clientInputIsolation(id)
   const assets = packageAssets(manifest, packageDir)
+  const styles = new Map<string, CompiledClientStyle>()
+  const packageRequire = createRequire(resolvePath(packageDir, 'package.json'))
+  const resolveStylesheet = (source: string, importer: string | undefined): string => isBareSpecifier(source)
+    ? packageRequire.resolve(source)
+    : importer === undefined ? source : sourceAssetPath(source, importer)
+  const styleMarker = `/*__dshChunkStyles_${randomBytes(16).toString('hex')}__*/`
+  /**
+   * Compile one physical stylesheet with its package-asset `url()` rewrite and register it as a watch dependency,
+   * which its virtual module id otherwise hides from Rolldown's watch graph.
+   */
+  const compileStylesheet = async (context: AssetContext, fileId: string, cssModules: boolean): Promise<{
+    readonly code: string
+    readonly exports: CSSModuleExports | void
+    readonly references: ReadonlyMap<string, string>
+  }> => {
+    context.addWatchFile(fileId)
+    const source = await readFile(fileId)
+    const stylesheetAssets = assets.urlRewrite(context, fileId)
+    const { code, exports } = transform({
+      filename: fileId,
+      code: stylesheetAssets.prepare(source),
+      ...cssModules ? { cssModules: { pattern: '[hash]_[local]' } } : {},
+      minify: true,
+      ...stylesheetAssets.options,
+    })
+    return { code: code.toString(), exports, references: stylesheetAssets.references }
+  }
+  const entryFileName = dualClient ? 'client.browser.js' : 'client.js'
   return {
     name: `${id}/client`,
     entry: { client: entry },
@@ -863,69 +1255,76 @@ function clientConfig(
           + '(type-only imports are erased and never reach this gate)',
         )
       },
-    }, tscSourceMapPlugin(), asyncChunkRequirePlugin(), isolation.plugin, {
+    }, tscSourceMapPlugin(), asyncChunkRequirePlugin(entryFileName), isolation.plugin, {
+      name: 'dsh-client-style-factory',
+      renderChunk(code, chunk) {
+        const marker = code.indexOf(styleMarker)
+        if (marker < 0 || code.indexOf(styleMarker, marker + styleMarker.length) !== -1) {
+          throw new Error(`tsdown: ${id}: missing or repeated style factory marker in ${chunk.fileName}`)
+        }
+        const resources = new Map<string, CompiledClientStyle>()
+        for (const moduleId of Object.keys(chunk.modules)) {
+          const style = styles.get(moduleId)
+          if (style !== undefined) resources.set(style.path, style)
+        }
+        const expression = [...resources.values()].map(style =>
+          `${JSON.stringify(style.path)}: { text: (context) => ${style.expression} }`).join(',')
+        const output = new Rolldown.RolldownMagicString(code)
+        output.overwrite(marker, marker + styleMarker.length,
+          resources.size === 0 ? '' : `, meta: () => ({ stylesheets: {${expression}} })`)
+        return output
+      },
+    }, {
       name: 'dsh-css-modules-inline',
       resolveId(source: string, importer: string | undefined) {
         if (!source.endsWith('.module.css')) return null
-        const abs = importer !== undefined ? sourceAssetPath(source, importer) : source
+        const abs = resolveStylesheet(source, importer)
         return CSS_VIRTUAL_PREFIX + abs + CSS_VIRTUAL_SUFFIX
       },
       async load(virtualId: string) {
         if (!virtualId.startsWith(CSS_VIRTUAL_PREFIX)) return null
         const fileId = virtualId.slice(CSS_VIRTUAL_PREFIX.length, -CSS_VIRTUAL_SUFFIX.length)
-        // The virtual id otherwise hides the physical stylesheet from Rolldown's watch graph.
-        this.addWatchFile(fileId)
-        const source = await readFile(fileId)
-        const stylesheetAssets = assets.urlRewrite(this, fileId)
-        const { code, exports: cssExports } = transform({
-          filename: fileId,
-          code: source,
-          cssModules: { pattern: '[hash]_[local]' },
-          minify: true,
-          ...stylesheetAssets.options,
-        })
+        const compiled = await compileStylesheet(this, fileId, true)
         const classMap: Record<string, string> = {}
-        const exportEntries = Object.entries(cssExports ?? {})
+        const exportEntries = Object.entries(compiled.exports ?? {})
           .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
         for (const [local, exp] of exportEntries) classMap[local] = exp.name
-        return styleInjectionModule(id, fileId, stylesheetSource(code.toString(), stylesheetAssets.references), classMap)
+        styles.set(virtualId, compiledClientStyle(id, packageDir, fileId,
+          stylesheetSource(compiled.code, compiled.references, 'context.asset')))
+        return { code: `export default ${JSON.stringify(classMap)};`, moduleSideEffects: 'no-treeshake' }
       },
     }, {
       name: 'dsh-css-text-inline',
       resolveId(source: string, importer: string | undefined) {
         if (!source.endsWith(`.css${INLINE_CSS_QUERY}`)) return null
         const stylesheet = source.slice(0, -INLINE_CSS_QUERY.length)
-        const abs = importer !== undefined ? sourceAssetPath(stylesheet, importer) : stylesheet
+        const abs = resolveStylesheet(stylesheet, importer)
         return INLINE_CSS_VIRTUAL_PREFIX + abs + CSS_VIRTUAL_SUFFIX
       },
       async load(virtualId: string) {
         if (!virtualId.startsWith(INLINE_CSS_VIRTUAL_PREFIX)) return null
         const fileId = virtualId.slice(INLINE_CSS_VIRTUAL_PREFIX.length, -CSS_VIRTUAL_SUFFIX.length)
-        this.addWatchFile(fileId)
-        const source = await readFile(fileId)
-        const stylesheetAssets = assets.urlRewrite(this, fileId)
-        const { code } = transform({ filename: fileId, code: source, minify: true, ...stylesheetAssets.options })
-        return `export default ${stylesheetSource(code.toString(), stylesheetAssets.references)};`
+        const compiled = await compileStylesheet(this, fileId, false)
+        return `export default ${stylesheetSource(compiled.code, compiled.references)};`
       },
     }, {
       name: 'dsh-css-global-inline',
       resolveId(source: string, importer: string | undefined) {
         if (!source.endsWith('.css') || source.endsWith('.module.css')) return null
-        const abs = importer !== undefined ? sourceAssetPath(source, importer) : source
+        const abs = resolveStylesheet(source, importer)
         return GLOBAL_CSS_VIRTUAL_PREFIX + abs + CSS_VIRTUAL_SUFFIX
       },
       async load(virtualId: string) {
         if (!virtualId.startsWith(GLOBAL_CSS_VIRTUAL_PREFIX)) return null
         const fileId = virtualId.slice(GLOBAL_CSS_VIRTUAL_PREFIX.length, -CSS_VIRTUAL_SUFFIX.length)
-        this.addWatchFile(fileId)
-        const source = await readFile(fileId)
-        const stylesheetAssets = assets.urlRewrite(this, fileId)
-        const { code } = transform({ filename: fileId, code: source, minify: true, ...stylesheetAssets.options })
-        return styleInjectionModule(id, fileId, stylesheetSource(code.toString(), stylesheetAssets.references))
+        const compiled = await compileStylesheet(this, fileId, false)
+        styles.set(virtualId, compiledClientStyle(id, packageDir, fileId,
+          stylesheetSource(compiled.code, compiled.references, 'context.asset')))
+        return { code: 'export {};', moduleSideEffects: 'no-treeshake' }
       },
     }, assets.plugin],
     outputOptions: {
-      entryFileNames: dualClient ? 'client.browser.js' : 'client.js',
+      entryFileNames: entryFileName,
       // The imported source basename becomes the published chunk name; package
       // files lists and artifact tests pin every intentional chunk.
       chunkFileNames: dualClient ? 'client.browser.[name].js' : 'client.[name].js',
@@ -938,12 +1337,16 @@ function clientConfig(
         isolation.sourcePath(source, mapPath)
         return browserSourcePath(source, mapPath)
       },
-      banner: chunk => `window.__ModuleLoader__.load({ id: ${JSON.stringify(id)}, ${chunk.isEntry ? '' : `chunk: ${JSON.stringify(chunk.fileName)}, `}factory: (require) => {`,
+      banner: (chunk) => {
+        const deps = localImports(chunk).map(file => `./${file}`)
+        return `window.__ModuleLoader__.load({ id: ${JSON.stringify(id)}, ${chunk.isEntry ? '' : `chunk: ${JSON.stringify(chunk.fileName)}, `}`
+          + `${deps.length === 0 ? '' : `deps: ${JSON.stringify(deps)}, `}factory: (require) => {`
+      },
       postBanner: (chunk) => {
         const prefix = clientBanner?.(chunk.fileName)
         return prefix === undefined ? '' : `${prefix}\n`
       },
-      footer: 'return module.exports; } });',
+      footer: `return module.exports; }${styleMarker} });`,
       intro: 'var module = { exports: {} }; var exports = module.exports;',
     },
   }

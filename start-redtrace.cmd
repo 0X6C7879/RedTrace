@@ -1,11 +1,11 @@
 @echo off
-rem RedTrace Node launcher (Windows). Node 24.11+ or 26+ is required.
+rem RedTrace Node launcher (Windows). Node 24.22.3+ or 26.13.1+ is required.
 setlocal EnableExtensions EnableDelayedExpansion
 set "ROOT=%~dp0"
 if "%ROOT:~-1%"=="\" set "ROOT=%ROOT:~0,-1%"
 
 rem Prefer a compatible system Node; use the bundled Node 24 runtime only as fallback.
-set "BUNDLED_NODE=%ROOT%\.redtrace\tools\node-v24.21.0-win-x64"
+set "BUNDLED_NODE=%ROOT%\.redtrace\tools\node-v24.22.3-win-x64"
 call :checkNode
 if "!NODE_SUPPORTED!"=="1" goto :nodeOk
 if exist "%BUNDLED_NODE%\node.exe" (
@@ -16,7 +16,7 @@ if exist "%BUNDLED_NODE%\node.exe" (
 :nodeUnsupported
 set "NODE_FOUND=none"
 for /f "delims=" %%v in ('node --version 2^>nul') do set "NODE_FOUND=%%v"
-echo error: Node.js 24.11+ or 26+ is required; found !NODE_FOUND! 1>&2
+echo error: Node.js 24.22.3+ or 26.13.1+ is required; found !NODE_FOUND! 1>&2
 exit /b 1
 
 :nodeOk
@@ -54,7 +54,11 @@ where node >nul 2>nul || exit /b 0
 for /f "tokens=1,2,3 delims=v." %%a in ('node --version') do (
   set "NODE_MAJOR=%%a"
   set "NODE_MINOR=%%b"
+  set "NODE_PATCH=%%c"
 )
-if !NODE_MAJOR! GTR 25 set "NODE_SUPPORTED=1"
-if !NODE_MAJOR! EQU 24 if !NODE_MINOR! GEQ 11 set "NODE_SUPPORTED=1"
+if !NODE_MAJOR! GTR 26 set "NODE_SUPPORTED=1"
+if !NODE_MAJOR! EQU 24 if !NODE_MINOR! GTR 22 set "NODE_SUPPORTED=1"
+if !NODE_MAJOR! EQU 24 if !NODE_MINOR! EQU 22 if !NODE_PATCH! GEQ 3 set "NODE_SUPPORTED=1"
+if !NODE_MAJOR! EQU 26 if !NODE_MINOR! GTR 13 set "NODE_SUPPORTED=1"
+if !NODE_MAJOR! EQU 26 if !NODE_MINOR! EQU 13 if !NODE_PATCH! GEQ 1 set "NODE_SUPPORTED=1"
 exit /b 0

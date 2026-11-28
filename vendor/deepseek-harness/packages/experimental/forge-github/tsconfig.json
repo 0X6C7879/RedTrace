@@ -21,6 +21,9 @@
       "path": "../forge"
     },
     {
+      "path": "../forge-session"
+    },
+    {
       "path": "../../subprocess/subprocess"
     },
     {
@@ -31,6 +34,12 @@
     },
     {
       "path": "../../util/values"
+    },
+    {
+      "path": "../../../vendor/loader"
+    },
+    {
+      "path": "../../settings/settings"
     }
   ]
 }

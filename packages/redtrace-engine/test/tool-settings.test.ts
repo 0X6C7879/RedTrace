@@ -6,7 +6,7 @@ import os from 'node:os'
 import vm from 'node:vm'
 import {serveEngine} from '../src/index.ts'
 const {load,mount}=await import(new URL('../../redtrace-dsh/lib/loader.js',import.meta.url).href)
-const {mountToolSettings,platformToolOptions}=await import(new URL('../compat/console.mjs',import.meta.url).href)
+const {mountToolSettings}=await import(new URL('../compat/console.mjs',import.meta.url).href)
 
 test('tool settings persist global and Worker bindings, including Commander; restore retains the native schema',async()=>{
  const root=mkdtempSync(path.join(os.tmpdir(),'tool-settings-'))
@@ -37,7 +37,7 @@ test('native dispatch honors global and scoped Worker switches for Commander, Wo
  const {Context}=await load('vendor/deepseek-harness/vendor/cordis/lib/index.js'),ctx=new Context()
  try{
   for(const module of ['vendor/deepseek-harness/packages/session/session-projection/lib/index.js','vendor/deepseek-harness/packages/subprocess/subprocess-local/lib/index.js','packages/redtrace-dsh/lib/core.js'])await mount(ctx,module)
-  await ctx.fiber.await();mountToolSettings(ctx,engine)
+  await ctx.fiber.await();await mountToolSettings(ctx,engine)
   const p=engine.store.createProject({title:'Switch fixture',origin:'local',goal:'verify'}).project
   const step=engine.store.addStep(p.id,{description:'fixture',sourceIds:['origin']}),run=engine.store.claim(p.id,'execute',{name:'soldier',backend:'mock'},step.id)
   const campaign=engine.legion.campaign(p.id);engine.legion.saveCampaign({...campaign,workerName:'commander'})
@@ -48,23 +48,25 @@ test('native dispatch honors global and scoped Worker switches for Commander, Wo
    const carrier=ctx.plugin({inject:['tools','systemPrompt'],apply(){}});await carrier.await()
    const agent:any={options:{},session:ctx.sessions.create(SessionId(id),{meta:{cwd:root}})}
    const scope=createScope(carrier.ctx,agent);agent.ctx=scope.ctx
-   agent.ctx.tools.register({redtrace:true,name:'fixture',description:'Real native dispatch',parameters:{type:'object',properties:{}},output:{schema:{type:'object',additionalProperties:true},render:()=>[{type:'text',text:'ran'}]},execute:()=>{bodies++;return{ran:true}}},platformToolOptions(engine,'fixture',id===run.id?'soldier':'general'))
+   agent.ctx.tools.register({redtrace:true,name:'fixture',description:'Real native dispatch',parameters:{type:'object',properties:{}},output:{schema:{type:'object',additionalProperties:true},render:()=>[{type:'text',text:'ran'}]},execute:()=>{bodies++;return{ran:true}}})
    agents.push(agent)
   }
-  const visible=async(agent:any)=>{const tools=ctx.get('tools'),selection=await tools.resolve({agent,signal:new AbortController().signal});try{return tools.schemas(agent,selection).map((t:any)=>t.name)}finally{selection.dispose()}}
+  const visible=(agent:any)=>ctx.get('tools').getAll(agent).map((tool:any)=>tool.name)
+  const {ToolStep}=await load('vendor/deepseek-harness/packages/core/tools/lib/pipeline.js')
   const set=(enabled:boolean,workers?:NonNullable<import('../src/types.ts').Worker['roles']>)=>engine.configuration.commit(engine.configuration.read().revision,raw=>{raw.tool_settings={fixture:{enabled,...(workers?{roles:workers}:{})}}})
-  const invoke=async(agent:any)=>{const tools=ctx.get('tools'),signal=new AbortController().signal,toolSet=await tools.resolve({agent,signal});try{const batch=await tools.execute({calls:[{type:'tool-call',name:'fixture',arguments:'{}',id:'switch-'+ ++callId}],agent,signal,toolSet});return batch.results[0].result}finally{toolSet.dispose()}}
+  const invoke=async(agent:any)=>{const tools=ctx.get('tools'),signal=new AbortController().signal,toolStep=ToolStep.capture(tools,agent);const batch=await tools.execute({calls:[{type:'tool-call',name:'fixture',arguments:'{}',id:'switch-'+ ++callId}],agent,signal,toolStep});return batch.results[0].result}
 
   assert.equal((await invoke(agents[0])).isError,false);assert.equal((await invoke(agents[1])).isError,false);assert.equal(bodies,2)
   assert((await visible(agents[0])).includes('fixture'));assert((await visible(agents[1])).includes('fixture'))
   engine.configuration.commit(engine.configuration.read().revision,raw=>{raw.tool_settings={read:{enabled:false}}})
   assert(!(await visible(agents[1])).includes('read'),'DSH binding hot-loads into the native selected Schema list')
   set(false);assert(!(await visible(agents[0])).includes('fixture'));assert(!(await visible(agents[1])).includes('fixture'));assert.equal((await invoke(agents[0])).isError,true);assert.equal((await invoke(agents[1])).isError,true);assert.equal(bodies,2)
-  set(true);const stale=await ctx.get('tools').resolve({agent:agents[1],signal:new AbortController().signal})
+  assert(ctx.get('redtraceToolRegistry').catalog(agents[1]).some((tool:any)=>tool.name==='fixture'),'disabled tools remain manageable')
+  set(true);const stale=ToolStep.capture(ctx.get('tools'),agents[1])
   set(true,['general']);assert((await visible(agents[0])).includes('fixture'));assert(!(await visible(agents[1])).includes('fixture'));assert.equal((await invoke(agents[0])).isError,false);assert.equal((await invoke(agents[1])).isError,true);assert.equal(bodies,3)
-  const {ToolExecutionPipeline}=await load('vendor/deepseek-harness/packages/core/tools/lib/pipeline.js'),pipeline=new ToolExecutionPipeline(ctx)
-  const nested=await pipeline.prepare({name:'fixture',callId:'nested',rootCallId:'root',arguments:{},agent:agents[1],toolSet:stale,parent:{} as any,signal:new AbortController().signal})
-  assert.equal(nested.kind,'post-result');assert.match(nested.result.error.message,/未绑定|not available|not found|Unknown tool/);assert.equal(bodies,3);stale.dispose()
+  const {ToolExecutionPipeline}=await load('vendor/deepseek-harness/packages/core/tools/lib/pipeline.js'),pipeline=new ToolExecutionPipeline(ctx,{get(name:string,agent:any,toolStep:any){const tool=ctx.get('tools').get(name,agent);return tool&&(!toolStep||toolStep.declares(tool))?tool:undefined}})
+  const nested=await pipeline.prepare({name:'fixture',callId:'nested',rootCallId:'root',arguments:{},agent:agents[1],toolStep:stale,parent:{} as any,signal:new AbortController().signal})
+  assert.equal(nested.kind,'post-result');assert.match(nested.result.error.message,/未绑定|not available|not found|Unknown tool/);assert.equal(bodies,3)
   set(true);assert((await visible(agents[1])).includes('fixture'));assert.equal((await invoke(agents[1])).isError,false);assert.equal(bodies,4)
  }finally{await ctx.fiber.dispose();await engine.close();rmSync(root,{recursive:true,force:true})}
 })
@@ -117,17 +119,22 @@ test('external MCP keeps native generation ownership while scoped role condition
  const {Context}=await load('vendor/deepseek-harness/vendor/cordis/lib/index.js'),ctx=new Context()
  try{
   for(const file of ['vendor/deepseek-harness/packages/session/session-projection/lib/index.js','packages/redtrace-dsh/lib/core.js'])await mount(ctx,file)
+  await mountToolSettings(ctx,engine)
+  const project=engine.store.createProject({title:'MCP role fixture',origin:'local',goal:'verify'}).project
+  const step=engine.store.addStep(project.id,{description:'MCP role fixture',sourceIds:['origin']})
+  const run=engine.store.claim(project.id,'execute',{name:'soldier',backend:'mock'},step.id)
   const {createScope}=await load('vendor/deepseek-harness/packages/core/scope/lib/index.js'),{SessionId}=await load('vendor/deepseek-harness/packages/core/session/lib/index.js')
   const carrier=ctx.plugin({inject:['tools','systemPrompt'],apply(){}});await carrier.await()
-  const agent:any={model:{current:()=>({provider:'mock',model:'mock'})},session:ctx.sessions.create(SessionId('external-mcp-role'),{meta:{cwd:root}})},scope=createScope(carrier.ctx,agent);agent.ctx=scope.ctx
+  const agent:any={model:{current:()=>({provider:'mock',model:'mock'})},session:ctx.sessions.create(SessionId(run.id),{meta:{cwd:root}})},scope=createScope(carrier.ctx,agent);agent.ctx=scope.ctx
   const {mountMcpRoleTools}=await import(new URL('../compat/console.mjs',import.meta.url).href)
   const definition=(generation:number)=>({name:'mcp__fixture__echo',description:'Native MCP fixture',parameters:{type:'object',properties:{}},output:{schema:{type:'object',additionalProperties:true},render:()=>[{type:'text',text:String(generation)}]},execute:async()=>({generation})})
   const first=definition(1);let remove=ctx.get('tools').register(first)
-  const refresh=mountMcpRoleTools(scope.ctx,ctx,engine,'soldier')
+  const refresh=mountMcpRoleTools(scope.ctx,ctx)
   assert.equal(ctx.get('tools').get(first.name,agent),first)
-  const schemas=async()=>{const set=await ctx.get('tools').resolve({agent,modelSelection:agent.model.current(),signal:new AbortController().signal});try{return ctx.get('tools').schemas(agent,set).map((t:any)=>t.name)}finally{set.dispose()}}
+  const schemas=()=>ctx.get('tools').getAll(agent).map((tool:any)=>tool.name)
   engine.configuration.commit(engine.configuration.read().revision,raw=>{raw.tool_settings={[first.name]:{enabled:true,roles:['general']}}})
   assert(!(await schemas()).includes(first.name))
+  assert.equal(ctx.get('redtraceToolRegistry').catalog(agent).find((tool:any)=>tool.name===first.name),first,'disabled MCP definitions retain native ownership')
   engine.configuration.commit(engine.configuration.read().revision,raw=>{raw.tool_settings={[first.name]:{enabled:true,roles:['soldier']}}})
   assert((await schemas()).includes(first.name))
   remove();const second=definition(2);remove=ctx.get('tools').register(second);refresh()

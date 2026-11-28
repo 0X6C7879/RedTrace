@@ -817,6 +817,7 @@ export function registerPluginRoutes(ctx: RuntimeContext, manager: PluginManager
   webServer.register({
     kind: 'prefix',
     path: '/__redtrace/plugins',
+    auth: 'anonymous',
     handler: (req, res) => {
       void handle(manager, req, res).catch(error => {
         try {

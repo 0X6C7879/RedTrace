@@ -4,7 +4,7 @@ COPY packages/redtrace-engine/src/native/Cargo.toml packages/redtrace-engine/src
 COPY packages/redtrace-engine/src/native/src ./src
 RUN cargo build --release --locked
 
-FROM node:24-bookworm-slim
+FROM node:24.22.3-bookworm-slim
 
 ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \

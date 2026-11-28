@@ -4,7 +4,7 @@
  */
 
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { MessageId } from '@deepseek-ai/dsh-llm/brand'
+import type { MessageId } from '@deepseek-ai/dsh-llm/types'
 import type { Branded } from '@deepseek-ai/dsh-brand'
 import type {} from '@deepseek-ai/dsh-typert-protocol'
 // Type-only: the Workspace registry's archive-admission family map this plugin merges `schedule` into.
@@ -395,7 +395,10 @@ export type ScheduleTargetRequest =
 
 /** Durable Session inbox delivery acknowledgment, not model execution completion. */
 export interface ScheduleDeliveryReceipt {
-  /** Canonical UTC target of the delivered occurrence. */
+  /**
+   * Canonical UTC occurrence target for timed delivery, or the time sampled after target resolution and before
+   * enqueue for manual and source delivery; those deliveries do not change the task's scheduled occurrence.
+   */
   readonly scheduledAt: string
   /** Canonical UTC time sampled after Session persistence acknowledged delivery. */
   readonly deliveredAt: string
@@ -405,9 +408,12 @@ export interface ScheduleDeliveryReceipt {
   readonly targetSessionId: SessionId
 }
 
-/** Saved inbox delivery with its immutable sent prompt when recorded by this Host. */
+/** Saved inbox delivery with the task's stored instruction snapshot when recorded by this Host. */
 export interface ScheduleDeliveryRecord extends ScheduleDeliveryReceipt {
-  /** Prompt sent for this occurrence; unavailable for legacy receipts. */
+  /**
+   * Stored task instruction snapshot for this occurrence, excluding delivery-added framing and source data;
+   * unavailable for legacy receipts.
+   */
   readonly prompt?: string
 }
 

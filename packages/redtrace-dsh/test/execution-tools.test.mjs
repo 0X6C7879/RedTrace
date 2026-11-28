@@ -66,24 +66,20 @@ async function createHost() {
   return ctx
 }
 
-/** One Execute-agent session scope. The real setup context extends the
- * agent-loop fiber, whose inject declaration licenses service property
- * access; the carrier mirrors that for this harness. */
+/** Real Execute Agent, including native per-Agent capability readiness. */
 async function mountSession(host, { executionProfile, available, type = 'soldier' }) {
-  const { createScope } = await load(`${VENDOR}/core/scope/lib/index.js`)
+  const { SessionId } = await load(`${VENDOR}/core/session/lib/index.js`)
   const cwd = scratch(executionProfile)
   mkdirSync(path.join(cwd, 'skills'), { recursive: true })
-  const carrier = host.plugin({ inject: ['tools', 'systemPrompt'], apply() {} })
-  await carrier.await()
-  const key = { session: cwd }
-  const scope = createScope(carrier.ctx, key)
   const task = { type, projectId: 'p1', worker: 'w', executionProfile }
   let refresh
-  await withTimeout(
-    mountExecutionTools(scope.ctx, { task, cwd, sessionRoot: cwd, skillsDir: path.join(cwd, 'skills'), available, onRefresh: value => { refresh = value } }),
-    `${executionProfile} session mount`,
-  )
-  return { key, scope, cwd, refresh: () => refresh() }
+  const handle = await withTimeout(host.agents.create({
+    sessionId: SessionId(randomUUID()), meta: { cwd }, agentOptions: { provider: 'fixture', model: 'fixture' },
+    setup: async scoped => {
+      await mountExecutionTools(scoped, { task, cwd, sessionRoot: cwd, skillsDir: path.join(cwd, 'skills'), available, onRefresh: value => { refresh = value } })
+    },
+  }), `${executionProfile} session mount`)
+  return { key: handle.agent, scope: handle, cwd, refresh: () => refresh() }
 }
 
 test('capability stacks mount into concurrent Execute scopes and expose their tools', async (t) => {
@@ -103,6 +99,7 @@ test('capability stacks mount into concurrent Execute scopes and expose their to
   t.after(() => rmSync(bare.cwd, { recursive: true, force: true }))
 
   const baseline = [shellName, 'skill']
+  assert.equal(host.tools.get('apply_patch', direct.key), undefined, 'write/edit remain the product file-mutation interface')
   const stacks = ['job_output', 'job_list', 'job_kill', 'web_search', 'web_fetch',
     'glob', 'grep', 'terminal_open', 'terminal_send', 'terminal_read', 'terminal_signal', 'terminal_close', 'terminal_list']
   for (const session of [direct, isolated]) {

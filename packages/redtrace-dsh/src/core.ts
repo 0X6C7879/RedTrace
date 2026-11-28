@@ -19,7 +19,7 @@ export async function apply(ctx: RuntimeContext): Promise<void> {
   const SessionStore = await load('vendor/deepseek-harness/packages/core/session/lib/index.js')
   const SystemPrompt = await load('vendor/deepseek-harness/packages/core/system-prompt/lib/index.js')
   const ToolRuntime = await load('vendor/deepseek-harness/packages/core/tools/lib/index.js')
-  const NativeToolExecutor = await load('vendor/deepseek-harness/packages/core/tool-executor-native/lib/index.js')
+  const ToolRegistry = await load('packages/redtrace-dsh/lib/tool-registry.js')
   const AgentRegistry = await load('vendor/deepseek-harness/packages/core/agent/lib/index.js')
   const llmRetry = await load('vendor/deepseek-harness/packages/llm/llm-retry/lib/index.js')
   const AgentLoop = await load('vendor/deepseek-harness/packages/core/agent-loop/lib/index.js')
@@ -28,23 +28,23 @@ export async function apply(ctx: RuntimeContext): Promise<void> {
   const ToolFs = await load('vendor/deepseek-harness/packages/fs/tool-fs/lib/index.js')
   ctx.plugin(LlmRuntime.default ?? LlmRuntime)
   ctx.plugin(SessionStore.default ?? SessionStore)
-  ctx.plugin(SystemPrompt.default ?? SystemPrompt, {
+  const prompt = ctx.plugin(SystemPrompt.default ?? SystemPrompt, {
     includeHarnessIdentity: false,
     includeRuntimeContext: false,
-    persona: '',
   })
+  await prompt.await()
   ctx.plugin(ToolRuntime.default ?? ToolRuntime)
-  ctx.plugin(NativeToolExecutor.default ?? NativeToolExecutor)
-  ctx.plugin(AgentRegistry.default ?? AgentRegistry)
+  ctx.plugin(ToolRegistry.default ?? ToolRegistry)
+  await ctx.plugin(AgentRegistry.default ?? AgentRegistry).await()
   ctx.plugin(llmRetry.default ?? llmRetry)
-  ctx.plugin(AgentLoop.default ?? AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop.default ?? AgentLoop, { agents: [] }).await()
   // DSH ≥0.2.1-alpha.2 makes every tool and the file-reference service inject
   // `workingDirectory`. One host-plane singleton serves all sessions: the
   // effective directory resolves per Session from its committed projection,
   // seeded by the header cwd the engine passes at activation. Session scopes
   // keep isolating `fs`; this host copy only backs the directory service.
   ctx.plugin(FsLocal.default ?? FsLocal, { cwd: repoRoot })
-  ctx.plugin(WorkingDirectory.default ?? WorkingDirectory)
+  await ctx.plugin(WorkingDirectory.default ?? WorkingDirectory).await()
   // Execute shadows these tools with its own filesystem; Reason allows only read.
-  ctx.plugin(ToolFs.default ?? ToolFs)
+  ctx.plugin(ToolFs.default ?? ToolFs, { applyPatch: false })
 }

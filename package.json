@@ -3,7 +3,7 @@
   "private": true,
   "packageManager": "pnpm@11.7.0",
   "engines": {
-    "node": "^24.11.0 || >=26.0.0"
+    "node": "^24.22.3 || >=26.13.1"
   },
   "scripts": {
     "native:build": "node scripts/build-native.mjs",
