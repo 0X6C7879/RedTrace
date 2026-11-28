@@ -52,16 +52,6 @@ export async function apply(ctx: RuntimeContext, config: RuntimeConfig = {}): Pr
     if (typeof config[key] !== 'string' || config[key]?.trim() === '') throw new Error(`redtrace runtime: ${key} is required`)
   }
   const shared = initState(config as RuntimeOptions)
-  const llm = await load('vendor/deepseek-harness/packages/llm/llm/lib/index.js') as {
-    createUserMessage(value: Record<string, unknown>): unknown
-  }
-  const session = await load('vendor/deepseek-harness/packages/core/session/lib/index.js') as {
-    SessionId(value: string): unknown
-  }
-  shared.messages = {
-    createUserMessage: llm.createUserMessage,
-    SessionId: session.SessionId,
-  }
   const mcpFibers: CordisFiber[] = []
   let serverNames = (config.mcpConfigs ?? []).map(mcp => String(mcp.serverName))
   const { connectionStatusOf } = await load(MCP_CLIENT)
