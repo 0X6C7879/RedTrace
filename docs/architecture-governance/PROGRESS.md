@@ -63,6 +63,8 @@
 
 44. **Completed — bound the unsettled-Run lookup during Step claim.** Reuse `runs()`'s existing Step/status/limit filters instead of decoding every historical Run before checking for a matching `running` or `unknown` execution. Keep the same project/Graph scope, synchronous transaction, pause/resume checks, and 409 behavior. No new query helper, SQL, index, control mechanism, or model input was introduced.
 
+45. **Completed — measure and defer the Planner message N+1 query.** Real `plannerEvents()` pages with 0/2/20/100 message events prepared 5/7/25/105 queries and took 0.152/0.148/0.199/0.442 ms median (100 events, 41 samples). The observed incremental cost does not justify another batching path. `Store.migrateProjectGraphs()` creates `legion_messages` even for plain Store callers, so table availability is not a reason to reject JOIN. Keep the current implementation based on measured cost; add no batching or compatibility path.
+
 ## Verification ledger
 
 - Baseline Engine type check passed in the primary checkout. In the isolated worktree, the first check could not find `tsc`; after linking the already-installed local dependency directories and DSH build output into the disposable worktree, the unchanged baseline check passed.
@@ -121,6 +123,8 @@
 - Batch 37: The existing `artex-planner.test.ts` test selected by `--test-name-pattern='shipped DSH host'` passed 1/1 after the fixture correction, including native Planner parallel Steps, Worker proofs, and acceptance. The prior Batch31 baseline/candidate misselection diagnosis was reused rather than rerun. Baseline/modified/rollback fixture syntax checks passed, patch reconstruction matched the candidate, and rollback restored the original hash. `build-native.mjs --prebuilt` checked the shared addon and generated only a worktree-local fingerprint; the main addon hash stayed unchanged. No new test, diagnostic logging, runtime control, Cargo build, or real Benchmark.
 
 - Batch 38: Existing `kernel`, `fgs-maintenance`, and `project-graphs` suites passed 27/27 before and after the claim lookup change; Engine type-check passed in both states. A real Store smoke produced identical BASELINE/MODIFIED/ROLLBACK stdout for successful claim, same-Step unknown blocking, unrelated-Step unknown retention, and Graph isolation; rollback restored the original Store hash. A pre-change local measurement of the two query expressions used 2,001 Runs (2,000 historical, each with a 1 KiB checkpoint) and 31 alternating samples: median full-history lookup 7.159 ms, existing filtered lookup 0.067 ms. This measures only the local lookup, not full claim or Agent/Benchmark speed. No new permanent test or runtime mechanism.
+
+- Batch 39: Measured the existing real Store/LegionStore method using 100-event pages and 41 samples per fixture. Message references include deliberate duplicate IDs; counts above are actual page messages. p95 was 0.234/0.267/0.268/0.528 ms for 0/2/20/100 message events. No source change or test suite rerun was justified. This is a local method measurement, not Agent or Benchmark latency.
 
 ## Scope limits
 
