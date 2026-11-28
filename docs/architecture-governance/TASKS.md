@@ -49,3 +49,4 @@
 - [x] Delete retired per-Step `requires`/`plugins` declarations across Engine and DSH, remove their dead helpers/parameters and Engine catalog dependency, and mark historical declaration acceptance as retired.
 - [x] Reuse one Goal read for `Store.addStep()` Graph ownership, Goal ID, and status checks within its existing transaction; preserve scoped creation and closed-Goal report requests.
 - [x] Delete unreachable Independent Reason launch-context branches and unused string notice; retain active Planner/Worker contexts, scoped Hints, native graph notices, and historical Run records.
+- [x] Delete the ignored historical Run parameter from project-info projection and remove the dead detail scan and per-Project summary query feeding it.
