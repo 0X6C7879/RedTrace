@@ -126,7 +126,7 @@ export async function apply(ctx, options) {
       const context = { ...input, featureAvailable: id => manager.availableForTask(id) }
       return context.run.backend === 'mock' ? runMock(context) : executeDsh(context)
     } })
-  const runtime = { runtime: true, root, server: options.server, sessionRoot: path.join(managed, 'sessions'), skillsDir: engine.capabilities.skillsDir, workspacesDir: engine.configuration.workspaceRoot,
+  const runtime = { runtime: true, sessionRoot: path.join(managed, 'sessions'), skillsDir: engine.capabilities.skillsDir,
     pluginsManifest: path.join(managed, 'plugins.json'), engineScheduler: { start() { engine.scheduler.start(); commanderController?.start() }, async close() { await commanderController?.close(); await engine.scheduler.close() } } }
   // The repo-local security-asset map (wordlists / payloads / PoC references /
   // target-upload tunnel binaries) as stable env names every worker can use.
@@ -166,9 +166,8 @@ export async function apply(ctx, options) {
     profileRevision = revision; profileSignature = signature
   }
   const replacements = {
-    // The domain replacement merges fresh MCP configs and pulls the first
-    // runtime snapshot during boot; everything else mounts for real.
-    'redtrace-domain': { name: 'redtrace-domain', async apply(scoped) { await applyDomain(scoped, { ...runtime, mcpConfigs: engine.capabilities.mcpConfigs() }); await refresh() } },
+    // The domain owns MCP clients; the host publishes the first snapshot at boot.
+    'redtrace-domain': { name: 'redtrace-domain', async apply(scoped) { await applyDomain(scoped, { mcpConfigs: engine.capabilities.mcpConfigs() }); await refresh() } },
   }
   const sessionRefresh = new Map()
   const manager = new PluginManager(ctx, runtime, repoRoot, load, replacements, async () => {

@@ -246,8 +246,8 @@ const MANAGED: readonly ManagedEntry[] = [
   {
     id: 'redtrace-domain', label: 'Domain', category: 'feature', module: domain, protectStop: true,
     needsRuntimeConfig: true, modulePath: 'packages/redtrace-dsh/lib/domain.js',
-    description: '后端 API 桥接与热加载',
-    intro: '连接后端 API 的桥:拉取热加载的运行时配置(Worker、任务限额、Provider),挂载并热重载 MCP 客户端,并把 Provider 配置同步给模型层。',
+    description: '共享运行状态与 MCP 生命周期',
+    intro: '初始化插件共享运行状态,挂载并热重载 MCP 客户端。Worker、任务限额和 Provider 配置由 Engine 宿主管理。',
   },
   {
     id: 'redtrace-scheduler', label: 'Scheduler', category: 'feature', module: scheduler,
