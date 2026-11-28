@@ -18,6 +18,7 @@
 6. **Toolchain decision needed.** Root `package.json` declares pnpm, while root CI and tracked lockfiles use npm. This is an operational policy choice, not a safe incidental refactor.
 7. **Complexity hotspots to inspect by ownership seam, not file length:** Engine `store.ts`, DSH `plugins.ts`, Engine `operations.ts` and `capability-verbs.ts`.
 8. **Completed — extract the pure Store audit projection.** `conversationAuditEvents` and its event-kind allowlist now live in `audit-projection.ts`; Store keeps the compatibility re-export and all persistence/mutation responsibilities.
+9. **Pending decisions recorded.** Root package-manager migration and Node support-range centralization are documented as explicit follow-ups; no lockfile, CI, or runtime policy was changed.
 
 ## Verification ledger
 
