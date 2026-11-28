@@ -113,11 +113,6 @@ export function graphRoutes(router: Router, store: Store, planningTodos?: (proje
     const result = view(c).transaction(() => { const s = view(c).addStep(p(c), { description: b.description, sourceIds: b.from, creator: b.creator, executionProfile: b.execution_profile, bootstrap }); if (b.worker) view(c).claim(p(c), 'execute', { name: b.worker, backend: 'dsh' }, s.id); return intent(p(c), s.id) })
     send(c.res, result, 201)
   })
-  router.add('PATCH', '/projects/:project/intents/:node/execution-profile', async c => {
-    requireActive(p(c))
-    view(c).updateStep(p(c), c.params.node, { executionProfile: (await body(c.req, Type.Object({ execution_profile: profile }))).execution_profile })
-    return intent(p(c), c.params.node)
-  })
   router.add('POST', '/projects/:project/intents/:node/conclude', async c => {
     const b = await body(c.req, Type.Object({ worker: text, description: text, complete_description: Type.Optional(Type.Union([text, Type.Null()])) })); requireActive(p(c))
     return view(c).transaction(() => {

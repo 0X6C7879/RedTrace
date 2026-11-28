@@ -4161,7 +4161,7 @@ function redtraceApp() {
 
     selectedStepRecord() { return this.fgsSelection?.type === 'step' ? this.fgsSelectionRecord() : null; },
     selectedOpenStepRecord() { const step = this.selectedStepRecord(); return this.projectIsActive() && step && ['pending', 'running', 'paused'].includes(step.status) ? step : null; },
-    selectedEditableStepRecord() { const step = this.selectedOpenStepRecord(); return step && (step.status === 'paused' || !step.worker) ? step : null; },
+    selectedEditableStepRecord() { const step = this.selectedOpenStepRecord(); return step && !(step.bootstrap && step.attempts) && (step.status === 'paused' || !step.worker) ? step : null; },
 
     factDisplayId(factId) {
       return factId === 'origin' ? 'scope' : factId;
@@ -4193,12 +4193,14 @@ function redtraceApp() {
     async toggleSelectedStepExecutionProfile() {
       const step = this.selectedEditableStepRecord();
       if (!step) return;
-      const execution_profile = step.executionProfile === 'isolated' ? 'direct' : 'isolated';
+      const executionProfile = step.executionProfile === 'isolated' ? 'direct' : 'isolated', projectId = this.selectedProjectId, graphId = this.selectedGraphId;
       try {
-        await this.api('PATCH', `/projects/${this.selectedProjectId}/intents/${step.id}/execution-profile`, { execution_profile });
-        await this.loadProject(this.selectedProjectId);
+        const updated = await this.api('PATCH', `/v2/projects/${encodeURIComponent(projectId)}/steps/${encodeURIComponent(step.id)}` + (graphId ? '?graphId=' + encodeURIComponent(graphId) : ''), { executionProfile, expectedVersion: step.version, mode: step.attempts ? 'replace' : 'amend' });
+        if (projectId !== this.selectedProjectId || graphId !== this.selectedGraphId) return;
+        await this.loadProject(projectId);
         this.updateGraph();
-        this.showToast(`Mission 隔离模式：${execution_profile}`);
+        this.selectFgsNode('step', updated.id);
+        this.showToast(`Mission 隔离模式：${executionProfile}`);
       } catch(e) { this.showToast(e.message, 'error'); }
     },
 
