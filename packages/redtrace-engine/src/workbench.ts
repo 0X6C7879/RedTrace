@@ -81,19 +81,20 @@ export function workbenchRoutes(router:Router,store:Store,legion:LegionStore) {
     const id=c.params.project;store.project(id)
     const graph=c.url.searchParams.get('graphId'),runId=c.url.searchParams.get('runId')
     if(graph)store.projectGraph(id,graph)
-    if(runId && (store.run(runId).projectId!==id || graph&&store.run(runId).graphId!==graph)) throw new HttpError(404,'Run does not belong to conversation')
+    const run=runId?store.run(runId):undefined
+    if(run && (run.projectId!==id || graph&&run.graphId!==graph)) throw new HttpError(404,'Run does not belong to conversation')
     const before=c.url.searchParams.has('before'),cursor=queryNumber(c.url,before?'before':'after',before?Number.MAX_SAFE_INTEGER:0),limit=queryNumber(c.url,'limit',100,1,500)
     const filter=(graph?' AND run_id IN (SELECT id FROM runs WHERE project_id=? AND graph_id=?)':'')+(runId?' AND run_id=?':'')
     const params=[id,...(graph?[id,graph]:[]),...(runId?[runId]:[]),cursor,limit]
     const rows=store.db.prepare('SELECT id,data FROM audit_events WHERE project_id=?'+filter+' AND id'+(before?'<':'>')+'? ORDER BY id '+(before?'DESC':'ASC')+' LIMIT ?').all(...params)
     const events=rows.flatMap(row=>conversationAuditEvents({...JSON.parse(String(row.data)),id:Number(row.id)})).filter(e=>!['assistant.delta','thinking.delta'].includes(String(e.kind)))
-    const workers=workerInstances(store,id),own=workers.filter(w=>(!graph||w.graphId===graph)&&(!runId||w.id===runId)),ids=new Set(own.map(w=>w.id))
+    const ids=new Set(store.db.prepare("SELECT id FROM runs WHERE project_id=? AND (step_id IS NOT NULL OR activity='plan')"+(graph?' AND graph_id=?':'')+(runId?' AND id=?':'')).all(id,...(graph?[graph]:[]),...(runId?[runId]:[])).map(row=>String(row.id)))
     const messages=store.db.prepare('SELECT data FROM legion_messages WHERE project_id=? ORDER BY created_at DESC LIMIT 500').all(id).map(r=>JSON.parse(String(r.data))).filter(m=>ids.has(m.sender)||ids.has(m.receiver))
     const view=graph?store.forGraph(id,graph):store
     const rawGraphEvents=view.events(id,queryNumber(c.url,'eventAfter',0),100)
-    const graphEvents=rawGraphEvents.filter(e=>!runId||e.nodeId===store.run(runId).stepId)
+    const graphEvents=rawGraphEvents.filter(e=>!run||e.nodeId===run.stepId)
     const planner=graph?store.projectGraph(id,graph).planner??store.forGraph(id,graph).nodes<Step>(id,['step']).map(s=>taskTodoPlanner(s,store)).find(Boolean):undefined
-    return {usage:tokenUsage(store,id,graph??undefined,runId??undefined),taskPlanner:planner?{stepId:planner.id,role:planner.role,status:planner.status}:null,todos:graph?legion.planningTodos(id).list(graph):[],eventCursor:rawGraphEvents.at(-1)?.id??queryNumber(c.url,'eventAfter',0),events:events.sort((a,b)=>Number(a.id)-Number(b.id)),messages,graphEvents,workers:own,
+    return {usage:tokenUsage(store,id,graph??undefined,runId??undefined),taskPlanner:planner?{stepId:planner.id,role:planner.role,status:planner.status}:null,todos:graph?legion.planningTodos(id).list(graph):[],eventCursor:rawGraphEvents.at(-1)?.id??queryNumber(c.url,'eventAfter',0),events:events.sort((a,b)=>Number(a.id)-Number(b.id)),messages,graphEvents,
       cursor:rows.length?Math.max(...rows.map(r=>Number(r.id))):cursor,before:rows.length?Math.min(...rows.map(r=>Number(r.id))):null,hasMore:rows.length===limit}
   })
 }

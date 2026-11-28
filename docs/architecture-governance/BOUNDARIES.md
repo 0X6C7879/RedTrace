@@ -186,3 +186,7 @@ The workspace uses `PATCH /v2/projects/:project/steps/:node` with native `execut
 `Store.rename()` and `Store.setStatus()` return the authoritative updated Project. Their native routes return that value directly; legacy routes use the existing `legacyProjectInfo()` metadata projector. Reopen keeps its native transaction and Hint, then projects only the Project record. `legacyProject()` remains a full graph/history projection for callers that actually return facts, intents and hints; metadata-only responses do not call it. No separate mutation mapper or graph cache is required.
 
 The project list likewise passes each authoritative `Store.projects()` row into `legacySummary()`; that helper owns count aggregation and uses `legacyProjectInfo()` for metadata, without refetching a supplied Project (Batch63).
+
+## Conversation query ownership (Batch64)
+
+Conversation polling returns audit/events, cursors, usage, planning state and scoped mailbox messages. Its UI reads Worker display data from the existing workbench/history state; the unread conversation `workers` payload is deleted. Mailbox membership needs only eligible Run IDs scoped by Project and optional Graph/Run, followed by filtering the existing latest-500 project message window. Worker labels, assignment/evidence projection and history paging remain owned by `readWorkerInstances()` and the real roster/workbench consumers. A selected Run is read once after Graph validation and reused for ownership and Step-event filtering within the synchronous handler.
