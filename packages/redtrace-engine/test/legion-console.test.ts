@@ -146,13 +146,21 @@ test('benchmark cards include platform-only completions, exclude the main Graph 
 })
 
 
-test('worker snapshot exposes effective active-role defaults without inventing an unlimited Mission cap',async()=>{
+test('worker settings load the canonical snapshot and keep defaults and editable drafts separate',async()=>{
   const {Configuration}=await import('../src/config.ts'),{mkdtempSync,mkdirSync,writeFileSync,rmSync}=await import('node:fs'),os=await import('node:os')
   const dir=mkdtempSync(path.join(os.tmpdir(),'console-default-config-'))
   try{
-    mkdirSync(dir+'/.redtrace');writeFileSync(dir+'/.redtrace/redtrace.yaml','workers: []\n')
-    const snapshot=new Configuration(dir).snapshot(),app=page()
-    app.applyWorkerSnapshot(snapshot)
+    mkdirSync(dir+'/.redtrace');writeFileSync(dir+'/.redtrace/redtrace.yaml',JSON.stringify({workers:[],providers:{fixture:{api:'openai-completions',base_url:'https://example.test',models:[{id:'fixture'}]}},common_env:{PUBLIC_URL:'https://example.test'}}))
+    const configuration=new Configuration(dir),snapshot=configuration.snapshot(),app=page()
+    assert.equal(app.providerInUseCount(),0);assert.deepEqual(Array.from(app.workerModelOptions()),[])
+    app.loadDshUpdate=()=>{}
+    app.api=async(method:string,route:string)=>{assert.equal(method,'GET');assert.equal(route,'/worker-config');return snapshot}
+    await app.loadWorkerConfig()
+    app.workerForm.provider='fixture';assert.deepEqual(Array.from(app.workerModelOptions()),['fixture'])
+    app.loadConversationModels=async()=>{}
+    app.openProviderEditor(snapshot.providers[0]);app.providerForm.models[0].id='draft-model'
+    assert.equal(snapshot.providers[0].models[0].id,'fixture');assert.equal(app.providerForm.models[0].context_window,null)
+    app.commonEnvForm[0].value='draft';assert.equal(snapshot.common_env[0].value,'https://example.test')
     assert.deepEqual(Object.keys(app.runtimeTaskPayload().runtime).sort(),['max_project_workers','max_running_projects'])
     app.workerForm.max_running=12;assert.equal(app.workerPayload().max_running,12)
     assert.equal(snapshot.tasks.commander.timeout,300)
@@ -160,6 +168,10 @@ test('worker snapshot exposes effective active-role defaults without inventing a
     assert.equal(app.runtimeTaskPayload().tasks.commander.max_intents,undefined)
     app.runtimeTaskForm.tasks.commander.max_intents='';assert.equal(app.runtimeTaskPayload().tasks.commander.max_intents,undefined)
     app.runtimeTaskForm.tasks.commander.max_intents=7;assert.equal(app.runtimeTaskPayload().tasks.commander.max_intents,7)
+    assert.equal(snapshot.tasks.commander.max_intents,undefined)
+    app.runtimeSettingsDirty=true;app.commonEnvDirty=true
+    app.applyWorkerSnapshot(configuration.commit(snapshot.revision,raw=>{raw.tasks={commander:{timeout:600,conclude_timeout:30}};raw.common_env={PUBLIC_URL:'https://updated.test'}}))
+    assert.equal(app.runtimeTaskPayload().tasks.commander.max_intents,7);assert.equal(app.commonEnvForm[0].value,'draft')
     assert.doesNotMatch(html.slice(html.indexOf('<section x-show="appPage === \'settings\'"'),html.indexOf('<!-- New Project -->')),/providerClass\(role\)|providerDotClass\(role\)|providerLabel\(role\)/)
   }finally{rmSync(dir,{recursive:true,force:true})}
 })

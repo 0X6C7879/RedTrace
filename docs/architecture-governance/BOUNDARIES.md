@@ -44,7 +44,7 @@ The runtime graph is materially mapped but not complete: literal and computed pl
 ## UI state and role configuration
 
 - Persisted project/configuration state is owned by Engine APIs and `Store`/`Configuration`; the Alpine UI holds view selection, filters, selected items, and edit drafts. Small browser-persistent preferences/selections are listed below; they do not replace server-owned domain state.
-- `GET /worker-config` serves `Configuration.snapshot()` and is consumed by `static/index.html` `loadWorkerConfig()` → `applyWorkerSnapshot()`. `GET /console/tools` separately supplies `roleGroups` to the tool-permission UI in `static/console.js`.
+- `GET /worker-config` serves `Configuration.snapshot()` and is consumed directly by `static/index.html` `loadWorkerConfig()` → `applyWorkerSnapshot()`. The bundled UI uses the current snapshot's arrays, model objects, polling configuration, and common-environment entries without a legacy-shape adapter. `GET /console/tools` separately supplies `roleGroups` to the tool-permission UI in `static/console.js`.
 - Worker role choices and task-timeout sections now derive from the configuration snapshot's `role_groups`, sourced from DSH `MODE_ROLES`; older Planner/Worker/Reporter labels remain historical display concepts, not configurable roles.
 - API wrappers in `static/index.html`, `static/capabilities.js`, `static/audit.js`, and `static/operations.js` target different route/error semantics. Do not merge them solely because they all issue HTTP requests.
 
@@ -58,7 +58,7 @@ The runtime graph is materially mapped but not complete: literal and computed pl
 
 - Durable configuration, graph/workbench entities, tasks, evidence, resources, and audit records remain server/API/Store-owned. Current browser storage uses side-panel width (`redtrace.sidePanelWidth`), selected project conversation (`redtrace-conversation-${projectId}`), and last global-chat selection (`redtrace-global-chat`); these are view preferences/selections, not alternate business records. Route state also appears in the URL hash.
 - Audit SSE/dedup, workbench event cursors and `event_uid` dedup, console directory/expansion maps, operations polling, and plugin-status polling have distinct transport/freshness contracts. Keep them separate unless an endpoint-specific lifecycle test demonstrates safe consolidation.
-- The UI retains a legacy `/runtime/config` fallback around common environment snapshot loading. Do not remove it without checking older host/API compatibility.
+- Common-environment settings load only from `/worker-config`; `/runtime/config` remains the DSH runtime-refresh endpoint for its actual consumers. Initial UI state contains empty provider/worker arrays and polling state; real empty-provider choices and optional model-number form defaults remain local UI behavior.
 
 ## Logging and identity/authorization boundaries
 

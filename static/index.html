@@ -2162,18 +2162,18 @@
     </div>
 
     <div class="mt-4 flex flex-wrap items-center gap-3 border-y border-slate-100 py-3 text-xs text-slate-400">
-      <span x-text="`${(workerConfig.providers || []).length} 个 Provider`"></span><span>·</span>
+      <span x-text="`${workerConfig.providers.length} 个 Provider`"></span><span>·</span>
       <span x-text="`${providerInUseCount()} 个被 Worker 引用`"></span>
       <span class="rounded-lg bg-slate-100 px-2.5 py-1 font-medium text-slate-600">密钥保存于密钥库</span>
     </div>
 
-    <div x-show="!workerConfigLoading && !(workerConfig.providers || []).length" class="mt-8 rounded-2xl border border-dashed border-slate-200 px-6 py-14 text-center">
+    <div x-show="!workerConfigLoading && !workerConfig.providers.length" class="mt-8 rounded-2xl border border-dashed border-slate-200 px-6 py-14 text-center">
       <div class="text-sm font-medium text-slate-600">尚未配置 Provider</div>
       <p class="mt-1 text-xs text-slate-400">添加后即可在 Worker 中引用。</p>
     </div>
 
     <div class="provider-grid mt-5 grid gap-3">
-      <template x-for="provider in workerConfig.providers || []" :key="provider.name">
+      <template x-for="provider in workerConfig.providers" :key="provider.name">
         <article @dblclick="openProviderEditor(provider)" class="provider-card rounded-2xl border border-slate-200/80 bg-white px-5 py-4 shadow-sm shadow-slate-100/60">
           <div class="grid grid-cols-[40px_minmax(0,1fr)] items-start gap-4 sm:flex">
             <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-[10px] font-semibold text-slate-600" x-text="providerApiBadge(provider.api)"></div>
@@ -2187,7 +2187,7 @@
                 <span class="min-w-0 truncate font-mono" x-text="provider.base_url"></span>
               </div>
               <p class="mt-2 text-xs" role="status" x-show="providerTests[provider.name]" x-text="providerTests[provider.name]"></p><div class="mt-2 flex flex-wrap gap-1.5">
-                <template x-for="model in provider.models || []" :key="model.id">
+                <template x-for="model in provider.models" :key="model.id">
                   <span class="inline-flex items-center gap-1.5 rounded-md border border-slate-200 px-1.5 py-0.5 text-[10px]">
                     <span class="font-mono text-slate-600" x-text="model.id"></span>
                     <span class="text-slate-400" x-text="`${formatTokenCount(model.context_window)} · ${formatTokenCount(model.max_tokens)}`"></span>
@@ -2530,7 +2530,7 @@
     </div>
     <div class="grid gap-4 px-6 py-5 sm:grid-cols-2">
       <label class="block"><span class="mb-1.5 block text-[11px] font-medium text-slate-500">Worker 名称</span><input x-model.trim="workerForm.name" required maxlength="64" autocomplete="off" placeholder="worker-name" class="h-10 w-full rounded-xl border border-slate-200 px-3 text-sm text-slate-700 outline-none transition focus:border-brand-400 focus:ring-2 focus:ring-brand-50"></label>
-      <label class="block"><span class="mb-1.5 block text-[11px] font-medium text-slate-500">Provider</span><select x-model="workerForm.provider" class="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none transition focus:border-brand-400 focus:ring-2 focus:ring-brand-50"><template x-for="provider in workerConfig.providers || []" :key="provider.name"><option :value="provider.name" x-text="provider.name"></option></template><template x-if="!(workerConfig.providers || []).length"><option value="" disabled>请先配置 Provider</option></template></select></label>
+      <label class="block"><span class="mb-1.5 block text-[11px] font-medium text-slate-500">Provider</span><select x-model="workerForm.provider" class="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none transition focus:border-brand-400 focus:ring-2 focus:ring-brand-50"><template x-for="provider in workerConfig.providers" :key="provider.name"><option :value="provider.name" x-text="provider.name"></option></template><template x-if="!workerConfig.providers.length"><option value="" disabled>请先配置 Provider</option></template></select></label>
       <label class="block"><span class="mb-1.5 block text-[11px] font-medium text-slate-500">模型</span><select x-model="workerForm.model" x-effect="if (!workerModelOptions().includes(workerForm.model)) workerForm.model = workerModelOptions()[0] || ''" class="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none transition focus:border-brand-400 focus:ring-2 focus:ring-brand-50"><template x-for="model in workerModelOptions()" :key="model"><option :value="model" x-text="model"></option></template><template x-if="!workerModelOptions().length"><option value="" disabled>该 Provider 未配置模型</option></template></select></label>
       <label class="block"><span class="mb-1.5 block text-[11px] font-medium text-slate-500">优先级（小者优先）</span><input x-model.number="workerForm.priority" type="number" min="0" max="1000" required class="h-10 w-full rounded-xl border border-slate-200 px-3 text-sm text-slate-700 outline-none transition focus:border-brand-400 focus:ring-2 focus:ring-brand-50"></label>
       <label class="block"><span class="mb-1.5 block text-[11px] font-medium text-slate-500">最大并发数</span><input x-model.number="workerForm.max_running" type="number" min="1" required class="h-10 w-full rounded-xl border border-slate-200 px-3 text-sm text-slate-700 outline-none transition focus:border-brand-400 focus:ring-2 focus:ring-brand-50"></label>
@@ -2824,7 +2824,7 @@ function redtraceApp() {
     hintForm: { content: '' },
     reopenForm: { projectId: '', projectTitle: '', description: '' },
     renameForm: { projectId: '', originalTitle: '', title: '' },
-    workerConfig: { revision: '', engine: 'legacy', execution: 'local', cli_config_home: '', role_groups: {}, workers: [] },
+    workerConfig: { revision: '', execution: 'local', role_groups: {}, providers: [], workers: [], llm_polling: { enabled: true, models: {} } },
     workerConfigLoading: false,
     workerConfigError: '',
     runtimeTaskForm: {
@@ -2833,7 +2833,6 @@ function redtraceApp() {
         commander: { inspection_interval:60, idle_inspection_interval:90, timeout: 300, conclude_timeout: 30, max_intents: 4 },
         general: { timeout: 900, conclude_timeout: 30 },
         soldier: { timeout: 900, conclude_timeout: 30 },
-        planner:{timeout:300,conclude_timeout:30},worker:{timeout:900,conclude_timeout:30},
       },
     },
     runtimeSettingsError: '',
@@ -2891,7 +2890,7 @@ function redtraceApp() {
     legionRecipients(projectId) { return (this.legionProject(projectId)?.runs || []).filter(r => ['running', 'paused'].includes(r.status)); },
     legionRunLabel(projectId, run) { const p = this.legionProject(projectId), step = p?.steps.find(s => s.id === run.stepId); return this.legionRole(step?.role) + ' · ' + (step?.description || run.worker) + ' · ' + this.legionStatus(run.status) + ' · ' + run.id; },
     legionWorkers(project, run) { if (!project || !run)
-        return []; const role = project.steps.find(s => s.id === run.stepId)?.role || 'soldier'; return (this.workerConfig.workers || []).filter(w => w.enabled && w.name !== run.worker && w.roles?.includes(role)); },
+        return []; const role = project.steps.find(s => s.id === run.stepId)?.role || 'soldier'; return this.workerConfig.workers.filter(w => w.enabled && w.name !== run.worker && w.roles?.includes(role)); },
     legionResumeBlock(project, taskKey) { if (project.status !== 'active')
         return '项目不在进行中'; const steps = project.steps.filter(s => s.taskKey === taskKey); if (steps.some(s => s.handoffPending))
         return '交接尚未确认旧执行停止'; if (project.runs.some(r => steps.some(s => s.id === r.stepId) && ['running', 'paused', 'unknown'].includes(r.status)))
@@ -3487,11 +3486,6 @@ function redtraceApp() {
       this.workerConfigError = '';
       try {
         const snapshot = await this.api('GET', '/worker-config');
-        if (!Array.isArray(snapshot.common_env)) {
-          const runtimeSnapshot = await this.api('GET', '/runtime/config');
-          snapshot.common_env = Object.entries(runtimeSnapshot.commonEnv || {})
-            .map(([name, value]) => ({ name, value: String(value ?? '') }));
-        }
         this.applyWorkerSnapshot(snapshot);
         return snapshot;
       } catch(e) {
@@ -3524,35 +3518,18 @@ function redtraceApp() {
     },
 
     applyWorkerSnapshot(snapshot) {
-      this.workerConfig = {
-        revision: snapshot.revision || '',
-        engine: snapshot.engine || 'legacy',
-        execution: snapshot.execution || 'local',
-        cli_config_home: snapshot.cli_config_home || '',
-        role_groups: snapshot.role_groups || {},
-        llm_polling: snapshot.llm_polling || { enabled: true, models: {} },
-        providers: (Array.isArray(snapshot.providers) ? snapshot.providers : []).map(
-          provider => ({
-            ...provider,
-            models: (provider.models || []).map(model => (typeof model === 'string'
-              ? { id: model, context_window: 1000000, max_tokens: 128000, reasoning: 'auto_max', reasoning_efforts: null, thinking_format: 'auto' }
-              : model)),
-            referenced: provider.referenced ?? false,
-          }),
-        ),
-        workers: Array.isArray(snapshot.workers) ? snapshot.workers : [],
-      };
-      if (!this.runtimeSettingsDirty && snapshot.runtime && snapshot.tasks) {
+      this.workerConfig = snapshot;
+      if (!this.runtimeSettingsDirty) {
         this.runtimeTaskForm = this.cloneData({
           runtime: snapshot.runtime,
           tasks: snapshot.tasks,
         });
       }
       if (!this.commonEnvDirty) {
-        this.commonEnvForm = (Array.isArray(snapshot.common_env) ? snapshot.common_env : []).map(entry => ({
+        this.commonEnvForm = snapshot.common_env.map(entry => ({
           localId: this.commonEnvNextId++,
-          name: entry.name || '',
-          value: entry.value ?? '',
+          name: entry.name,
+          value: entry.value,
         }));
       }
     },
@@ -3590,7 +3567,7 @@ function redtraceApp() {
       const snapshot = await this.loadWorkerConfig(true);
       if (snapshot) { this.runtimeSettingsDirty = false; this.applyWorkerSnapshot(snapshot); this.runtimeSettingsError = ''; }
     },
-    workerRoleRoutes(role) { return (this.workerConfig.workers || []).filter(worker=>worker.enabled&&worker.roles?.includes(role)&&(!['commander','general'].includes(role)||worker.provider!=='mock')); },
+    workerRoleRoutes(role) { return this.workerConfig.workers.filter(worker=>worker.enabled&&worker.roles?.includes(role)&&(!['commander','general'].includes(role)||worker.provider!=='mock')); },
 
     addCommonEnvRow() {
       this.commonEnvForm.push({
@@ -3803,12 +3780,12 @@ function redtraceApp() {
     },
 
     providerInUseCount() {
-      return (this.workerConfig.providers || []).filter(provider => provider.referenced).length;
+      return this.workerConfig.providers.filter(provider => provider.referenced).length;
     },
 
     openPollingConfig() {
-      const polling = this.workerConfig.llm_polling || { enabled: true, models: {} };
-      const models = [...new Set((this.workerConfig.providers || []).flatMap(p => p.models.map(m => m.id)))];
+      const polling = this.workerConfig.llm_polling;
+      const models = [...new Set(this.workerConfig.providers.flatMap(p => p.models.map(m => m.id)))];
       this.pollingForm = { enabled: polling.enabled, groups: models.map(model => {
         const available = this.workerConfig.providers.filter(p => p.models.some(m => m.id === model)).map(p => p.name);
         const selected = Object.hasOwn(polling.models, model) ? polling.models[model] : undefined;
@@ -3889,7 +3866,7 @@ function redtraceApp() {
         base_url: provider.base_url || '',
         api_key: '',
         api_key_env: provider.api_key_env || '',
-        models: (provider.models || []).map(model => this.providerModelForm(model)),
+        models: provider.models.map(model => this.providerModelForm(model)),
       } : {
         name: '',
         api: 'openai-completions',
@@ -3967,7 +3944,7 @@ function redtraceApp() {
     },
 
     workerModelOptions() {
-      const provider = (this.workerConfig.providers || []).find(item => item.name === this.workerForm.provider);
+      const provider = this.workerConfig.providers.find(item => item.name === this.workerForm.provider);
       return (provider?.models || []).map(model => model.id);
     },
 
@@ -3986,7 +3963,7 @@ function redtraceApp() {
           max_running: worker.max_running,
         };
       } else {
-        const provider = (this.workerConfig.providers || [])[0]?.name || '';
+        const provider = this.workerConfig.providers[0]?.name || '';
         this.workerForm = {
           name: '',
           provider,
