@@ -57,6 +57,8 @@
 
 41. **Completed — remove the LLM adapter's dynamic self-load.** `probeModel()` registers the current module's `name`, `inject`, and `apply` directly through Cordis instead of loading itself again through the source-root loader. This fixes probes when project resources and runtime code live at different roots, and keeps the same isolated child fiber, provider selection, credential generation, and disposal. Vendor plugin mounts remain at their owning loader boundary.
 
+42. **Completed — keep one native-build entry per Engine start.** Remove Engine's `prestart` hook: `start` already delegates through CLI to the launcher, which imports the native builder before boot. `pretest` remains necessary because tests do not enter through the launcher. npm help now follows the same build-free help path as the direct CLI; normal startup still propagates native-build failures.
+
 ## Verification ledger
 
 - Baseline Engine type check passed in the primary checkout. In the isolated worktree, the first check could not find `tsc`; after linking the already-installed local dependency directories and DSH build output into the disposable worktree, the unchanged baseline check passed.
@@ -109,6 +111,8 @@
 - Batch 34: Existing `audit-optimization.test.ts` passed 14/14 before and after deleting the unused projection parameter and Run reads; Engine type-check passed. A real Store smoke with five Step states retained identical BASELINE/MODIFIED/ROLLBACK project counts, Intent states, and heartbeat fields; executing rollback on a separate candidate copy restored the original `legacy.ts` SHA-256. An initial external fixture attempted to update the generated `status` column and failed; changing only its persisted JSON input corrected the fixture. No permanent test, LLM input, build, Benchmark, or measured speedup claim.
 
 - Batch 35: With `REDTRACE_SOURCE_ROOT` set to an external resources-only directory and `REDTRACE_DSH_ROOT` set to the existing built runtime, the unchanged `llm-native` and `llm-polling` suites reproduced two missing-self-module failures (8 pass, 2 fail). After direct Cordis registration, the same command and inputs passed 10/10, including all three protocols, selected-endpoint failure, isolation/disposal, and concurrent calls. An external candidate copy was rolled back to the original adapter hash and reproduced the same two failures. Adapter syntax check passed; no permanent test or additional runtime mechanism was introduced. No real provider or Benchmark was used.
+
+- Batch 36: Real `npm start` commands ran on external baseline, modified, and rollback copies with only Cargo execution replaced by an exit-37 fixture. Help changed from prestart failure (37) to the actual help response (0, empty stderr), then returned to 37 after rollback. Ordinary startup returned 37 in every state; the modified state reached the launcher's real native builder and stopped before boot. Patch reconstruction and rollback restored the original manifest bytes; main native hash was unchanged. No Cargo build, permanent test, dependency change, or startup-duration claim.
 
 ## Scope limits
 
