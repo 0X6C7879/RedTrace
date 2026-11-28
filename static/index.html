@@ -38,7 +38,6 @@
   ::-webkit-scrollbar-track { background: transparent; }
   ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
   .overlay { background: rgba(15,23,42,0.25); backdrop-filter: blur(6px); }
-  .timeline-flash { animation: timelineFlash 1s ease-out; }
   .reason-chip-running { animation: reasonChipGlow 1.8s ease-in-out infinite; }
   .intent-chip-running { animation: intentChipGlow 1.8s ease-in-out infinite; }
   .reason-panel-running::before {
@@ -183,11 +182,6 @@
       transform: translateY(0);
       pointer-events: auto;
     }
-  }
-  @keyframes timelineFlash {
-    0% { background: rgba(99, 102, 241, 0.18); box-shadow: 0 0 0 0 rgba(99, 102, 241, 0.2); }
-    35% { background: rgba(99, 102, 241, 0.12); box-shadow: 0 0 0 8px rgba(99, 102, 241, 0.08); }
-    100% { background: rgba(99, 102, 241, 0); box-shadow: 0 0 0 14px rgba(99, 102, 241, 0); }
   }
   @keyframes reasonBeaconPulse {
     0% { transform: scale(0.72); opacity: 0.9; }
@@ -773,16 +767,16 @@
 </div>
 
 <!-- ═══════════ GRAPH VIEW ═══════════ -->
-<template x-if="view === 'graph'">
+<template x-if="view === 'graph' && fgs">
 <div class="flex-1 flex flex-col overflow-hidden"><nav class="wb-project-tabs" aria-label="Project 页面"><button @click="openCommander(selectedProjectId)" >会话</button><button x-show="project.project.mode==='benchmark'" @click="openCommander(selectedProjectId).then(()=>legionPanel='tasks')">题目总览</button><button aria-pressed="true">FGS 图</button><button @click="openCommander(selectedProjectId).then(()=>legionPanel='findings')">发现</button><button @click="openCommander(selectedProjectId).then(()=>legionPanel='knowledge')" x-text="project.project.mode==='general'?'成果与复盘':'经验与复盘'"></button><button class="ml-auto" @click="openHintModal()">添加 Hint</button></nav>
-  <header :class="{'fgs-header': !!fgs?.nodes}" class="bg-white/80 backdrop-blur border-b border-slate-200/60 px-4 py-2.5 flex items-center gap-3 shrink-0 z-20">
+  <header class="fgs-header bg-white/80 backdrop-blur border-b border-slate-200/60 px-4 py-2.5 flex items-center gap-3 shrink-0 z-20">
     <button @click="backFromGraph()" aria-label="返回工作台" class="p-1.5 rounded-lg hover:bg-slate-100 transition text-slate-400 hover:text-slate-600">
       <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M15 19l-7-7 7-7"/></svg>
     </button>
     <div class="title-action-trigger flex items-center gap-2 min-w-0">
       <span class="text-[11px] font-mono text-slate-400" x-text="project.project.id"></span>
       <h2 class="text-[15px] font-semibold text-slate-700 truncate" x-text="project.project.title"></h2><span x-show="selectedGraphId && fgs?.graph?.title" class="text-xs text-slate-500 truncate" x-text="' / '+fgs?.graph?.title"></span>
-      <button x-show="!replay.active" @click="openRenameProject(project.project.id, project.project.title)"
+      <button @click="openRenameProject(project.project.id, project.project.title)"
         class="title-action-button inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-400 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-600 focus:outline-none focus:ring-2 focus:ring-brand-100 focus:border-brand-400"
         title="重命名项目"
         :aria-label="`Rename ${project.project.title}`">
@@ -802,43 +796,17 @@
     </div>
     <div class="flex items-center gap-4 text-xs text-slate-400">
       <span class="h-3 w-px bg-slate-200"></span>
-      <span x-text="`${fgs?.nodes ? fgs.facts.filter(f => f.id !== (fgs.graph?.originId||'origin')).length : project.facts.length} facts`"></span>
-      <span x-text="`${project.intents.length} ${fgs?.nodes ? 'steps' : 'intents'}`"></span>
+      <span x-text="`${fgs.facts.filter(f => f.id !== (fgs.graph?.originId||'origin')).length} facts`"></span>
+      <span x-text="`${fgs.steps.length} steps`"></span>
       <span x-show="fgs" x-text="`${fgs?.goals?.length || 0} goals · ${fgs?.findings?.length || 0} findings`"></span>
     </div>
     <div class="flex items-center gap-1.5">
-      <template x-if="!fgs?.nodes && !replay.active">
-        <button @click="startProjectReplay()" class="px-2.5 py-1 rounded-lg border border-violet-200 text-xs text-violet-600 hover:bg-violet-50 transition flex items-center gap-1.5">
-          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7V5Z"/><path d="M4 5v14"/></svg>
-          回放
-        </button>
-      </template>
-      <template x-if="replay.active">
-        <div class="flex items-center gap-1.5 rounded-xl border border-violet-200 bg-violet-50/80 px-2 py-1 text-xs text-violet-700">
-          <span class="font-medium whitespace-nowrap" x-text="replayProgressLabel()"></span>
-          <button @click="toggleProjectReplayPlayback()" class="inline-flex h-6 w-6 items-center justify-center rounded-md border border-violet-200 bg-white/80 hover:bg-white transition" :title="replay.playing ? '暂停回放' : '继续回放'">
-            <svg x-show="replay.playing" class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24"><path d="M8 6h3v12H8zM13 6h3v12h-3z"/></svg>
-            <svg x-show="!replay.playing" class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7V5Z"/></svg>
-          </button>
-          <button @click="restartProjectReplay()" class="inline-flex h-6 w-6 items-center justify-center rounded-md border border-violet-200 bg-white/80 hover:bg-white transition" title="重新回放">
-            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.708"/><path d="M3 3v6h6"/></svg>
-          </button>
-          <select x-model="replay.stepMs" @change="updateReplaySpeed()" class="h-6 rounded-md border border-violet-200 bg-white/80 px-1.5 text-[11px] text-violet-700 focus:outline-none focus:ring-2 focus:ring-violet-100">
-            <option value="700">快</option>
-            <option value="1100">中</option>
-            <option value="1600">慢</option>
-          </select>
-          <button @click="exitProjectReplay()" class="inline-flex h-6 items-center justify-center rounded-md border border-violet-200 bg-white/80 px-2 hover:bg-white transition">
-            退出
-          </button>
-        </div>
-      </template>
       <button class="legion-button" @click="openCommander(selectedProjectId)" x-text="project.project.mode==='benchmark'?'全部题目':'参谋长工作台'"></button>
       <button @click="viewProjectYaml(selectedProjectId, project.project.title)" class="px-2.5 py-1 rounded-lg border border-slate-200 text-xs text-slate-500 hover:bg-slate-50 hover:text-slate-700 transition flex items-center gap-1.5">
         <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><path d="M14.25 3H7.5A2.25 2.25 0 0 0 5.25 5.25v13.5A2.25 2.25 0 0 0 7.5 21h9a2.25 2.25 0 0 0 2.25-2.25V8.25L14.25 3Z"/><path d="M14.25 3v5.25h4.5"/><path d="M8.25 12h7.5M8.25 15h5.25"/></svg>
         快照
       </button>
-      <template x-if="!replay.active && project.project.status !== 'completed'">
+      <template x-if="project.project.status !== 'completed'">
         <button @click="toggleProjectStop()"
           class="px-2.5 py-1 rounded-lg border text-xs transition flex items-center gap-1.5"
           :class="project.project.status === 'active'
@@ -849,21 +817,21 @@
           <span x-text="project.project.status === 'active' ? '停止' : '恢复'"></span>
         </button>
       </template>
-      <template x-if="!replay.active && project.project.status === 'completed'">
+      <template x-if="project.project.status === 'completed'">
         <button @click="openReopenProject(project.project.id, project.project.title)"
           class="px-2.5 py-1 rounded-lg border border-sky-200 text-xs text-sky-600 hover:bg-sky-50 transition flex items-center gap-1.5">
           <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.708"/><path d="M3 3v6h6"/></svg>
           重开
         </button>
       </template>
-      <button x-show="!replay.active" @click="deleteProject()" class="px-2.5 py-1 rounded-lg border border-rose-200 text-xs text-rose-500 hover:bg-rose-50 hover:text-rose-600 transition flex items-center gap-1.5">
+      <button @click="deleteProject()" class="px-2.5 py-1 rounded-lg border border-rose-200 text-xs text-rose-500 hover:bg-rose-50 hover:text-rose-600 transition flex items-center gap-1.5">
         <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4.75A1.75 1.75 0 0 1 9.75 3h4.5A1.75 1.75 0 0 1 16 4.75V6"/><path d="M19 6l-.63 11.338A2 2 0 0 1 16.37 19.5H7.63a2 2 0 0 1-1.997-2.162L5 6"/><path d="M10 10.5v5"/><path d="M14 10.5v5"/></svg>
         删除
       </button>
     </div>
   </header>
 
-  <div class="flex-1 flex overflow-hidden" id="graphLayout" :class="{'fgs-native': !!fgs?.nodes, 'fgs-panel-open': fgsPanelOpen}">
+  <div class="fgs-native flex-1 flex overflow-hidden" id="graphLayout" :class="{'fgs-panel-open': fgsPanelOpen}">
     <!-- Graph -->
     <div class="flex-1 relative min-w-0">
       <div class="absolute top-3 left-3 z-10 flex items-center gap-1.5 fgs-toolbar">
@@ -886,40 +854,8 @@
       </div>
 
 
-
-      <div x-show="!fgs?.nodes" class="absolute top-3 right-3 z-10 flex flex-wrap justify-end gap-2">
-        <div class="flex gap-1.5" x-show="projectIsActive()">
-          <button @click="openCreateIntent()" :disabled="!canActOnSelectedFacts()"
-            class="px-3 py-1.5 bg-white/90 backdrop-blur border border-brand-200 text-brand-600 rounded-lg shadow-sm text-xs font-medium hover:bg-brand-50 transition disabled:opacity-30 disabled:cursor-not-allowed flex items-center gap-1">
-            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
-            探索
-          </button>
-          <button @click="openCompleteProject()" :disabled="!canActOnSelectedFacts()"
-            class="px-3 py-1.5 bg-white/90 backdrop-blur border border-teal-200 text-teal-600 rounded-lg shadow-sm text-xs font-medium hover:bg-teal-50 transition disabled:opacity-30 disabled:cursor-not-allowed flex items-center gap-1">
-            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"/></svg>
-            完成
-          </button>
-        </div>
-        <div class="flex gap-1.5" x-show="projectIsActive()">
-          <button @click="toggleSelectedIntentExecutionProfile()" :disabled="!selectedEditableIntentProfileRecord()"
-            class="px-3 py-1.5 bg-white/90 backdrop-blur border border-violet-200 text-violet-700 rounded-lg shadow-sm text-xs font-medium hover:bg-violet-50 transition disabled:opacity-30 disabled:cursor-not-allowed">
-            <span x-text="selectedIntentExecutionProfileLabel()"></span>
-          </button>
-          <button @click="selectedOpenIntentRecord() && openConclude(selectedOpenIntentRecord())" :disabled="!selectedOpenIntentRecord()"
-            class="px-3 py-1.5 bg-white/90 backdrop-blur border border-teal-200 text-teal-600 rounded-lg shadow-sm text-xs font-medium hover:bg-teal-50 transition disabled:opacity-30 disabled:cursor-not-allowed flex items-center gap-1">
-            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M14.25 3H7.5A2.25 2.25 0 0 0 5.25 5.25v13.5A2.25 2.25 0 0 0 7.5 21h9a2.25 2.25 0 0 0 2.25-2.25V8.25L14.25 3Z"/><path d="M14.25 3v5.25h4.5"/><path d="M9 13.5 10.875 15.375 15 11.25"/></svg>
-            结论
-          </button>
-          <button @click="cancelSelectedIntent()" :disabled="!selectedCancellableIntentRecord()"
-            class="px-3 py-1.5 bg-white/90 backdrop-blur border border-rose-200 text-rose-600 rounded-lg shadow-sm text-xs font-medium hover:bg-rose-50 transition disabled:opacity-30 disabled:cursor-not-allowed flex items-center gap-1">
-            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4.5 7.5h15"/><path d="M9.75 11.25v4.5m4.5-4.5v4.5M6.75 7.5l.75 12h9l.75-12M9 7.5V4.875h6V7.5"/></svg>
-            取消
-          </button>
-        </div>
-      </div>
-
       <div x-show="fgs?.nodes" class="absolute bottom-2 left-3 z-10 text-[10px] text-slate-400">实线：产出 / 支撑 / 验收　虚线：范围 / 目标归属 / 执行中</div>
-      <div id="cy" role="img" :aria-label="fgs?.nodes ? `FGS 图：${fgs.nodes.length} 个节点，${fgs.edges.length} 条关系` : '任务图'" class="relative z-0 flex-1 h-full"></div>
+      <div id="cy" role="img" :aria-label="`FGS 图：${fgs.nodes.length} 个节点，${fgs.edges.length} 条关系`" class="relative z-0 flex-1 h-full"></div>
     </div>
 
     <div @pointerdown.prevent="startPanelResize($event)" class="fgs-resize-handle w-2 shrink-0 cursor-col-resize group flex items-stretch justify-center touch-none relative z-20">
@@ -932,7 +868,7 @@
       <div x-show="sideTab === 'steps'" class="flex-1 overflow-y-auto p-4 space-y-3">
         <select aria-label="按目标筛选执行" x-model="fgsStepFilter" class="w-full border rounded p-2 text-xs"><option value="">所有目标的执行</option><template x-for="goal in (fgs?.goals || [])" :key="goal.id"><option :value="goal.id" x-text="`${goal.id} · ${goal.description}`"></option></template></select>
         <section>
-          <div class="mb-2 flex items-center justify-between"><h3 class="text-[10px] font-semibold uppercase tracking-widest text-amber-600">Mission</h3><div class="flex items-center gap-2"><span class="text-[10px] text-slate-400" x-text="fgs?.steps?.length || 0"></span><button type="button" x-show="!replay.active && project.project.status === 'active'" @click="createFgs('step')" class="rounded-md border border-amber-200 bg-white px-1.5 py-0.5 text-[10px] text-amber-700" aria-label="新增 Soldier Mission">＋</button></div></div>
+          <div class="mb-2 flex items-center justify-between"><h3 class="text-[10px] font-semibold uppercase tracking-widest text-amber-600">Mission</h3><div class="flex items-center gap-2"><span class="text-[10px] text-slate-400" x-text="fgs?.steps?.length || 0"></span><button type="button" x-show="project.project.status === 'active'" @click="createFgs('step')" class="rounded-md border border-amber-200 bg-white px-1.5 py-0.5 text-[10px] text-amber-700" aria-label="新增 Soldier Mission">＋</button></div></div>
           <div class="space-y-2"><template x-for="step in fgsVisibleSteps()" :key="step.id"><button type="button" @click="selectFgsNode('step', step.id)" class="block w-full rounded-xl border border-amber-200 bg-white p-3 text-left shadow-sm transition" :class="fgsSelection?.type === 'step' && fgsSelection.id === step.id ? 'border-amber-400 ring-1 ring-amber-300' : 'hover:bg-amber-50/40'">
             <div class="flex items-center justify-between gap-2"><span class="font-mono text-[10px] text-slate-400" x-text="step.id"></span><span class="text-[9px] uppercase text-amber-700" x-text="legionStatus(step.status)"></span></div>
             <p class="mt-1 text-xs leading-relaxed text-slate-700" x-text="step.description"></p><p class="mt-1 text-[10px] text-slate-400" x-text="legionRole(step.role)+' · '+(step.taskKey||'未标注题目')+' · '+step.executionProfile"></p>
@@ -1072,7 +1008,7 @@
                   <div class="flex items-start justify-between gap-3"><span class="text-slate-400 shrink-0">创建时间</span><span class="text-slate-600 text-right break-words" x-text="formatTime(fgsSelectionRecord()?.createdAt)"></span></div>
                 </div>
               </template>
-              <div class="space-y-2" x-show="['fact','scope','finding'].includes(fgsSelection?.type) && !replay.active">
+              <div class="space-y-2" x-show="['fact','scope','finding'].includes(fgsSelection?.type)">
                 <button type="button" @click="loadFgsDocument()" class="text-xs text-sky-600 underline">展开 Doc / Evidence 引用</button>
                 <button type="button" x-show="fgsSelectionRecord()?.doc" @click="openFgsArtifact(fgsSelectionRecord()?.doc)" class="text-xs text-sky-600 underline">读取完整 Fact Doc</button>
                 <button type="button" x-show="fgsSelection?.type === 'finding' && (fgsSelectionRecord()?.hasReport || fgsSelectionRecord()?.report)" @click="openFgsReport()" class="text-xs text-violet-600 underline">独立查看 Markdown 漏洞报告</button>
@@ -1080,19 +1016,18 @@
                 <p x-show="fgsSelectionRecord()?.severity" class="text-xs text-violet-600" x-text="'Severity: '+fgsSelectionRecord()?.severity+' · Assets: '+(fgsSelectionRecord()?.assetIds || []).join(', ')"></p>
                 <p x-show="fgsDocumentLoaded && fgsSelection?.type === 'fact' && !fgsSelectionRecord()?.doc" class="text-xs text-slate-400">未提供独立 Doc；可查现有 Evidence 与产出 Step 执行记录。</p>
               </div>
-              <div class="flex flex-wrap gap-1.5" x-show="!replay.active && project.project.status === 'active' && (fgsSelection?.type !== 'step' || fgs.steps.some(s => s.id === fgsSelection.id))">
+              <div class="flex flex-wrap gap-1.5" x-show="project.project.status === 'active' && (fgsSelection?.type !== 'step' || fgs.steps.some(s => s.id === fgsSelection.id))">
                 <button x-show="fgsSelection?.type === 'goal' && fgsSelectionRecord()?.status === 'open'" @click="setFgsStatus('achieved')" class="px-2.5 py-1 rounded-lg border border-teal-200 text-xs text-teal-600 hover:bg-teal-50 transition">验收目标</button>
                 <button x-show="['goal', 'step'].includes(fgsSelection?.type) && fgsSelection?.id !== 'goal' && !['achieved', 'done', 'cancelled'].includes(fgsSelectionRecord()?.status)" @click="setFgsStatus('cancelled')" class="px-2.5 py-1 rounded-lg border border-slate-200 text-xs text-slate-500 hover:bg-slate-50 transition">Cancel</button>
                 <button x-show="fgsSelection?.type === 'step' && ['blocked', 'cancelled'].includes(fgsSelectionRecord()?.status)" @click="setFgsStatus('pending')" title="未知结果未核验时，服务端会拒绝重试" class="px-2.5 py-1 rounded-lg border border-amber-200 text-xs text-amber-700 hover:bg-amber-50 transition">核验后重试</button>
               </div>
               <template x-if="fgsSelection?.type === 'step'">
                 <div class="space-y-2">
-                  <div class="flex flex-wrap gap-1.5" x-show="!replay.active && projectIsActive() && fgs.steps.some(s => s.id === fgsSelection.id)">
-                    <button @click="selectedOpenIntentRecord() && openConclude(selectedOpenIntentRecord())" :disabled="!selectedOpenIntentRecord()" class="px-2.5 py-1 rounded-lg border border-teal-200 text-xs text-teal-600 hover:bg-teal-50 transition disabled:opacity-30 disabled:cursor-not-allowed">结论</button>
-                    <button @click="toggleSelectedIntentExecutionProfile()" :disabled="!selectedEditableIntentProfileRecord()" class="px-2.5 py-1 rounded-lg border border-violet-200 text-xs text-violet-700 hover:bg-violet-50 transition disabled:opacity-30 disabled:cursor-not-allowed">隔离设置</button>
-                    <button @click="cancelSelectedIntent()" :disabled="!selectedCancellableIntentRecord()" class="px-2.5 py-1 rounded-lg border border-rose-200 text-xs text-rose-600 hover:bg-rose-50 transition disabled:opacity-30 disabled:cursor-not-allowed">取消</button>
+                  <div class="flex flex-wrap gap-1.5" x-show="projectIsActive() && fgs.steps.some(s => s.id === fgsSelection.id)">
+                    <button @click="selectedOpenStepRecord() && openConcludeStep(selectedOpenStepRecord())" :disabled="!selectedOpenStepRecord()" class="px-2.5 py-1 rounded-lg border border-teal-200 text-xs text-teal-600 hover:bg-teal-50 transition disabled:opacity-30 disabled:cursor-not-allowed">结论</button>
+                    <button @click="toggleSelectedStepExecutionProfile()" :disabled="!selectedEditableStepRecord()" class="px-2.5 py-1 rounded-lg border border-violet-200 text-xs text-violet-700 hover:bg-violet-50 transition disabled:opacity-30 disabled:cursor-not-allowed">隔离设置</button>
                   </div>
-                  <div class="space-y-2" x-show="!replay.active && fgs.steps.some(s => s.id === fgsSelection.id)">
+                  <div class="space-y-2" x-show="fgs.steps.some(s => s.id === fgsSelection.id)">
                     <button @click="openIntentLog(fgsSelection?.id)" class="px-2.5 py-1 rounded-lg border border-slate-200 text-xs text-slate-600 hover:bg-slate-50 transition">执行日志</button>
                     <select x-show="fgsRuns.length" aria-label="执行会话" x-model="fgsRunId" @change="loadFgsRunLog()" class="w-full border rounded-lg px-2 py-1.5 text-xs"><template x-for="run in fgsRuns" :key="run.id"><option :value="run.id" x-text="`${run.worker} · ${legionStatus(run.status)} · ${run.id}`"></option></template></select>
                     <button x-show="fgsRunHasMore" @click="loadFgsRunLog(true)" class="text-xs text-sky-600 underline underline-offset-2">更早日志</button>
@@ -1138,123 +1073,6 @@
                   <p class="mt-1 text-xs leading-relaxed text-slate-600" x-text="step.description"></p>
                 </button>
               </template>
-            </div>
-          </section>
-        </template>
-        <template x-if="!fgs?.nodes && !selectedNode">
-          <div class="rounded-2xl border border-dashed border-slate-200 bg-white/80 px-5 py-10 text-center shadow-sm">
-            <p class="text-sm text-slate-400">点击节点或边</p>
-            <p class="text-xs text-slate-300 mt-1">Shift + 点击可多选</p>
-          </div>
-        </template>
-        <template x-if="!fgs?.nodes && selectedNode && selectedNode.type === 'fact' && selectedFacts.length > 1">
-          <div class="space-y-3">
-            <template x-for="fact in selectedFactRecords()" :key="fact.id">
-              <article class="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
-                <div class="px-4 py-3 border-b border-slate-100 bg-slate-50/80">
-                  <div class="flex items-center justify-between gap-3">
-                    <div class="flex items-center gap-2 min-w-0">
-                      <span class="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold shrink-0"
-                        :class="{
-                          'bg-teal-50 text-teal-700': fact.id === 'origin',
-                          'bg-rose-50 text-rose-600': fact.id === 'goal',
-                          'bg-brand-50 text-brand-700': fact.id !== 'origin' && fact.id !== 'goal'
-                        }" x-text="factDisplayId(fact.id)"></span>
-                      <span class="text-[11px] text-slate-400 uppercase tracking-wider">Fact</span>
-                    </div>
-                    <button type="button" @click="removeFactSelection(fact.id)"
-                      class="text-[11px] text-slate-400 hover:text-slate-600 transition">移除</button>
-                  </div>
-                </div>
-                <div class="p-4 space-y-3">
-                  <p class="text-sm text-slate-700 leading-relaxed whitespace-pre-wrap break-words" x-text="fact.title ?? fact.description"></p>
-                  <div class="text-xs text-slate-400 space-y-1.5">
-                    <template x-if="fact.id === 'origin'">
-                      <p>项目范围</p>
-                    </template>
-                    <template x-if="fact.id === 'goal'">
-                      <p>项目目标</p>
-                    </template>
-                    <template x-if="fact.id !== 'origin' && fact.id !== 'goal' && getProducingIntent(fact.id)">
-                      <p x-text="`由 ${getProducingIntent(fact.id).id} 产出，源自 ${factDisplayList(getProducingIntent(fact.id).from)}`"></p>
-                    </template>
-                  </div>
-                </div>
-              </article>
-            </template>
-          </div>
-        </template>
-        <template x-if="!fgs?.nodes && selectedNode && selectedNode.type === 'fact' && selectedFactRecord() && selectedFacts.length <= 1">
-          <section class="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
-            <div class="px-4 py-3 border-b border-slate-100 bg-slate-50/80">
-              <div class="flex items-center gap-2">
-                <span class="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold"
-                  :class="{
-                    'bg-teal-50 text-teal-700': selectedFactId() === 'origin',
-                    'bg-rose-50 text-rose-600': selectedFactId() === 'goal',
-                    'bg-brand-50 text-brand-700': selectedFactId() !== 'origin' && selectedFactId() !== 'goal'
-                  }" x-text="factDisplayId(selectedFactId())"></span>
-                <span class="text-[11px] text-slate-400 font-medium uppercase tracking-wider">Fact</span>
-              </div>
-            </div>
-            <div class="p-4 space-y-4">
-              <p class="text-sm text-slate-700 leading-relaxed whitespace-pre-wrap break-words" x-text="selectedFactRecord().description"></p>
-              <div class="space-y-3 text-xs">
-                <template x-if="selectedFactId() === 'origin'">
-                  <div class="pt-4 border-t border-slate-100">
-                    <p class="text-[10px] font-semibold text-slate-400 uppercase tracking-widest mb-3">范围</p>
-                    <div class="flex items-start justify-between gap-3"><span class="text-slate-400 shrink-0">角色</span><span class="text-slate-600 text-right break-words">项目范围</span></div>
-                  </div>
-                </template>
-                <template x-if="selectedFactId() === 'goal'">
-                  <div class="pt-4 border-t border-slate-100 space-y-3">
-                    <p class="text-[10px] font-semibold text-rose-500 uppercase tracking-widest">目标</p>
-                    <div class="flex items-start justify-between gap-3"><span class="text-slate-400 shrink-0">角色</span><span class="text-slate-600 text-right break-words">项目目标</span></div>
-                    <template x-if="selectedFactProducingIntent()">
-                      <div class="pt-1 space-y-3">
-                        <div class="flex items-start justify-between gap-3"><span class="text-slate-400 shrink-0">完成者</span><span class="font-mono text-slate-600 text-right break-all" x-text="selectedFactProducingIntent().id"></span></div>
-                        <div class="flex items-start justify-between gap-3"><span class="text-slate-400 shrink-0">Worker</span><span class="text-slate-600 text-right break-all" x-text="selectedFactProducingIntent().worker || '—'"></span></div>
-                        <div class="flex items-start justify-between gap-3"><span class="text-slate-400 shrink-0">完成时间</span><span class="text-slate-600 text-right break-words" x-text="formatTime(selectedFactProducingIntent().concluded_at || selectedFactProducingIntent().created_at)"></span></div>
-                      </div>
-                    </template>
-                  </div>
-                </template>
-                <template x-if="selectedFactId() !== 'origin' && selectedFactId() !== 'goal' && selectedFactProducingIntent()">
-                  <div class="pt-4 border-t border-slate-100 space-y-3">
-                    <p class="text-[10px] font-semibold text-brand-500 uppercase tracking-widest">产出方</p>
-                    <div class="flex items-start justify-between gap-3"><span class="text-slate-400 shrink-0">Mission</span><span class="font-mono text-slate-600 text-right break-all" x-text="selectedFactProducingIntent().id"></span></div>
-                    <div class="flex items-start justify-between gap-3"><span class="text-slate-400 shrink-0">From</span><span class="font-mono text-slate-600 text-right break-all" x-text="factDisplayList(selectedFactProducingIntent().from)"></span></div>
-                    <div class="flex items-start justify-between gap-3"><span class="text-slate-400 shrink-0">Creator</span><span class="text-slate-600 text-right break-all" x-text="selectedFactProducingIntent().creator"></span></div>
-                    <div class="flex items-start justify-between gap-3"><span class="text-slate-400 shrink-0">Worker</span><span class="text-slate-600 text-right break-all" x-text="selectedFactProducingIntent().worker || '—'"></span></div>
-                    <div class="flex items-start justify-between gap-3"><span class="text-slate-400 shrink-0">完成时间</span><span class="text-slate-600 text-right break-words" x-text="formatTime(selectedFactProducingIntent().concluded_at || selectedFactProducingIntent().created_at)"></span></div>
-                  </div>
-                </template>
-              </div>
-            </div>
-          </section>
-        </template>
-        <template x-if="!fgs?.nodes && selectedNode && selectedNode.type === 'intent' && selectedIntentRecord()">
-          <section class="rounded-2xl border border-violet-200/80 bg-white shadow-sm overflow-hidden">
-            <div class="px-4 py-3 border-b border-violet-100 bg-violet-50/70">
-              <div class="flex items-center gap-2">
-                <span class="px-2 py-0.5 rounded-md bg-violet-100 text-violet-700 text-[10px] font-mono font-bold" x-text="selectedIntentId()"></span>
-                <span class="text-[11px] font-medium" :class="intentStatusClass(selectedIntentRecord())" x-text="intentStatusLabel(selectedIntentRecord())"></span>
-              </div>
-            </div>
-            <div class="p-4 space-y-4">
-              <p class="text-sm text-slate-700 leading-relaxed whitespace-pre-wrap break-words" x-text="selectedIntentRecord().description"></p>
-              <div class="pt-4 border-t border-slate-100 space-y-3 text-xs">
-                <div class="flex items-start justify-between gap-3"><span class="text-slate-400 shrink-0">From</span><span class="font-mono text-slate-600 text-right break-all" x-text="factDisplayList(selectedIntentRecord().from)"></span></div>
-                <div class="flex items-start justify-between gap-3"><span class="text-slate-400 shrink-0">To</span><span class="font-mono text-slate-600 text-right break-all" x-text="selectedIntentRecord().to || '—'"></span></div>
-                <div class="flex items-start justify-between gap-3"><span class="text-slate-400 shrink-0">Creator</span><span class="text-slate-600 text-right break-all" x-text="selectedIntentRecord().creator"></span></div>
-                <div class="flex items-start justify-between gap-3"><span class="text-slate-400 shrink-0">Worker</span><span class="text-slate-600 text-right break-all" x-text="selectedIntentRecord().worker || '—'"></span></div>
-                <div class="flex items-start justify-between gap-3"><span class="text-slate-400 shrink-0">角色</span><span class="text-slate-600" x-text="legionRole(selectedIntentRecord().role)"></span></div>
-                <div class="flex items-start justify-between gap-3"><span class="text-slate-400 shrink-0">心跳</span><span class="text-slate-600 text-right break-words" x-text="selectedIntentRecord().last_heartbeat_at ? formatTime(selectedIntentRecord().last_heartbeat_at) : '—'"></span></div>
-                <div class="flex items-start justify-between gap-3"><span class="text-slate-400 shrink-0">创建时间</span><span class="text-slate-600 text-right break-words" x-text="formatTime(selectedIntentRecord().created_at)"></span></div>
-                <template x-if="selectedIntentRecord().concluded_at">
-                  <div class="flex items-start justify-between gap-3"><span class="text-slate-400 shrink-0">完成时间</span><span class="text-slate-600 text-right break-words" x-text="formatTime(selectedIntentRecord().concluded_at)"></span></div>
-                </template>
-              </div>
             </div>
           </section>
         </template>
@@ -2267,7 +2085,6 @@
     </div>
 
 
-
     <section aria-label="DSH 更新" class="mt-6 rounded-2xl border border-slate-200/80 bg-white px-5 py-4 shadow-sm shadow-slate-100/60">
       <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div class="min-w-0">
@@ -2385,45 +2202,11 @@
   </div>
 </div>
 
-<!-- Create Mission -->
-<div x-show="showIntentModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center overlay" @click.self="showIntentModal = false">
-  <div class="bg-white rounded-2xl shadow-2xl w-full max-w-lg p-6 border border-slate-200/60" @click.stop>
-    <h3 class="text-base font-semibold text-slate-700 mb-1">新建 Mission</h3>
-    <p class="text-xs text-slate-400 mb-3">Benchmark 分派 Soldier；General 由 Planner 规划。</p>
-    <div class="mb-4">
-      <label class="text-[11px] text-slate-400 mb-1 block font-medium">From facts</label>
-      <div class="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50 min-h-[42px] flex flex-wrap gap-1.5 items-center">
-        <template x-for="fid in selectedFacts" :key="`intent-from-${fid}`">
-          <span class="px-2 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-mono text-slate-600" x-text="factDisplayId(fid)"></span>
-        </template>
-      </div>
-    </div>
-    <div class="space-y-3">
-      <textarea x-model="intentForm.description" placeholder="要探索什么？" rows="3" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-100 focus:border-brand-400 transition placeholder:text-slate-300"></textarea>
-      <label class="block text-[11px] text-slate-500 font-medium">
-        执行模式
-        <select x-model="intentForm.execution_profile" class="mt-1 w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-sm text-slate-700">
-          <option value="direct">Direct（默认）</option>
-          <option value="isolated">Isolated</option>
-        </select>
-      </label>
-      <div class="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-500">
-        Actor: <span class="font-medium text-slate-700" x-text="actorName()"></span>
-      </div>
-    </div>
-    <div class="flex justify-end gap-2 mt-5">
-      <button @click="showIntentModal = false" class="px-4 py-2 text-sm text-slate-500 hover:bg-slate-50 rounded-xl transition">取消</button>
-      <button @click="createIntent()" :disabled="!intentForm.description"
-        class="px-5 py-2 text-sm border border-slate-200 text-slate-600 rounded-xl font-medium hover:bg-slate-50 transition disabled:opacity-30">声明</button>
-    </div>
-  </div>
-</div>
-
 <!-- Conclude -->
 <div x-show="showConcludeModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center overlay" @click.self="showConcludeModal = false">
   <div class="bg-white rounded-2xl shadow-2xl w-full max-w-lg p-6 border border-slate-200/60" @click.stop>
     <h3 class="text-base font-semibold text-slate-700 mb-1">结束 Mission</h3>
-    <p class="text-xs text-slate-400 mb-4 font-mono" x-text="concludeForm.intentId"></p>
+    <p class="text-xs text-slate-400 mb-4 font-mono" x-text="concludeForm.stepId"></p>
     <div class="space-y-3">
       <textarea x-model="concludeForm.description" placeholder="发现了什么？（新 fact）" rows="3" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-100 focus:border-brand-400 transition placeholder:text-slate-300"></textarea>
       <div class="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-500">
@@ -2432,35 +2215,8 @@
     </div>
     <div class="flex justify-end gap-2 mt-5">
       <button @click="showConcludeModal = false" class="px-4 py-2 text-sm text-slate-500 hover:bg-slate-50 rounded-xl transition">取消</button>
-      <button @click="concludeIntent()" :disabled="!concludeForm.description"
+      <button @click="concludeStep()" :disabled="!concludeForm.description"
         class="px-5 py-2 text-sm bg-teal-500 text-white rounded-xl font-medium hover:bg-teal-600 transition disabled:opacity-30 shadow-sm shadow-teal-200">Conclude</button>
-    </div>
-  </div>
-</div>
-
-<!-- Complete Project -->
-<div x-show="showCompleteModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center overlay" @click.self="showCompleteModal = false">
-  <div class="bg-white rounded-2xl shadow-2xl w-full max-w-lg p-6 border border-slate-200/60" @click.stop>
-    <h3 class="text-base font-semibold text-slate-700 mb-1">完成项目</h3>
-    <p class="text-xs text-slate-400 mb-4">将项目标记为已完成</p>
-    <div class="space-y-3">
-      <div>
-        <label class="text-[11px] text-slate-400 mb-1 block font-medium">From facts</label>
-        <div class="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50 min-h-[42px] flex flex-wrap gap-1.5 items-center">
-          <template x-for="fid in selectedFacts" :key="`complete-from-${fid}`">
-            <span class="px-2 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-mono text-slate-600" x-text="factDisplayId(fid)"></span>
-          </template>
-        </div>
-      </div>
-      <textarea x-model="completeForm.description" placeholder="为什么目标已达成？" rows="2" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-100 focus:border-brand-400 transition placeholder:text-slate-300"></textarea>
-      <div class="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-500">
-        Actor: <span class="font-medium text-slate-700" x-text="actorName()"></span>
-      </div>
-    </div>
-    <div class="flex justify-end gap-2 mt-5">
-      <button @click="showCompleteModal = false" class="px-4 py-2 text-sm text-slate-500 hover:bg-slate-50 rounded-xl transition">取消</button>
-      <button @click="completeProject()" :disabled="selectedFacts.length === 0 || !completeForm.description"
-        class="px-5 py-2 text-sm bg-teal-500 text-white rounded-xl font-medium hover:bg-teal-600 transition disabled:opacity-30 shadow-sm shadow-teal-200">完成</button>
     </div>
   </div>
 </div>
@@ -2796,16 +2552,11 @@ function redtraceApp() {
     pollTimer: null,
     cy: null,
     sideTab: 'detail',
-    selectedNode: null,
-    selectedFacts: [],
-    selectedTimelineEntryId: null,
     sidePanelWidth: 320,
     isResizingPanel: false,
 
     showNewProject: false,
-    showIntentModal: false,
     showConcludeModal: false,
-    showCompleteModal: false,
     showHintModal: false,
     showReopenModal: false,
     showRenameModal: false,
@@ -2818,9 +2569,7 @@ function redtraceApp() {
     _dangerConfirmResolve: null,
 
     newProject: { mode:'', title: '', origin: '', goal: '', bootstrap: false, hints: [{ content: '' }] },
-    intentForm: { description: '', execution_profile: 'direct' },
-    concludeForm: { description: '', intentId: '' },
-    completeForm: { description: '' },
+    concludeForm: { description: '', stepId: '' },
     hintForm: { content: '' },
     reopenForm: { projectId: '', projectTitle: '', description: '' },
     renameForm: { projectId: '', originalTitle: '', title: '' },
@@ -2862,19 +2611,6 @@ function redtraceApp() {
     yamlPreviewText: '',
     yamlPreviewHtml: '',
     toast: { show: false, message: '', type: 'info' },
-    replay: {
-      active: false,
-      playing: false,
-      stepMs: '1600',
-      frameIndex: -1,
-      frames: [],
-      visibleEvents: [],
-      sourceProject: null,
-      timer: null,
-    },
-    _timelineEventsCacheProject: null,
-    _timelineEventsCache: [],
-    _centerAnimation: null,
     projectListScrollTop: 0,
     shouldRestoreProjectListScroll: false,
     isStoppingAllProjects: false,
@@ -3157,37 +2893,8 @@ function redtraceApp() {
       return `执行中 · ${count}`;
     },
 
-    isInitialMissionIntent(intent) {
-      return Boolean(
-        intent
-        && intent.initial_mission === true
-        && Array.isArray(intent.from)
-        && intent.from.length === 1
-        && intent.from[0] === 'origin'
-        && intent.to === null,
-      );
-    },
-
-    openIntentNodeType(intent) {
-      if (intent.state === 'parked') return 'parked';
-      if (this.isInitialMissionIntent(intent)) return intent.worker ? 'bootstrap_running' : 'bootstrap_pending';
-      return intent.worker ? 'in_progress' : 'unclaimed';
-    },
-
-    openIntentNodeLabel(intent) {
-      if (intent.state === 'parked') return 'Park';
-      if (this.isInitialMissionIntent(intent)) return 'Soldier · 初始';
-      return '?';
-    },
-
-    openIntentNodeSize(intent) {
-      if (this.isInitialMissionIntent(intent)) return { width: 110, height: 34 };
-      const label = this.openIntentNodeLabel(intent);
-      return { width: Math.min(132, Math.max(42, label.length * 6 + 18)), height: 28 };
-    },
-
     projectIsActive() {
-      return !this.replay.active && this.project?.project?.status === 'active';
+      return this.project?.project?.status === 'active';
     },
 
     countProjectsByStatus(status) {
@@ -3199,11 +2906,7 @@ function redtraceApp() {
     },
 
     projectCanWriteHints() {
-      return !this.replay.active && ['active', 'stopped', 'completed'].includes(this.project?.project?.status);
-    },
-
-    canActOnSelectedFacts() {
-      return this.projectIsActive() && this.selectedFacts.length > 0 && !this.selectedFacts.includes('goal');
+      return ['active', 'stopped', 'completed'].includes(this.project?.project?.status);
     },
 
     async loadProjects() {
@@ -4084,27 +3787,21 @@ function redtraceApp() {
     todoCompleted(todos) { return (todos || []).filter(todo => todo.status === 'completed').length; },
     todoStatus(status) { return ({pending:'等待前置条件',in_progress:'推进中',completed:'已完成'})[status] || status; },
     async loadProject(id) {
-      const replay = this.replay, graphId=this.selectedGraphId;
+      const graphId = this.selectedGraphId;
       const results = await Promise.allSettled([
         this.api('GET', `/v2/projects/${encodeURIComponent(id)}/graph`),
         this.api('GET', `/audit/tasks/${encodeURIComponent(id)}/usage?graphId=${encodeURIComponent(graphId)}`),
       ]);
-      if (id !== this.selectedProjectId || graphId!==this.selectedGraphId || this.replay !== replay || this.replay.active) return;
+      if (id !== this.selectedProjectId || graphId !== this.selectedGraphId) return false;
       this.tokenUsage = results[1].status === 'fulfilled' ? results[1].value : null;
-      if (results[0].status === 'fulfilled') {
-        this.fgs = results[0].value;
-        this.clearMissingFgsSelection();
-        this.project = this.nativeProject(this.fgs);
-      } else {
-        try {
-          const project = await this.api('GET', `/projects/${encodeURIComponent(id)}`);
-          if (id !== this.selectedProjectId || this.replay !== replay || this.replay.active) return;
-          this.project = project;
-          this.fgs = null;
-        } catch (error) {
-          if (id === this.selectedProjectId && this.replay === replay && !this.replay.active) this.showToast(error.message, 'error');
-        }
+      if (results[0].status === 'rejected') {
+        this.showToast(results[0].reason.message, 'error');
+        return false;
       }
+      this.fgs = results[0].value;
+      this.project = this.fgs;
+      this.clearMissingFgsSelection();
+      return true;
     },
 
     selectFgsNode(type, id) {
@@ -4154,15 +3851,24 @@ function redtraceApp() {
     async setFgsStatus(status) {
       if (!this.fgsSelection || !['goal', 'step'].includes(this.fgsSelection.type)) return;
       try {
-        const type = this.fgsSelection.type, kind = type === 'goal' ? 'goals' : 'steps', id = this.fgsSelection.id, payload = { status };
+        const type = this.fgsSelection.type, kind = type === 'goal' ? 'goals' : 'steps', id = this.fgsSelection.id, node = this.fgsSelectionRecord(), projectId = this.project.project.id, graphId = this.selectedGraphId, payload = { status };
+        if (type === 'step' && status === 'cancelled') payload.expectedVersion = node.version;
+        if (type === 'step' && status === 'cancelled' && !await this.requestDangerConfirm({
+          title: '取消 Mission',
+          description: '取消此 Mission，保留节点、历史和已提交证据。',
+          note: '取消不会删除节点，后续可核验结果并重新规划。',
+          subject: `${node.id} · ${node.description}`,
+          confirmLabel: '取消 Mission',
+        })) return;
         if (type === 'goal' && status === 'achieved') {
           const goal = this.fgsSelectionRecord();
           this.fgsAcceptance = {projectId:this.project.project.id,graphId:this.selectedGraphId,goalId:id,version:goal.version,title:goal.description,evidence:[...(this.fgs?.facts||[]).filter(f=>f.id!==(this.fgs?.graph?.originId||'origin')),...(this.fgs?.findings||[])],evidenceIds:[],saving:false,error:''};
           this.$nextTick(()=>this.$refs.fgsAcceptanceDialog.showModal());
           return;
         }
-        await this.api('PATCH', `/v2/projects/${encodeURIComponent(this.project.project.id)}/${kind}/${encodeURIComponent(id)}`, payload);
-        await this.loadProject(this.project.project.id); this.updateGraph(); this.selectFgsNode(type, id); this.showToast(`${type} 已更新`);
+        await this.api('PATCH', `/v2/projects/${encodeURIComponent(projectId)}/${kind}/${encodeURIComponent(id)}` + (graphId ? '?graphId=' + encodeURIComponent(graphId) : ''), payload);
+        if (projectId !== this.selectedProjectId || graphId !== this.selectedGraphId) return;
+        await this.loadProject(projectId); this.updateGraph(); this.selectFgsNode(type, id); this.showToast(`${type} 已更新`);
       } catch (e) { this.showToast(e.message, 'error'); }
     },
 
@@ -4206,9 +3912,7 @@ function redtraceApp() {
       if (this.selectedProjectId === projectId && this.project) {
         this.project.project.status = updated.status;
         if (!this.projectIsActive()) {
-          this.showIntentModal = false;
           this.showConcludeModal = false;
-          this.showCompleteModal = false;
         }
         if (!this.projectCanWriteHints()) {
           this.showHintModal = false;
@@ -4281,324 +3985,6 @@ function redtraceApp() {
       }
     },
 
-    replayProgressLabel() {
-      if (!this.replay.active || this.replay.frames.length === 0) return 'Replay';
-      return `Replay ${Math.min(this.replay.frameIndex + 1, this.replay.frames.length)} / ${this.replay.frames.length}`;
-    },
-
-    stopReplayTimer() {
-      if (!this.replay.timer) return;
-      clearTimeout(this.replay.timer);
-      this.replay.timer = null;
-    },
-
-    updateReplaySpeed() {
-      if (!this.replay.active || !this.replay.playing) return;
-      this.stopReplayTimer();
-      this.scheduleReplayTick();
-    },
-
-    replayEventWeight(event) {
-      const type = event?.type;
-      if (type === 'intent_declared') return 1.05;
-      if (type === 'intent_running') return 0.75;
-      if (type === 'intent_concluded' || type === 'project_completed') return 1.6;
-      if (type === 'project_created' || type === 'hint_added') return 0.8;
-      return 1.0;
-    },
-
-    replayEventDurationMs(event) {
-      const base = Number(this.replay.stepMs) || 1100;
-      return Math.round(base * this.replayEventWeight(event));
-    },
-
-    replayTimelineElapsedDurationMs(events, index) {
-      let elapsed = 0;
-      for (let i = 0; i < index; i += 1) {
-        elapsed += this.replayEventDurationMs(events[i]);
-      }
-      return elapsed;
-    },
-
-    scheduleReplayTick() {
-      if (!this.replay.active || !this.replay.playing) return;
-      if (this.replay.frameIndex >= this.replay.frames.length - 1) {
-        this.replay.playing = false;
-        return;
-      }
-      this.stopReplayTimer();
-      const currentFrame = this.replay.frames[this.replay.frameIndex];
-      const delay = this.replayEventDurationMs(currentFrame?.event);
-      this.replay.timer = setTimeout(() => this.advanceProjectReplay(), delay);
-    },
-
-    buildInitialReplayProject(sourceProject) {
-      const origin = sourceProject.facts.find(fact => fact.id === 'origin');
-      const goal = sourceProject.facts.find(fact => fact.id === 'goal');
-      return {
-        project: {
-          ...this.cloneData(sourceProject.project),
-          status: 'active',
-        },
-        facts: [origin, goal].filter(Boolean).map(fact => this.cloneData(fact)),
-        intents: [],
-        hints: [],
-      };
-    },
-
-    buildReplayFrames(sourceProject, baseEvents) {
-      const sourceIntents = new Map(sourceProject.intents.map(intent => [intent.id, intent]));
-      const replayEvents = [];
-
-      for (const event of baseEvents) {
-        if (event.type !== 'intent_declared' || !event.intentId) {
-          replayEvents.push(this.cloneData(event));
-          continue;
-        }
-
-        const sourceIntent = sourceIntents.get(event.intentId);
-        replayEvents.push(this.cloneData(event));
-        if (!sourceIntent?.worker) continue;
-        replayEvents.push({
-          id: `intent-running-${sourceIntent.id}`,
-          type: 'intent_running',
-          timestamp: sourceIntent.last_heartbeat_at || sourceIntent.created_at,
-          actor: sourceIntent.worker,
-          title: sourceIntent.description,
-          meta: [sourceIntent.id, `worker ${sourceIntent.worker}`],
-          targetType: 'intent',
-          targetId: sourceIntent.id,
-          order: `${event.order}.run`,
-          intentId: sourceIntent.id,
-          producedFactId: null,
-          sourceFactIds: [...sourceIntent.from],
-        });
-      }
-
-      const replayProject = this.buildInitialReplayProject(sourceProject);
-      const frames = [];
-      for (const event of replayEvents) {
-        this.applyReplayEvent(replayProject, sourceProject, event);
-        frames.push({
-          event: this.cloneData(event),
-          project: this.cloneData(replayProject),
-        });
-      }
-
-      if (frames.length > 0) {
-        frames[frames.length - 1].project.project.status = sourceProject.project.status;
-      }
-      return frames;
-    },
-
-    applyReplayEvent(replayProject, sourceProject, event) {
-      if (!replayProject || !sourceProject || !event) return;
-      const sourceIntent = event.intentId
-        ? sourceProject.intents.find(intent => intent.id === event.intentId) || null
-        : null;
-
-      if (event.type === 'project_created') {
-        replayProject.project.title = sourceProject.project.title;
-        replayProject.project.status = 'active';
-        return;
-      }
-
-      if (event.type === 'hint_added') {
-        const hint = sourceProject.hints.find(item => item.id === event.targetId);
-        if (hint && !replayProject.hints.some(item => item.id === hint.id)) {
-          replayProject.hints.push(this.cloneData(hint));
-        }
-        return;
-      }
-
-
-      if (event.type === 'intent_declared') {
-        if (!sourceIntent) return;
-        if (!replayProject.intents.some(intent => intent.id === sourceIntent.id)) {
-          replayProject.intents.push({
-            id: sourceIntent.id,
-            from: [...sourceIntent.from],
-            to: null,
-            description: sourceIntent.description,
-            creator: sourceIntent.creator,
-            worker: null,
-            last_heartbeat_at: null,
-            created_at: sourceIntent.created_at,
-            concluded_at: null,
-          });
-        }
-        return;
-      }
-
-      if (event.type === 'intent_running') {
-        if (!sourceIntent) return;
-        const replayIntent = replayProject.intents.find(intent => intent.id === sourceIntent.id);
-        if (!replayIntent) return;
-        replayIntent.worker = sourceIntent.worker || sourceIntent.creator;
-        replayIntent.last_heartbeat_at = sourceIntent.last_heartbeat_at || sourceIntent.created_at;
-        return;
-      }
-
-      if (event.type !== 'intent_concluded' && event.type !== 'project_completed') return;
-      if (!sourceIntent) return;
-
-      const replayIntent = replayProject.intents.find(intent => intent.id === sourceIntent.id);
-      if (replayIntent) {
-        replayIntent.to = sourceIntent.to;
-        replayIntent.worker = sourceIntent.worker || sourceIntent.creator;
-        replayIntent.last_heartbeat_at = sourceIntent.last_heartbeat_at;
-        replayIntent.concluded_at = sourceIntent.concluded_at;
-      }
-
-      if (event.type === 'project_completed') {
-        replayProject.project.status = 'completed';
-        return;
-      }
-
-      const producedFact = sourceProject.facts.find(fact => fact.id === sourceIntent.to);
-      if (producedFact && !replayProject.facts.some(fact => fact.id === producedFact.id)) {
-        replayProject.facts.push(this.cloneData(producedFact));
-      }
-    },
-
-    applyReplayFrame(frameIndex, options = {}) {
-      if (!this.replay.active) return;
-      const { reinitialize = false } = options;
-      const frame = this.replay.frames[frameIndex];
-      if (!frame) return;
-
-      this.replay.frameIndex = frameIndex;
-      this.project = this.cloneData(frame.project);
-      this.replay.visibleEvents = this.replay.frames
-        .slice(0, frameIndex + 1)
-        .map(item => this.cloneData(item.event))
-        .map((entry, index, list) => ({ ...entry, isLast: index === list.length - 1 }));
-      this._timelineEventsCacheProject = null;
-      this._timelineEventsCache = [];
-
-      if (reinitialize) {
-        this.teardownAutoFit();
-        if (this.cy) {
-          this.cy.destroy();
-          this.cy = null;
-        }
-        this.$nextTick(() => {
-          this.initGraph();
-          this.followReplayTimelineTail();
-        });
-        return;
-      }
-
-      this.updateGraph();
-      this.followReplayTimelineTail();
-    },
-
-    async startProjectReplay() {
-      if (!this.project || this.fgs?.nodes || this.replay.active || !this.selectedProjectId) return;
-      try {
-        const sourceProject = await this.api('GET', `/projects/${this.selectedProjectId}`);
-        const baseEvents = this.timelineEvents().map(event => ({
-          ...event,
-          meta: [...(event.meta || [])],
-          sourceFactIds: [...(event.sourceFactIds || [])],
-        }));
-        const frames = this.buildReplayFrames(sourceProject, baseEvents);
-        if (frames.length === 0) {
-          this.showToast('无可回放时间线', 'error');
-          return;
-        }
-
-        const stepMs = String(this.replay.stepMs || '1100');
-        this.stopReplayTimer();
-        this.replay = {
-          active: true,
-          playing: true,
-          stepMs,
-          frameIndex: -1,
-          frames,
-          visibleEvents: [],
-          sourceProject,
-          timer: null,
-        };
-        this.polling = false;
-        this.sideTab = 'log';
-        this.selectedNode = null;
-        this.selectedFacts = [];
-        this.selectedTimelineEntryId = null;
-        await this.applyReplayFrame(0, { reinitialize: true });
-        this.scheduleReplayTick();
-      } catch (e) {
-        this.showToast(e.message, 'error');
-      }
-    },
-
-    async advanceProjectReplay() {
-      if (!this.replay.active) return;
-      if (this.replay.frameIndex >= this.replay.frames.length - 1) {
-        this.replay.playing = false;
-        this.stopReplayTimer();
-        return;
-      }
-      await this.applyReplayFrame(this.replay.frameIndex + 1);
-      this.scheduleReplayTick();
-    },
-
-    toggleProjectReplayPlayback() {
-      if (!this.replay.active) return;
-      if (this.replay.playing) {
-        this.replay.playing = false;
-        this.stopReplayTimer();
-        return;
-      }
-      if (this.replay.frameIndex >= this.replay.frames.length - 1) {
-        this.restartProjectReplay();
-        return;
-      }
-      this.replay.playing = true;
-      this.scheduleReplayTick();
-    },
-
-    async restartProjectReplay() {
-      if (!this.replay.active || this.replay.frames.length === 0) return;
-      this.stopReplayTimer();
-      this.replay.playing = true;
-      this.selectedNode = null;
-      this.selectedFacts = [];
-      this.selectedTimelineEntryId = null;
-      await this.applyReplayFrame(0, { reinitialize: true });
-      this.scheduleReplayTick();
-    },
-
-    async exitProjectReplay() {
-      if (!this.replay.active) return;
-      const projectId = this.selectedProjectId;
-      const stepMs = String(this.replay.stepMs || '1100');
-      this.stopReplayTimer();
-      this.replay = {
-        active: false,
-        playing: false,
-        stepMs,
-        frameIndex: -1,
-        frames: [],
-        visibleEvents: [],
-        sourceProject: null,
-        timer: null,
-      };
-      this._timelineEventsCacheProject = null;
-      this._timelineEventsCache = [];
-      this.polling = true;
-      if (!projectId) return;
-      await this.loadProject(projectId);
-      this.$nextTick(() => {
-        this.teardownAutoFit();
-        if (this.cy) {
-          this.cy.destroy();
-          this.cy = null;
-        }
-        this.initGraph();
-      });
-    },
-
     async reopenProject() {
       const projectId = this.reopenForm.projectId || this.selectedProjectId;
       if (!projectId) return;
@@ -4629,33 +4015,20 @@ function redtraceApp() {
       location.hash='/projects/'+id+'/commander';await this.loadLegion();await this.loadWorkerConfig();
     },
     async openProject(id,graphId='') {
-      const metadata=await this.api('GET','/v2/projects/'+encodeURIComponent(id));
       if(!graphId){await this.openCommander(id);return;}
-      this.appPage='workspace';this.selectedGraphId=graphId||(metadata.graph?.id)||'';this.legionProjectId=id;
-      if (this.replay.active) {
-        this.stopReplayTimer();
-        this.replay.active = false;
-        this.replay.playing = false;
-        this.replay.frames = [];
-        this.replay.visibleEvents = [];
-        this.replay.frameIndex = -1;
-        this.replay.sourceProject = null;
-        this._timelineEventsCacheProject = null;
-        this._timelineEventsCache = [];
-        this.polling = true;
-      }
+      this.appPage='workspace';this.selectedGraphId=graphId;this.legionProjectId=id;
       this.rememberProjectListScroll();
       this.graphLogEvents=[];this.graphLogHasMore=false;this.graphLogError='';
       this.fgsFocusGoal = ''; this.fgsStepFilter = ''; this.fgsSelection = null; this.fgsEdgeSelection = null; this.fgsPanelOpen = false;
       this.selectedProjectId = id;
-      this.selectedNode = null;
-      this.selectedFacts = [];
-      this.selectedTimelineEntryId = null;
-      await this.loadProject(id);
-      this.graphWorkerRuns=[];this.fgsRunId='';this.fgsRunEvents=[];
-      this.sideTab='detail';this.fgsPanelOpen=true;await this.loadGraphWorkerRuns();
+      this.teardownAutoFit(); if (this.cy) { this.cy.destroy(); this.cy = null; }
       this.view = 'graph';
+      this.project = null; this.fgs = null;
+      this.graphWorkerRuns=[];this.fgsRunId='';this.fgsRunEvents=[];
+      this.sideTab='detail';this.fgsPanelOpen=true;
       const graphHash='/projects/'+id+(this.selectedGraphId?'/graphs/'+this.selectedGraphId:'');if(location.hash!=='#'+graphHash)location.hash=graphHash;
+      const [loaded] = await Promise.all([this.loadProject(id), this.loadGraphWorkerRuns()]);
+      if (!loaded) return;
       this.$nextTick(() => {
         const clampedWidth = this.clampPanelWidth(this.sidePanelWidth);
         if (clampedWidth !== this.sidePanelWidth) {
@@ -4674,26 +4047,11 @@ function redtraceApp() {
     },
     backFromGraph(){this.openCommander(this.selectedProjectId);},
     backToList(fromRoute) {
-      if (this.replay.active) {
-        this.stopReplayTimer();
-        this.replay.active = false;
-        this.replay.playing = false;
-        this.replay.frames = [];
-        this.replay.visibleEvents = [];
-        this.replay.frameIndex = -1;
-        this.replay.sourceProject = null;
-        this._timelineEventsCacheProject = null;
-        this._timelineEventsCache = [];
-        this.polling = true;
-      }
       this.view = 'list';
       this.shouldRestoreProjectListScroll = true;
       this.project = null;
       this.tokenUsage = null;
       this.selectedProjectId = '';this.selectedGraphId='';this.graphWorkerRuns=[];this.fgsRunId='';this.fgsRunEvents=[];
-      this.selectedNode = null;
-      this.selectedFacts = [];
-      this.selectedTimelineEntryId = null;
       this.teardownAutoFit();
       if (this.cy) { this.cy.destroy(); this.cy = null; }
       if (!fromRoute) location.hash = '/';
@@ -4715,374 +4073,36 @@ function redtraceApp() {
       }, 5000);
     },
 
-    buildElements() {
-      if (this.fgs?.nodes) return this.fgsBuildElements();
-      const nodes = [];
-      const edges = [];
-      for (const f of this.project.facts) {
-        const nodeType = f.id === 'origin' ? 'origin' : f.id === 'goal' ? 'goal' : 'fact';
-        const label = this.summarizeFactLabel(f);
-        const size = this.factNodeSize(label, nodeType);
-        nodes.push({ data: {
-          id: f.id,
-          label,
-          description: f.description,
-          nodeType,
-          width: size.width,
-          height: size.height,
-        }});
-      }
-      for (const intent of this.project.intents) {
-        const lbl = intent.description;
-        if (intent.to) {
-          for (const src of intent.from) {
-            edges.push({ data: { id: `${intent.id}_${src}`, source: src, target: intent.to, intentId: intent.id, label: lbl, status: 'concluded' }});
-          }
-        } else {
-          const phId = `_ph_${intent.id}`;
-          const nodeSize = this.openIntentNodeSize(intent);
-          const nodeType = this.openIntentNodeType(intent);
-          nodes.push({ data: {
-            id: phId,
-            label: this.openIntentNodeLabel(intent),
-            description: intent.description,
-            nodeType,
-            intentId: intent.id,
-            width: nodeSize.width,
-            height: nodeSize.height,
-          }});
-          for (const src of intent.from) {
-            edges.push({ data: { id: `${intent.id}_${src}`, source: src, target: phId, intentId: intent.id, label: lbl, status: nodeType }});
-          }
-          if (this.isInitialMissionIntent(intent)) {
-            edges.push({ data: { id: `${intent.id}_goal`, source: phId, target: 'goal', intentId: intent.id, label: '', status: nodeType, edgeType: 'bootstrap_scope' }});
-          }
-        }
-      }
-      for (const goal of (this.fgs?.goals || []).filter(goal => goal.id !== 'goal')) {
-        nodes.push({ data: { id: goal.id, label: goal.description, description: goal.description, nodeType: 'subgoal', fgsType: 'goal', width: 132, height: 52 }});
-        edges.push({ data: { id: `goal_${goal.parentId}_${goal.id}`, source: goal.parentId || 'goal', target: goal.id, label: goal.status, status: 'goal_link', fgsType: 'goal' }});
-      }
-      for (const finding of (this.fgs?.findings || [])) {
-        nodes.push({ data: { id: finding.id, label: finding.title, description: finding.description, nodeType: 'finding', fgsType: 'finding', width: 132, height: 52 }});
-        for (const fact of finding.factIds) edges.push({ data: { id: `finding_${fact}_${finding.id}`, source: fact, target: finding.id, label: finding.type, status: 'finding_link', fgsType: 'finding' }});
-      }
-      return { nodes, edges };
-    },
-
     initGraph() {
       const container = document.getElementById('cy');
       if (!container) return;
-      const { nodes, edges } = this.buildElements();
+      const { nodes, edges } = this.fgsBuildElements();
       const rawCy = cytoscape({
         container,
         elements: [...nodes, ...edges],
-        style: this.graphStyles(),
+        style: this.fgsStyles(),
         layout: this.layoutOpts(),
         pixelRatio: 2,
-        minZoom: this.fgs?.nodes ? 0.01 : 0.15, maxZoom: 3.5,
+        minZoom: 0.01, maxZoom: 3.5,
       });
       this.cy = rawCy;
       const self = this;
-      rawCy.on('tap', 'node', e => self.onNodeTap(e));
-      rawCy.on('tap', 'edge', e => self.onEdgeTap(e));
+      rawCy.on('tap', 'node', e => self.selectFgsNode(e.target.data('nodeType'), e.target.id()));
+      rawCy.on('tap', 'edge', e => self.selectFgsEdge(e.target.data()));
       rawCy.on('tap', e => { if (e.target === rawCy) self.clearSelection(); });
-      this.pulseActive();
       this.setupAutoFit();
-      if (this.fgs?.nodes) this.fitGraph();
+      this.fitGraph();
     },
 
-    graphStyles() {
-      const common = { 'text-valign':'center','text-halign':'center','font-family':'RedTrace Mono, Cascadia Mono, Consolas, monospace','font-weight':'bold','text-outline-width':1,'text-outline-color':'#050a10','text-outline-opacity':0.95 };
-      return [
-        { selector: 'node[nodeType="origin"]', style: { ...common, shape:'round-rectangle','background-color':'#0b241c','background-opacity':0.98,label:'data(label)',color:'#d9ffe8','font-size':'12px','font-weight':'bold','text-wrap':'wrap','text-max-width':'92px','text-overflow-wrap':'anywhere',width:'data(width)',height:'data(height)','border-width':2,'border-color':'#42df86' }},
-        { selector: 'node[nodeType="goal"]', style: { ...common, shape:'round-rectangle','background-color':'#321115','background-opacity':0.98,label:'data(label)',color:'#ffe5e5','font-size':'12px','font-weight':'bold','text-wrap':'wrap','text-max-width':'92px','text-overflow-wrap':'anywhere',width:'data(width)',height:'data(height)','border-width':2.2,'border-color':'#ff585b' }},
-        { selector: 'node[nodeType="fact"]', style: { ...common, shape:'round-rectangle','background-color':'#0c1a28','background-opacity':0.98,label:'data(label)',color:'#dbeeff','font-size':'11px','font-weight':'bold','text-wrap':'wrap','text-max-width':'116px','text-overflow-wrap':'anywhere',width:'data(width)',height:'data(height)','border-width':1.8,'border-color':'#2c9ed0' }},
-        { selector: 'node[nodeType="fact"][label ^= "Target"]', style: { 'background-color':'#321115','border-color':'#ff585b','color':'#ffe5e5' }},
-        { selector: 'node[nodeType="fact"][label ^= "[resource:"]', style: { 'background-color':'#19122f','border-color':'#a783ff','color':'#eee6ff' }},
-        { selector: 'node[nodeType="subgoal"]', style: { ...common, shape:'round-rectangle','background-color':'#321115',label:'data(label)',color:'#ffe5e5','font-size':'10px','text-wrap':'wrap','text-max-width':'112px',width:'data(width)',height:'data(height)','border-width':1.5,'border-color':'#ff7a7d' }},
-        { selector: 'node[nodeType="finding"]', style: { ...common, shape:'round-rectangle','background-color':'#19122f',label:'data(label)',color:'#eee6ff','font-size':'10px','text-wrap':'wrap','text-max-width':'112px',width:'data(width)',height:'data(height)','border-width':1.5,'border-color':'#a783ff' }},
-        { selector: 'edge[status="goal_link"]', style: { width:1.5,'line-color':'#ff7a7d','target-arrow-color':'#ff7a7d','target-arrow-shape':'triangle','curve-style':'bezier','line-style':'dotted' }},
-        { selector: 'edge[status="finding_link"]', style: { width:1.5,'line-color':'#a783ff','target-arrow-color':'#a783ff','target-arrow-shape':'triangle','curve-style':'bezier' }},
-        { selector: 'node[nodeType="in_progress"]', style: { ...common, shape:'round-rectangle','background-color':'#2b1c08','background-opacity':0.95,label:'data(label)',color:'#ffe6ae','font-size':'10px','font-weight':'bold',width:'data(width)',height:'data(height)','border-width':2,'border-color':'#ffb82e','text-wrap':'wrap','text-max-width':'112px' }},
-        { selector: 'node[nodeType="unclaimed"]', style: { ...common, shape:'round-rectangle','background-color':'#101722','background-opacity':0.7,label:'data(label)',color:'#8595ab','font-size':'10px','font-weight':'bold',width:'data(width)',height:'data(height)','border-width':1.5,'border-color':'#526279','border-style':'dashed','text-wrap':'wrap','text-max-width':'112px' }},
-        { selector: 'node[nodeType="bootstrap_pending"]', style: { ...common, shape:'round-rectangle','background-color':'#19122f','background-opacity':0.96,label:'data(label)',color:'#e4d9ff','font-size':'11px','font-weight':'bold',width:'data(width)',height:'data(height)','border-width':1.7,'border-color':'#a783ff','border-style':'dashed','text-wrap':'wrap','text-max-width':'70px' }},
-        { selector: 'node[nodeType="bootstrap_running"]', style: { ...common, shape:'round-rectangle','background-color':'#352008','background-opacity':0.96,label:'data(label)',color:'#fff0c8','font-size':'11px','font-weight':'bold',width:'data(width)',height:'data(height)','border-width':2,'border-color':'#ffb82e','text-wrap':'wrap','text-max-width':'70px' }},
-
-        { selector: 'edge[status="concluded"]', style: { width:2,'line-color':'#42df86','target-arrow-color':'#42df86','target-arrow-shape':'triangle','curve-style':'bezier',label:'data(label)','font-size':'8px','font-weight':'bold','text-outline-width':1,'text-outline-color':'#070d14','text-outline-opacity':0.95,color:'#bdc9d8','text-rotation':'autorotate','text-margin-y':-9,'text-max-width':'80px','text-wrap':'ellipsis','text-background-color':'#070d14','text-background-opacity':0.95,'text-background-padding':'3px','text-events':'yes','arrow-scale':0.9 }},
-        { selector: 'edge[status="in_progress"]', style: { width:2,'line-color':'#ffb82e','line-style':'dashed','line-dash-pattern':[8,4],'line-dash-offset':0,'target-arrow-color':'#ffb82e','target-arrow-shape':'triangle','curve-style':'bezier',label:'data(label)','font-size':'8px','font-weight':'bold','text-outline-width':1,'text-outline-color':'#070d14','text-outline-opacity':0.95,color:'#ffcf70','text-rotation':'autorotate','text-margin-y':-9,'text-max-width':'80px','text-wrap':'ellipsis','text-background-color':'#070d14','text-background-opacity':0.96,'text-background-padding':'3px','text-events':'yes','arrow-scale':0.9 }},
-        { selector: 'edge[status="unclaimed"]', style: { width:1.5,'line-color':'#526279','line-style':'dashed','line-dash-pattern':[5,5],'target-arrow-color':'#526279','target-arrow-shape':'triangle','curve-style':'bezier',label:'data(label)','font-size':'8px','font-weight':'bold','text-outline-width':1,'text-outline-color':'#070d14','text-outline-opacity':0.95,color:'#8595ab','text-rotation':'autorotate','text-margin-y':-9,'text-max-width':'80px','text-wrap':'ellipsis','text-background-color':'#070d14','text-background-opacity':0.95,'text-background-padding':'3px','text-events':'yes','arrow-scale':0.7 }},
-        { selector: 'edge[status="bootstrap_pending"]', style: { width:2,'line-color':'#a783ff','line-style':'dashed','line-dash-pattern':[8,4],'line-dash-offset':0,'target-arrow-color':'#a783ff','target-arrow-shape':'triangle','curve-style':'bezier',label:'data(label)','font-size':'8px','font-weight':'bold','text-outline-width':1,'text-outline-color':'#070d14','text-outline-opacity':0.95,color:'#d1c3ff','text-rotation':'autorotate','text-margin-y':-9,'text-max-width':'88px','text-wrap':'ellipsis','text-background-color':'#070d14','text-background-opacity':0.96,'text-background-padding':'3px','text-events':'yes','arrow-scale':0.85 }},
-        { selector: 'edge[status="bootstrap_running"]', style: { width:2.5,'line-color':'#ffb82e','line-style':'dashed','line-dash-pattern':[10,4],'line-dash-offset':0,'target-arrow-color':'#ffb82e','target-arrow-shape':'triangle','curve-style':'bezier',label:'data(label)','font-size':'8px','font-weight':'bold','text-outline-width':1,'text-outline-color':'#070d14','text-outline-opacity':0.95,color:'#ffcf70','text-rotation':'autorotate','text-margin-y':-9,'text-max-width':'88px','text-wrap':'ellipsis','text-background-color':'#070d14','text-background-opacity':0.96,'text-background-padding':'3px','text-events':'yes','arrow-scale':0.95 }},
-        { selector: 'edge[edgeType="bootstrap_scope"]', style: { label:'',width:1.8,'curve-style':'bezier','line-style':'dotted','line-dash-pattern':[2,5],'line-color':'#a783ff','target-arrow-color':'#a783ff','target-arrow-shape':'triangle-backcurve','arrow-scale':0.75,'target-distance-from-node':2 }},
-
-        { selector: '.highlight', style: { 'z-index':999 }},
-        { selector: 'edge.highlight', style: { 'z-index':999 }},
-        { selector: 'node.focus', style: { 'border-width':3,'border-color':'#ff585b','border-opacity':0.98,'z-index':1000 }},
-        { selector: 'edge.focus', style: { 'z-index':1000,'overlay-color':'#ff585b','overlay-opacity':0.2,'overlay-padding':5 }},
-        { selector: 'node.selected-fact', style: { 'border-width':2,'border-color':'#ff585b','underlay-color':'#ff585b','underlay-padding':8,'underlay-opacity':0.24,'z-index':1001 }},
-        { selector: '.faded', style: { opacity:0.5 }},
-        { selector: '.fresh', style: { opacity:0 }},
-        ...(this.fgs?.nodes ? this.fgsStyles() : []),
-      ];
-    },
-
-    layoutOpts(animate = true) {
-      if (this.fgs?.nodes) return { name: 'dagre', rankDir: 'LR', nodeSep: 24, rankSep: 100, padding: 40, fit: false, animate: false };
-      return {
-        name: 'dagre',
-        rankDir: 'TB',
-        nodeSep: 60,
-        rankSep: 80,
-        padding: 50,
-        fit: true,
-        animate,
-        animationDuration: 400,
-        animationEasing: 'ease-in-out-cubic',
-      };
-    },
-
-    snapshotNodePositions() {
-      const positions = new Map();
-      if (!this.cy) return positions;
-      this.cy.nodes().forEach(node => {
-        positions.set(node.id(), { x: node.position('x'), y: node.position('y') });
-      });
-      return positions;
-    },
-
-    anchorPositionFromIds(nodeIds, previousPositions, offset = 36) {
-      const anchors = [];
-      for (const nodeId of nodeIds) {
-        const existing = this.cy?.getElementById(nodeId);
-        if (existing?.length) {
-          anchors.push({ x: existing.position('x'), y: existing.position('y') });
-          continue;
-        }
-        const previous = previousPositions.get(nodeId);
-        if (previous) anchors.push(previous);
-      }
-      if (anchors.length === 0) return null;
-      const center = anchors.reduce((acc, pos) => ({ x: acc.x + pos.x, y: acc.y + pos.y }), { x: 0, y: 0 });
-      const avg = { x: center.x / anchors.length, y: center.y / anchors.length };
-      return { x: avg.x, y: avg.y + offset };
-    },
-
-    initialPositionForNode(nodeData, previousPositions) {
-      if (!this.project) return null;
-      if (nodeData.intentId) {
-        const previousPlaceholder = previousPositions.get(nodeData.id);
-        if (previousPlaceholder) return previousPlaceholder;
-        const intent = this.project.intents.find(item => item.id === nodeData.intentId);
-        return intent ? this.anchorPositionFromIds(intent.from, previousPositions, 32) : null;
-      }
-
-      const producingIntent = this.project.intents.find(item => item.to === nodeData.id);
-      if (!producingIntent) return null;
-      const placeholderPosition = previousPositions.get(`_ph_${producingIntent.id}`);
-      if (placeholderPosition) return placeholderPosition;
-      return this.anchorPositionFromIds(producingIntent.from, previousPositions, 44);
-    },
-
-    fadeInFreshElement(element) {
-      if (!element || element.length === 0) return;
-      element.addClass('fresh');
-      setTimeout(() => {
-        if (!element.inside()) return;
-        element.animate(
-          { style: { opacity: 1 } },
-          {
-            duration: 500,
-            complete: () => {
-              if (!element.inside()) return;
-              element.removeStyle('opacity');
-            },
-          },
-        );
-        element.removeClass('fresh');
-      }, 30);
-    },
+    layoutOpts() { return { name: 'dagre', rankDir: 'LR', nodeSep: 24, rankSep: 100, padding: 40, fit: false, animate: false }; },
 
     updateGraph() {
-      if (!this.cy || !this.project) return;
-      if (this.fgs?.nodes) return this.updateFgsGraph();
-      const { nodes, edges } = this.buildElements();
-      const wantNodes = new Set(nodes.map(n => n.data.id));
-      const wantEdges = new Set(edges.map(e => e.data.id));
-      const previousPositions = this.snapshotNodePositions();
-      let changed = false;
-
-      this.cy.nodes().forEach(n => { if (!wantNodes.has(n.id())) { n.remove(); changed = true; } });
-      this.cy.edges().forEach(e => { if (!wantEdges.has(e.id())) { e.remove(); changed = true; } });
-
-      for (const n of nodes) {
-        const ex = this.cy.getElementById(n.data.id);
-        if (ex.length === 0) {
-          const initialPosition = this.initialPositionForNode(n.data, previousPositions);
-          const a = this.cy.add(initialPosition ? { ...n, position: initialPosition } : n);
-          this.fadeInFreshElement(a);
-          changed = true;
-        } else if (
-          ex.data('nodeType') !== n.data.nodeType ||
-          ex.data('label') !== n.data.label ||
-          ex.data('description') !== n.data.description ||
-          ex.data('width') !== n.data.width ||
-          ex.data('height') !== n.data.height
-        ) {
-          ex.data(n.data); changed = true;
-        }
-      }
-      for (const e of edges) {
-        const ex = this.cy.getElementById(e.data.id);
-        if (ex.length === 0) {
-          const a = this.cy.add(e);
-          this.fadeInFreshElement(a);
-          changed = true;
-        } else if (ex.data('status') !== e.data.status) {
-          ex.data(e.data);
-        }
-      }
-      if (changed) this.cy.layout(this.layoutOpts()).run();
-      this.pulseActive();
-      this.refreshGraphDecorations();
-    },
-
-    pulseActive() {
-      if (!this.cy) return;
-      this.cy.nodes('[nodeType="in_progress"], [nodeType="bootstrap_running"]').forEach(node => {
-        if (node.scratch('_pulseActive')) return;
-        node.scratch('_pulseActive', true);
-        const isInitialMission = node.data('nodeType') === 'bootstrap_running';
-        const minOpacity = isInitialMission ? 0.55 : 0.35;
-        const maxOpacity = isInitialMission ? 0.98 : 0.8;
-        const pulseOut = () => {
-          if (!node.inside()) {
-            node.removeScratch('_pulseActive');
-            return;
-          }
-          node.animate({ style:{'background-opacity':minOpacity} }, { duration:900, complete: pulseIn });
-        };
-        const pulseIn = () => {
-          if (!node.inside()) {
-            node.removeScratch('_pulseActive');
-            return;
-          }
-          node.animate({ style:{'background-opacity':maxOpacity} }, { duration:900, complete: pulseOut });
-        };
-        pulseOut();
-      });
-      this.cy.edges('[status="in_progress"], [status="bootstrap_running"]').forEach(edge => {
-        if (edge.scratch('_flowActive')) return;
-        edge.scratch('_flowActive', true);
-        const isInitialMission = edge.data('status') === 'bootstrap_running';
-        const dashOffset = isInitialMission ? -16 : -12;
-        const flow = () => {
-          if (!edge.inside() || !['in_progress', 'bootstrap_running'].includes(edge.data('status'))) {
-            edge.removeScratch('_flowActive');
-            return;
-          }
-          edge.animate({ style:{'line-dash-offset':dashOffset} }, {
-            duration:isInitialMission ? 620 : 700,
-            complete:() => {
-              if (!edge.inside() || !['in_progress', 'bootstrap_running'].includes(edge.data('status'))) {
-                edge.removeScratch('_flowActive');
-                return;
-              }
-              edge.style('line-dash-offset', 0);
-              flow();
-            }
-          });
-        };
-        flow();
-      });
+      if (!this.fgs) return;
+      if (this.cy) this.updateFgsGraph();
+      else this.$nextTick(() => this.initGraph());
     },
 
     fitGraph() { if (this.cy) this.cy.fit(undefined, 50); },
-
-    centerGraphOnElements(eles) {
-      if (!this.cy || !eles || eles.length === 0) return;
-      if (this._centerAnimation) this._centerAnimation.stop();
-      this._centerAnimation = this.cy.animation({ center: { eles }, duration: 220, easing: 'ease-in-out-cubic' });
-      this._centerAnimation.play();
-    },
-
-    centerGraphOnFact(factId) {
-      if (!this.cy || !factId) return;
-      const node = this.cy.getElementById(factId);
-      if (node.length > 0) this.centerGraphOnElements(node);
-    },
-
-    centerGraphOnIntent(intentId) {
-      if (!this.cy || !intentId) return;
-      const edges = this.cy.edges(`[intentId="${intentId}"]`);
-      if (edges.length === 0) return;
-      this.centerGraphOnElements(edges.add(edges.sources()).add(edges.targets()));
-    },
-
-    summarizeFactLabel(fact) {
-      if (fact.id === 'origin') return 'scope';
-      if (fact.id === 'goal') return 'Goal';
-      const normalized = (fact.title ?? fact.description ?? fact.id).replace(/\s+/g, ' ').trim();
-      const chars = Array.from(normalized);
-      if (chars.length <= 24) return normalized || fact.id;
-      return `${chars.slice(0, 24).join('')}…`;
-    },
-
-    factNodeSize(label, nodeType) {
-      const preset = nodeType === 'fact'
-        ? { fontSize: 10, maxTextWidth: 116, minWidth: 52, minHeight: 34, paddingX: 10, paddingY: 10 }
-        : { fontSize: 11, maxTextWidth: 92, minWidth: 58, minHeight: 38, paddingX: 10, paddingY: 10 };
-
-      const measured = this.measureWrappedText(label, preset.maxTextWidth, preset.fontSize);
-      return {
-        width: Math.max(preset.minWidth, Math.ceil(measured.width + preset.paddingX * 2)),
-        height: Math.max(preset.minHeight, Math.ceil(measured.height + preset.paddingY * 2)),
-      };
-    },
-
-    measureWrappedText(text, maxWidth, fontSize) {
-      const content = (text || '').trim() || ' ';
-      const lines = [];
-      let currentWidth = 0;
-      let currentChars = 0;
-      let maxLineWidth = 0;
-
-      const pushLine = () => {
-        if (currentChars === 0 && lines.length > 0) lines.push(0);
-        else if (currentChars > 0) lines.push(currentWidth);
-        maxLineWidth = Math.max(maxLineWidth, currentWidth);
-        currentWidth = 0;
-        currentChars = 0;
-      };
-
-      for (const char of Array.from(content)) {
-        if (char === '\n') {
-          pushLine();
-          continue;
-        }
-        const charWidth = this.estimateLabelCharWidth(char, fontSize);
-        if (currentChars > 0 && currentWidth + charWidth > maxWidth) pushLine();
-        currentWidth += charWidth;
-        currentChars += 1;
-      }
-
-      pushLine();
-
-      const lineCount = Math.max(1, lines.length);
-      const lineHeight = fontSize * 1.35;
-      return {
-        width: Math.min(maxWidth, Math.max(fontSize * 1.6, maxLineWidth)),
-        height: lineCount * lineHeight,
-      };
-    },
-
-    estimateLabelCharWidth(char, fontSize) {
-      if (/\s/.test(char)) return fontSize * 0.35;
-      if (/[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE10-\uFE6F\uFF00-\uFF60\uFFE0-\uFFE6]/.test(char)) {
-        return fontSize * 1.0;
-      }
-      return fontSize * 0.58;
-    },
 
     setupAutoFit() {
       this.teardownAutoFit();
@@ -5099,7 +4119,6 @@ function redtraceApp() {
               this.saveSidePanelWidth();
             }
             this.cy.resize();
-            if (!this.fgs?.nodes) this.cy.fit(undefined, 50);
           }
         }, 200);
       });
@@ -5138,693 +4157,18 @@ function redtraceApp() {
       this.saveSidePanelWidth();
     },
 
-    clearGraphSelection(preserveTimeline = false) {
-      this.selectedNode = null;
-      this.selectedFacts = [];
-      if (!preserveTimeline) this.selectedTimelineEntryId = null;
-      if (this.cy) this.cy.elements().removeClass('highlight focus faded selected-fact');
-    },
+    clearSelection() { this.fgsSelection = null; this.fgsEdgeSelection = null; this.highlightFgsSelection(); },
 
-    clearSelection() {
-      this.fgsSelection = null; this.fgsEdgeSelection = null;
-      this.clearGraphSelection(false);
-    },
-
-    toggleFactSelection(fid) {
-      this.selectedTimelineEntryId = null;
-      const idx = this.selectedFacts.indexOf(fid);
-      if (idx >= 0) {
-        this.selectedFacts.splice(idx, 1);
-        if (this.selectedFacts.length === 0) {
-          this.clearSelection();
-          return;
-        }
-        if (this.selectedNode?.type === 'fact' && this.selectedNode.id === fid) {
-          this.selectedNode = { type:'fact', id: this.selectedFacts[this.selectedFacts.length - 1] };
-        }
-      } else {
-        this.selectedFacts.push(fid);
-        this.selectedNode = { type:'fact', id: fid };
-      }
-      this.refreshGraphDecorations();
-    },
-
-    removeFactSelection(fid) {
-      this.selectedTimelineEntryId = null;
-      const idx = this.selectedFacts.indexOf(fid);
-      if (idx < 0) return;
-      this.selectedFacts.splice(idx, 1);
-      if (this.selectedFacts.length === 0) {
-        this.clearSelection();
-        return;
-      }
-      if (this.selectedNode?.type === 'fact' && this.selectedNode.id === fid) {
-        this.selectedNode = { type:'fact', id: this.selectedFacts[this.selectedFacts.length - 1] };
-      }
-      this.refreshGraphDecorations();
-    },
-
-    onNodeTap(e) {
-      const node = e.target;
-      if (node.data('fgs')) { this.selectFgsNode(node.data('nodeType'), node.id()); return; }
-      const id = node.data('id');
-      const nt = node.data('nodeType');
-      const keepLogFocus = this.sideTab === 'log';
-
-      if (node.data('fgsType')) { this.selectFgsNode(node.data('fgsType'), id); return; }
-
-      if (['in_progress', 'unclaimed', 'bootstrap_pending', 'bootstrap_running'].includes(nt)) {
-        this.selectIntent(node.data('intentId'));
-        if (keepLogFocus) this.scrollTimelineToSelection();
-        else this.sideTab = 'detail';
-        return;
-      }
-      if (e.originalEvent.shiftKey) {
-        this.toggleFactSelection(id);
-        if (keepLogFocus) this.scrollTimelineToSelection();
-        else this.sideTab = 'detail';
-        return;
-      } else {
-        this.selectedFacts = [id];
-        this.selectFact(id);
-      }
-      if (keepLogFocus) this.scrollTimelineToSelection();
-      else this.sideTab = 'detail';
-    },
-
-    onEdgeTap(e) {
-      if (e.target.data('fgs')) { this.selectFgsEdge(e.target.data()); return; }
-      if (e.target.data('fgsType')) { this.selectFgsNode(e.target.data('fgsType'), e.target.target().id()); return; }
-      this.selectIntent(e.target.data('intentId'));
-      if (this.sideTab === 'log') this.scrollTimelineToSelection();
-      else this.sideTab = 'detail';
-    },
-
-    selectIntent(intent) {
-      if (this.fgs?.nodes) { this.selectFgsNode('step', typeof intent === 'string' ? intent : intent?.id); return; }
-      const intentId = typeof intent === 'string' ? intent : intent?.id;
-      if (!intentId) return;
-      this.selectedFacts = [];
-      this.selectedTimelineEntryId = null;
-      this.selectedNode = { type:'intent', id: intentId };
-      this.applyLineageHighlightForIntent(intentId);
-    },
-
-    selectFact(fact) {
-      if (this.fgs?.nodes) { this.fgsOpenReference(typeof fact === 'string' ? fact : fact?.id); return; }
-      const factId = typeof fact === 'string' ? fact : fact?.id;
-      if (!factId) return;
-      if (!this.selectedFacts.includes(factId)) this.selectedFacts = [factId];
-      this.selectedTimelineEntryId = null;
-      this.selectedNode = { type:'fact', id: factId };
-      if (this.selectedFacts.length > 1) {
-        this.applyMultiFactSelectionHighlight();
-        return;
-      }
-      this.applyLineageHighlightForFact(factId);
-    },
-
-    refreshGraphDecorations() {
-      if (!this.selectedNode) {
-        this.syncFactSelections();
-        return;
-      }
-      if (this.selectedNode.type === 'intent') this.applyLineageHighlightForIntent(this.selectedNode.id);
-      if (this.selectedNode.type === 'fact') {
-        if (this.selectedFacts.length > 1 && this.selectedFacts.includes(this.selectedNode.id)) {
-          this.applyMultiFactSelectionHighlight();
-          return;
-        }
-        this.applyLineageHighlightForFact(this.selectedNode.id);
-      }
-    },
-
-    syncFactSelections() {
-      if (!this.cy) return;
-      this.cy.nodes().removeClass('selected-fact');
-      for (const fid of this.selectedFacts) {
-        const node = this.cy.getElementById(fid);
-        if (node.length > 0) node.addClass('selected-fact');
-      }
-    },
-
-    collectFactLineage(fid) {
-      const upstreamFacts = new Set();
-      const upstreamIntents = new Set();
-
-      const walkFactUpstream = (factId) => {
-        if (upstreamFacts.has(factId) || !this.project) return;
-        upstreamFacts.add(factId);
-        for (const intent of this.project.intents) {
-          if (intent.to === factId) walkIntentUpstream(intent.id);
-        }
-      };
-
-      const walkIntentUpstream = (iid) => {
-        if (upstreamIntents.has(iid) || !this.project) return;
-        upstreamIntents.add(iid);
-        const intent = this.project.intents.find(i => i.id === iid);
-        if (!intent) return;
-        for (const sourceId of intent.from) walkFactUpstream(sourceId);
-      };
-
-      walkFactUpstream(fid);
-      return { upstreamFacts, upstreamIntents };
-    },
-
-    collectIntentElements(intent, nodeIds, edgeIds) {
-      if (intent.to) nodeIds.add(intent.to);
-      else nodeIds.add(`_ph_${intent.id}`);
-      for (const sourceId of intent.from) {
-        nodeIds.add(sourceId);
-        edgeIds.add(`${intent.id}_${sourceId}`);
-      }
-      if (this.isInitialMissionIntent(intent)) {
-        nodeIds.add('goal');
-        edgeIds.add(`${intent.id}_goal`);
-      }
-    },
-
-    applyLineageHighlightForIntent(intentId) {
-      if (!this.cy || !this.project) return;
-      const intent = this.project.intents.find(i => i.id === intentId);
-      if (!intent) return;
-      this.cy.elements().removeClass('highlight focus faded');
-
-      const nodeIds = new Set();
-      const edgeIds = new Set();
-      this.collectIntentElements(intent, nodeIds, edgeIds);
-      const highlightNodes = this.cy.nodes().filter(n => nodeIds.has(n.id()));
-      const focusEdges = this.cy.edges().filter(e => edgeIds.has(e.id()));
-
-      highlightNodes.addClass('highlight');
-      focusEdges.addClass('focus');
-
-      const visible = highlightNodes.add(focusEdges);
-      this.cy.elements().not(visible).addClass('faded');
-      this.syncFactSelections();
-    },
-
-    applyLineageHighlightForFact(factId) {
-      if (!this.cy || !this.project) return;
-      const { upstreamFacts, upstreamIntents } = this.collectFactLineage(factId);
-      const nodeIds = new Set(upstreamFacts);
-      const edgeIds = new Set();
-
-      for (const iid of upstreamIntents) {
-        const intent = this.project.intents.find(i => i.id === iid);
-        if (intent) this.collectIntentElements(intent, nodeIds, edgeIds);
-      }
-
-      this.cy.elements().removeClass('highlight focus faded');
-      const highlightNodes = this.cy.nodes().filter(n => nodeIds.has(n.id()));
-      const highlightEdges = this.cy.edges().filter(e => edgeIds.has(e.id()));
-      const focusNode = this.cy.getElementById(factId);
-
-      highlightNodes.addClass('highlight');
-      highlightEdges.addClass('highlight');
-      focusNode.addClass('focus');
-
-      const visible = highlightNodes.add(highlightEdges).add(focusNode);
-      this.cy.elements().not(visible).addClass('faded');
-      this.syncFactSelections();
-    },
-
-    applyMultiFactSelectionHighlight() {
-      if (!this.cy) return;
-      this.cy.elements().removeClass('highlight focus faded selected-fact');
-      this.syncFactSelections();
-    },
-
-    getProducingIntent(fid) {
-      if (this.fgs?.nodes) { const stepId = this.fgs.facts.find(f => f.id === fid)?.stepId; return this.project?.intents.find(i => i.id === stepId) || null; }
-      return this.project ? this.project.intents.find(i => i.to === fid) || null : null;
-    },
-
-    selectedFactId() {
-      return this.selectedNode?.type === 'fact' ? this.selectedNode.id : null;
-    },
-
-    selectedFactRecord() {
-      const factId = this.selectedFactId();
-      if (!this.project || !factId) return null;
-      return this.project.facts.find(f => f.id === factId) || null;
-    },
-
-    selectedFactProducingIntent() {
-      const factId = this.selectedFactId();
-      return factId ? this.getProducingIntent(factId) : null;
-    },
-
-    selectedFactRecords() {
-      if (!this.project || this.selectedFacts.length === 0) return [];
-      const factsById = new Map(this.project.facts.map(f => [f.id, f]));
-      return this.selectedFacts.map(fid => factsById.get(fid)).filter(Boolean);
-    },
-
-    selectedIntentId() {
-      return this.selectedNode?.type === 'intent' ? this.selectedNode.id : null;
-    },
-
-    selectedIntentRecord() {
-      const intentId = this.selectedIntentId();
-      if (!this.project || !intentId) return null;
-      return this.project.intents.find(i => i.id === intentId) || null;
-    },
-
-    selectedOpenIntentRecord() {
-      const intent = this.selectedIntentRecord();
-      if (!intent || intent.to || !this.projectIsActive()) return null;
-      if (this.fgs?.nodes && !['pending', 'running', 'paused'].includes(intent.status)) return null;
-      return intent;
-    },
-
-    selectedCancellableIntentRecord() {
-      const intent = this.selectedIntentRecord();
-      if (this.fgs?.nodes && (!intent || !['pending', 'paused', 'blocked'].includes(intent.status))) return null;
-      return intent && this.projectIsActive() && !intent.to && !intent.concluded_at && !intent.worker ? intent : null;
-    },
-
-
-    selectedEditableIntentProfileRecord() {
-      const intent = this.selectedOpenIntentRecord();
-      return intent && !intent.worker && intent.state === 'open' ? intent : null;
-    },
-
-    selectedIntentExecutionProfileLabel() {
-      const intent = this.selectedIntentRecord();
-      return `隔离：${intent?.execution_profile || 'direct'}`;
-    },
-
-
-
+    selectedStepRecord() { return this.fgsSelection?.type === 'step' ? this.fgsSelectionRecord() : null; },
+    selectedOpenStepRecord() { const step = this.selectedStepRecord(); return this.projectIsActive() && step && ['pending', 'running', 'paused'].includes(step.status) ? step : null; },
+    selectedEditableStepRecord() { const step = this.selectedOpenStepRecord(); return step && (step.status === 'paused' || !step.worker) ? step : null; },
 
     factDisplayId(factId) {
       return factId === 'origin' ? 'scope' : factId;
     },
 
-    factDisplayList(factIds) {
-      return (factIds || []).map(factId => this.factDisplayId(factId)).join(', ');
-    },
-
-    getFactRecord(fid) {
-      return this.project ? this.project.facts.find(f => f.id === fid) || null : null;
-    },
-
-    intentDotClass(i) {
-      if (i.to) return 'bg-teal-400';
-      if (this.isInitialMissionIntent(i)) return i.worker ? 'bg-orange-400' : 'bg-orange-200';
-      return i.worker ? 'bg-amber-400' : 'bg-slate-300';
-    },
-    intentStatusClass(i) {
-      if (i.state === 'parked') return 'text-cyan-400';
-      if (i.status === 'paused') return 'text-amber-500';
-      if (i.to) return 'text-teal-600';
-      if (this.isInitialMissionIntent(i)) return i.worker ? 'text-orange-600' : 'text-orange-400';
-      return i.worker ? 'text-amber-600' : 'text-slate-400';
-    },
-    intentStatusLabel(i) {
-      if (i.state === 'parked') return '已搁置 · Park';
-      if (i.status === 'paused') return '执行暂停（非 Park）';
-      if (i.to) return '已完成';
-      if (i.state === 'dropped') return '已取消';
-      if (i.state === 'blocked') return '受阻';
-      if (this.isInitialMissionIntent(i)) return i.worker ? 'Soldier 初始 Mission · 执行中' : 'Soldier 初始 Mission · 待执行';
-      return i.worker ? '执行中' : '待执行';
-    },
-
-    timelineEvents() {
-      if (this.replay.active) return this.replay.visibleEvents;
-      if (!this.project) return [];
-      if (this._timelineEventsCacheProject === this.project) return this._timelineEventsCache;
-
-      const events = [];
-      let order = 0;
-      const origin = this.getFactRecord('origin');
-      const goal = this.getFactRecord('goal');
-
-      events.push({
-        id: `project-created-${this.project.project.id}`,
-        type: 'project_created',
-        timestamp: this.project.project.created_at,
-        actor: 'system',
-        title: this.project.project.title,
-        meta: [origin ? origin.description : null, goal ? `goal: ${goal.description}` : null].filter(Boolean),
-        targetType: 'fact',
-        targetId: 'origin',
-        order: order++,
-        intentId: null,
-        producedFactId: null,
-        sourceFactIds: [],
-      });
-
-      for (const hint of this.project.hints) {
-        events.push({
-          id: `hint-${hint.id}`,
-          type: 'hint_added',
-          timestamp: hint.created_at,
-          actor: hint.creator,
-          title: hint.content,
-          meta: [],
-          targetType: 'hints',
-          targetId: hint.id,
-          order: order++,
-          intentId: null,
-          producedFactId: null,
-          sourceFactIds: [],
-        });
-      }
-
-      for (const intent of this.project.intents) {
-        events.push({
-          id: `intent-declared-${intent.id}`,
-          type: 'intent_declared',
-          timestamp: intent.created_at,
-          actor: intent.creator,
-          title: intent.description,
-          meta: [intent.id, `from ${intent.from.join(', ')}`],
-          targetType: 'intent',
-          targetId: intent.id,
-          order: order++,
-          intentId: intent.id,
-          producedFactId: null,
-          sourceFactIds: [...intent.from],
-        });
-
-        if (!intent.concluded_at || !intent.to) continue;
-
-        if (intent.to === 'goal') {
-          events.push({
-            id: `project-completed-${intent.id}`,
-            type: 'project_completed',
-            timestamp: intent.concluded_at,
-            actor: intent.worker || intent.creator,
-            title: intent.description,
-            meta: [intent.id, `from ${intent.from.join(', ')}`],
-            targetType: 'fact',
-            targetId: 'goal',
-            order: order++,
-            intentId: intent.id,
-            producedFactId: 'goal',
-            sourceFactIds: [...intent.from],
-          });
-          continue;
-        }
-
-        const fact = this.getFactRecord(intent.to);
-        events.push({
-          id: `intent-concluded-${intent.id}`,
-          type: 'intent_concluded',
-          timestamp: intent.concluded_at,
-          actor: intent.worker || intent.creator,
-          title: fact ? fact.description : intent.description,
-          meta: [intent.id, `produced ${intent.to}`, `from ${intent.from.join(', ')}`],
-          targetType: 'fact',
-          targetId: intent.to,
-          order: order++,
-          intentId: intent.id,
-          producedFactId: intent.to,
-          sourceFactIds: [...intent.from],
-        });
-      }
-
-      const chronological = [...events].sort((a, b) =>
-        a.timestamp.localeCompare(b.timestamp) || a.order - b.order
-      );
-
-      const resolved = [];
-      for (let i = 0; i < chronological.length;) {
-        const bucket = [chronological[i]];
-        let j = i + 1;
-        while (j < chronological.length && chronological[j].timestamp === chronological[i].timestamp) {
-          bucket.push(chronological[j]);
-          j += 1;
-        }
-        resolved.push(...this.resolveTimelineBucket(bucket));
-        i = j;
-      }
-
-      const cached = resolved.map((entry, index) => ({ ...entry, isLast: index === resolved.length - 1 }));
-      this._timelineEventsCacheProject = this.project;
-      this._timelineEventsCache = cached;
-      return cached;
-    },
-
-    resolveTimelineBucket(bucket) {
-      if (bucket.length <= 1) return bucket;
-
-      const eventById = new Map(bucket.map(event => [event.id, event]));
-      const declareEventIdByIntent = new Map();
-      const produceEventIdByFact = new Map();
-      const outgoing = new Map(bucket.map(event => [event.id, new Set()]));
-      const incomingCount = new Map(bucket.map(event => [event.id, 0]));
-
-      const addDependency = (beforeId, afterId) => {
-        if (!beforeId || !afterId || beforeId === afterId) return;
-        const deps = outgoing.get(beforeId);
-        if (!deps || deps.has(afterId)) return;
-        deps.add(afterId);
-        incomingCount.set(afterId, (incomingCount.get(afterId) || 0) + 1);
-      };
-
-      for (const event of bucket) {
-        if (event.type === 'intent_declared') declareEventIdByIntent.set(event.intentId, event.id);
-        if (event.producedFactId) produceEventIdByFact.set(event.producedFactId, event.id);
-      }
-
-      for (const event of bucket) {
-        if ((event.type === 'intent_concluded' || event.type === 'project_completed') && event.intentId) {
-          addDependency(declareEventIdByIntent.get(event.intentId), event.id);
-        }
-
-        if (!event.sourceFactIds?.length) continue;
-        for (const factId of event.sourceFactIds) {
-          addDependency(produceEventIdByFact.get(factId), event.id);
-        }
-      }
-
-      const ready = bucket
-        .filter(event => incomingCount.get(event.id) === 0)
-        .sort((a, b) => a.order - b.order);
-      const ordered = [];
-
-      while (ready.length > 0) {
-        const event = ready.shift();
-        ordered.push(event);
-        for (const nextId of outgoing.get(event.id) || []) {
-          incomingCount.set(nextId, incomingCount.get(nextId) - 1);
-          if (incomingCount.get(nextId) === 0) {
-            ready.push(eventById.get(nextId));
-            ready.sort((a, b) => a.order - b.order);
-          }
-        }
-      }
-
-      if (ordered.length === bucket.length) return ordered;
-
-      const remainingIds = bucket
-        .filter(event => !ordered.some(placed => placed.id === event.id))
-        .sort((a, b) => a.order - b.order);
-      return [...ordered, ...remainingIds];
-    },
-
-    timelineEventBadge(entry) {
-      const labels = {
-        project_created: 'Project',
-        hint_added: 'Hint',
-        intent_declared: 'Mission',
-        intent_running: 'Execute',
-        intent_concluded: 'Conclude',
-        project_completed: 'Complete',
-      };
-      return labels[entry.type] || 'Event';
-    },
-
-    timelineEventBadgeClass(entry) {
-      const classes = {
-        project_created: 'bg-slate-100 text-slate-600',
-        hint_added: 'bg-amber-50 text-amber-700',
-        intent_declared: 'bg-violet-50 text-violet-700',
-        intent_running: 'bg-amber-50 text-amber-700',
-        intent_concluded: 'bg-teal-50 text-teal-700',
-        project_completed: 'bg-rose-50 text-rose-700',
-      };
-      return classes[entry.type] || 'bg-slate-100 text-slate-600';
-    },
-
-    timelineEventIsInteractive(entry) {
-      return entry?.targetType === 'fact' || entry?.targetType === 'intent' || entry?.targetType === 'hints';
-    },
-
-    timelineEventTriggersGraphFocus(entry) {
-      return entry?.targetType === 'fact' || entry?.targetType === 'intent';
-    },
-
-    timelineEventDotClass(entry) {
-      const classes = {
-        project_created: 'bg-slate-400',
-        hint_added: 'bg-amber-400',
-        intent_declared: 'bg-violet-400',
-        intent_running: 'bg-amber-400',
-        intent_concluded: 'bg-teal-400',
-        project_completed: 'bg-rose-400',
-      };
-      return classes[entry.type] || 'bg-slate-300';
-    },
-
-    timelineEntryButtonClass(entry) {
-      const base = this.timelineEventIsInteractive(entry) ? 'cursor-pointer hover:bg-slate-50/70' : 'cursor-default';
-      return this.timelineEntryIsSelected(entry)
-        ? `${base} bg-brand-50/80 ring-1 ring-brand-200`
-        : base;
-    },
-
-    timelineEntryDomId(entryId) {
-      return `timeline-entry-${entryId}`;
-    },
-
-    timelineEntryElement(entryId) {
-      return document.getElementById(this.timelineEntryDomId(entryId));
-    },
-
-    timelineTargetEntryIdForGraphSelection(allowMultiFact = false) {
-      const events = this.timelineEvents();
-      if (this.selectedNode?.type === 'intent') {
-        const selectedIntentId = this.selectedNode.id;
-        return events.find(entry => entry.type === 'intent_declared' && entry.intentId === selectedIntentId)?.id
-          || events.find(entry => entry.intentId === selectedIntentId)?.id
-          || null;
-      }
-
-      if (this.selectedNode?.type === 'fact') {
-        if (!allowMultiFact && this.selectedFacts.length > 1) return null;
-        const selectedFactId = this.selectedNode.id;
-        return events.find(entry => entry.targetType === 'fact' && entry.targetId === selectedFactId)?.id || null;
-      }
-
-      return null;
-    },
-
-    activeTimelineEntryId(allowMultiFact = false) {
-      return this.selectedTimelineEntryId || this.timelineTargetEntryIdForGraphSelection(allowMultiFact);
-    },
-
-    latestTimelineEntryId() {
-      const events = this.timelineEvents();
-      return events.length > 0 ? events[events.length - 1].id : null;
-    },
-
-    timelineEntryIsSelected(entry) {
-      return !!entry && this.activeTimelineEntryId(false) === entry.id;
-    },
-
-    selectedTimelineSummary() {
-      const targetEntryId = this.activeTimelineEntryId(false);
-      if (!targetEntryId) return null;
-
-      const events = this.timelineEvents();
-      const index = events.findIndex(entry => entry.id === targetEntryId);
-      if (index < 0) return null;
-
-      const entry = events[index];
-      const total = events.length;
-      const sequencePercent = total <= 1 ? 100 : Math.round((index / (total - 1)) * 100);
-      const replayMode = this.replay.active;
-      const totalDuration = replayMode
-        ? this.replayTimelineElapsedDurationMs(events, Math.max(0, total - 1))
-        : Math.max(0, Date.parse(events[total - 1].timestamp) - Date.parse(events[0].timestamp));
-      const elapsedDuration = replayMode
-        ? this.replayTimelineElapsedDurationMs(events, index)
-        : Math.max(0, Date.parse(entry.timestamp) - Date.parse(events[0].timestamp));
-      const timePercent = totalDuration === 0 ? 100 : Math.round((elapsedDuration / totalDuration) * 100);
-
-      return {
-        sequencePercent,
-        sequenceLabel: `${index + 1} / ${total} · ${sequencePercent}%`,
-        timePercent,
-        timeLabel: `${this.formatDurationMs(elapsedDuration)} / ${this.formatDurationMs(totalDuration)} · ${timePercent}%`,
-      };
-    },
-
-    scrollTimelineToEntry(entryId, options = {}) {
-      const { flash = true } = options;
-      if (!entryId) return;
-      this.$nextTick(() => {
-        requestAnimationFrame(() => {
-          const entry = this.timelineEntryElement(entryId);
-          if (!entry) return;
-          const panel = entry.closest('.overflow-y-auto');
-          if (!panel) return;
-          const top = entry.offsetTop - panel.clientHeight / 2 + entry.clientHeight / 2;
-          const targetTop = Math.max(0, top);
-          panel.scrollTo({ top: targetTop, behavior: 'smooth' });
-          if (!flash) return;
-          const travel = Math.abs(panel.scrollTop - targetTop);
-          const flashDelay = Math.min(450, Math.max(140, travel * 0.18));
-          setTimeout(() => {
-            entry.classList.remove('timeline-flash');
-            void entry.offsetWidth;
-            entry.classList.add('timeline-flash');
-            setTimeout(() => entry.classList.remove('timeline-flash'), 1000);
-          }, flashDelay);
-        });
-      });
-    },
-
-    followReplayTimelineTail() {
-      if (!this.replay.active || this.sideTab !== 'log') return;
-      this.scrollTimelineToEntry(this.latestTimelineEntryId(), { flash: false });
-    },
-
-    scrollTimelineToSelection() {
-      if (this.sideTab !== 'log') return;
-      this.scrollTimelineToEntry(this.activeTimelineEntryId(true));
-    },
-
-    openHintTimelineEntry(hintId) {
-      if (!hintId) return;
-      const entry = this.timelineEvents().find(event => event.type === 'hint_added' && event.targetId === hintId);
-      if (!entry) return;
-      this.sideTab = 'log';
-      this.openTimelineEntry(entry);
-      this.scrollTimelineToEntry(entry.id);
-    },
-
-    openTimelineEntry(entry, options = {}) {
-      const { centerGraph = true } = options;
-      if (!entry || !this.timelineEventIsInteractive(entry)) return;
-      if (!this.timelineEventTriggersGraphFocus(entry)) {
-        this.selectedTimelineEntryId = entry.id;
-        this.clearGraphSelection(true);
-        return;
-      }
-      if (entry.targetType === 'intent' && entry.targetId) {
-        this.selectIntent(entry.targetId);
-        this.selectedTimelineEntryId = entry.id;
-        if (centerGraph) this.centerGraphOnIntent(entry.targetId);
-        return;
-      }
-      if (entry.targetType === 'fact' && entry.targetId) {
-        this.selectedFacts = [entry.targetId];
-        this.selectFact(entry.targetId);
-        this.selectedTimelineEntryId = entry.id;
-        if (centerGraph) this.centerGraphOnFact(entry.targetId);
-      }
-    },
-
     formatTime(ts) { if (!ts) return ''; return new Date(ts).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'}); },
     formatDate(ts) { if (!ts) return ''; const d = new Date(ts); return d.toLocaleDateString([],{year:'numeric',month:'short',day:'numeric'}) + ' ' + d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}); },
-    formatTimelineDate(ts) { if (!ts) return ''; return new Date(ts).toLocaleDateString([],{year:'numeric',month:'short',day:'numeric'}); },
-    formatDurationMs(ms) {
-      const totalSeconds = Math.max(0, Math.round(ms / 1000));
-      const hours = Math.floor(totalSeconds / 3600);
-      const minutes = Math.floor((totalSeconds % 3600) / 60);
-      const seconds = totalSeconds % 60;
-      if (hours > 0) return `${hours}h ${minutes}m`;
-      if (minutes > 0) return `${minutes}m ${seconds}s`;
-      return `${seconds}s`;
-    },
-
     async createProject() {
       try {
         const actor = this.actorName();
@@ -5846,61 +4190,17 @@ function redtraceApp() {
       } catch(e) { this.showToast(e.message, 'error'); }
     },
 
-    openCreateIntent() {
-      if (!this.canActOnSelectedFacts()) return;
-      this.intentForm = { description:'', execution_profile:'direct' };
-      this.showIntentModal = true;
-    },
-
-    async createIntent() {
+    async toggleSelectedStepExecutionProfile() {
+      const step = this.selectedEditableStepRecord();
+      if (!step) return;
+      const execution_profile = step.executionProfile === 'isolated' ? 'direct' : 'isolated';
       try {
-        const actor = this.actorName();
-        await this.api('POST', `/projects/${this.selectedProjectId}/intents`, {
-          from: this.selectedFacts,
-          description: this.intentForm.description,
-          creator: actor,
-          worker: null,
-          execution_profile: this.intentForm.execution_profile,
-        });
-        this.showIntentModal = false;
-        await this.loadProject(this.selectedProjectId);
-        this.updateGraph();
-        this.showToast('Mission 已声明');
-      } catch(e) { this.showToast(e.message, 'error'); }
-    },
-
-    async toggleSelectedIntentExecutionProfile() {
-      const intent = this.selectedEditableIntentProfileRecord();
-      if (!intent) return;
-      const execution_profile = intent.execution_profile === 'isolated' ? 'direct' : 'isolated';
-      try {
-        await this.api('PATCH', `/projects/${this.selectedProjectId}/intents/${intent.id}/execution-profile`, { execution_profile });
+        await this.api('PATCH', `/projects/${this.selectedProjectId}/intents/${step.id}/execution-profile`, { execution_profile });
         await this.loadProject(this.selectedProjectId);
         this.updateGraph();
         this.showToast(`Mission 隔离模式：${execution_profile}`);
       } catch(e) { this.showToast(e.message, 'error'); }
     },
-
-
-
-    async cancelSelectedIntent() {
-      const intent = this.selectedCancellableIntentRecord();
-      if (!intent || !await this.requestDangerConfirm({
-        title: '取消 Mission',
-        description: '取消此 Mission，保留节点、历史和已提交证据。',
-        note: '取消不会删除节点，后续可核验结果并重新规划。',
-        subject: `${intent.id} · ${intent.description}`,
-        confirmLabel: '取消 Mission',
-      })) return;
-      try {
-        await this.api('PATCH', `/v2/projects/${encodeURIComponent(this.selectedProjectId)}/steps/${encodeURIComponent(intent.id)}` + (this.selectedGraphId ? '?graphId=' + encodeURIComponent(this.selectedGraphId) : ''), { status: 'cancelled', expectedVersion: intent.version });
-        this.clearSelection();
-        await this.loadProject(this.selectedProjectId);
-        this.updateGraph();
-        this.showToast('Mission 已取消');
-      } catch(e) { this.showToast(e.message, 'error'); }
-    },
-
 
 
     requestDangerConfirm(options = {}) {
@@ -5925,42 +4225,23 @@ function redtraceApp() {
       if (resolve) resolve(Boolean(confirmed));
     },
 
-    openConclude(intent) { this.concludeForm = { description:'', intentId: intent.id }; this.showConcludeModal = true; },
+    openConcludeStep(step) { this.concludeForm = { description:'', stepId: step.id }; this.showConcludeModal = true; },
 
-    async concludeIntent() {
+    async concludeStep() {
       try {
         const actor = this.actorName();
-        await this.api('POST', `/projects/${this.selectedProjectId}/intents/${this.concludeForm.intentId}/conclude`, { worker: actor, description: this.concludeForm.description });
+        await this.api('POST', `/projects/${this.selectedProjectId}/intents/${this.concludeForm.stepId}/conclude`, { worker: actor, description: this.concludeForm.description });
         this.showConcludeModal = false;
-        this.selectedNode = null;
         await this.loadProject(this.selectedProjectId);
         this.updateGraph();
         this.showToast('Mission 已结束');
       } catch(e) { this.showToast(e.message, 'error'); }
     },
 
-    openCompleteProject() {
-      if (!this.canActOnSelectedFacts()) return;
-      this.completeForm = { description:'' };
-      this.showCompleteModal = true;
-    },
-
     openHintModal() {
       if (!this.projectCanWriteHints()) return;
       this.hintForm = { content:'' };
       this.showHintModal = true;
-    },
-
-    async completeProject() {
-      try {
-        const actor = this.actorName();
-        await this.api('POST', `/projects/${this.selectedProjectId}/complete`, { from: this.selectedFacts, description: this.completeForm.description, worker: actor });
-        this.showCompleteModal = false;
-        await this.loadProjects();
-        await this.loadProject(this.selectedProjectId);
-        this.updateGraph();
-        this.showToast('项目已完成');
-      } catch(e) { this.showToast(e.message, 'error'); }
     },
 
     async addHint() {
@@ -5972,7 +4253,7 @@ function redtraceApp() {
         this.hintForm = { content:'' };
         await this.loadProjects();
         await this.loadProject(this.selectedProjectId);
-        this.sideTab = 'hints';
+        this.sideTab = 'detail';
         this.showToast('Hint 已添加');
       } catch(e) { this.showToast(e.message, 'error'); }
     },

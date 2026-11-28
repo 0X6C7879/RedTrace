@@ -24,7 +24,6 @@ window.redtraceFgsView = {
     if (this.fgsEdgeSelection && !this.fgs?.edges?.some(e => e.id === this.fgsEdgeSelection.id)) this.fgsEdgeSelection = null;
   },
   async openIntentLog(stepId) {
-    if (this.replay.active) return;
     try {
       this.fgsRuns = await this.api('GET', `/v2/projects/${this.selectedProjectId}/steps/${stepId}/runs`);
       this.fgsRunId = this.fgsRuns.at(-1)?.id || '';
@@ -78,6 +77,8 @@ window.redtraceFgsView = {
   },
   fgsStyles() {
     return [
+      { selector: 'node[fgs][nodeType="fact"], node[fgs][nodeType="goal"], node[fgs][nodeType="subgoal"], node[fgs][nodeType="finding"]', style: { 'font-family': 'RedTrace Mono, Cascadia Mono, Consolas, monospace', 'font-weight': 'bold', 'text-outline-width': 1, 'text-outline-color': '#050a10', 'text-outline-opacity': 0.95 } },
+      { selector: 'node[fgs][nodeType="fact"], node[fgs][nodeType="goal"]', style: { 'background-opacity': 0.98, 'text-overflow-wrap': 'anywhere' } },
       { selector: 'node[fgs]', style: { shape: 'round-rectangle', label: 'data(label)', width: 'data(width)', height: 'data(height)', 'text-wrap': 'wrap', 'text-max-width': 164, 'font-size': 12, 'text-valign': 'center', 'text-halign': 'center', 'background-color': '#0c1a28', color: '#dbeeff', 'border-color': '#2c9ed0', 'border-width': 2 } },
       { selector: 'node[nodeType="scope"]', style: { 'background-color': '#0b241c', 'border-color': '#42df86', color: '#d9ffe8' } },
       { selector: 'node[fgs][nodeType="goal"], node[fgs][nodeType="subgoal"]', style: { 'background-color': '#321115', 'border-color': '#ff7a7d' } },
@@ -92,8 +93,8 @@ window.redtraceFgsView = {
       { selector: 'edge[relation="scope"], edge[relation="subgoal"], edge[relation="pursues"]', style: { 'line-style': 'dashed', 'line-color': '#80515b', 'target-arrow-color': '#80515b', opacity: 0.65 } },
       { selector: 'edge[relation="evidence"]', style: { width: 2.5, 'line-color': '#42df86', 'target-arrow-color': '#42df86' } },
       { selector: 'edge[relation="supports"]', style: { 'line-color': '#a783ff', 'target-arrow-color': '#a783ff' } },
-      { selector: 'edge[fgs].focus, edge[fgs]:selected', style: { label: 'data(label)', width: 3, opacity: 1 } },
-      { selector: 'node[fgs].focus, node[fgs]:selected', style: { 'border-width': 4, 'border-color': '#ffffff' } },
+      { selector: 'edge[fgs].focus, edge[fgs]:selected', style: { label: 'data(label)', width: 3, opacity: 1, 'z-index': 1000, 'overlay-color': '#ff585b', 'overlay-opacity': 0.2, 'overlay-padding': 5 } },
+      { selector: 'node[fgs].focus, node[fgs]:selected', style: { 'border-width': 4, 'border-color': '#ffffff', 'border-opacity': 0.98, 'z-index': 1000 } },
     ];
   },
   updateFgsGraph() {
@@ -109,7 +110,7 @@ window.redtraceFgsView = {
         else existing.data(item.data);
       }
     });
-    if (structural) { this.cy.layout(this.layoutOpts(false)).run(); this.cy.zoom(zoom); this.cy.pan(pan); }
+    if (structural) { this.cy.layout(this.layoutOpts()).run(); this.cy.zoom(zoom); this.cy.pan(pan); }
     this.highlightFgsSelection();
   },
   highlightFgsSelection() {
@@ -132,14 +133,12 @@ window.redtraceFgsView = {
     this.fgsEdgeSelection = null;
     this.fgsPanelOpen = true;
     this.sideTab = 'detail';
-    this.selectedNode = type === 'step' ? { type: 'intent', id } : ['scope', 'fact'].includes(type) ? { type: 'fact', id } : null;
-    this.selectedFacts = ['scope', 'fact'].includes(type) ? [id] : [];
     this.highlightFgsSelection();
     if (type !== 'step' && this.cy?.getElementById(id).length) {
       this.cy.zoom(Math.max(this.cy.zoom(), 0.8));
       this.cy.center(this.cy.getElementById(id));
     }
-    if (!this.replay.active && ['fact', 'scope', 'finding'].includes(type)) {
+    if (['fact', 'scope', 'finding'].includes(type)) {
       try {
         const record = await this.api('GET', `/v2/projects/${this.selectedProjectId}/nodes/${id}`);
         if (this.selectedProjectId === projectId && this.selectedGraphId === graphId && this.fgsSelection?.id === id) this.fgsNodeDetail = record;
@@ -148,14 +147,14 @@ window.redtraceFgsView = {
   },
   async loadFgsDocument() {
     const id = this.fgsSelection?.id, projectId = this.selectedProjectId, graphId = this.selectedGraphId;
-    if (!id || this.replay.active) return;
+    if (!id) return;
     try {
       const record = await this.api('GET', `/v2/projects/${this.selectedProjectId}/nodes/${id}?detail=doc`);
       if (this.selectedProjectId === projectId && this.selectedGraphId === graphId && this.fgsSelection?.id === id) { this.fgsNodeDetail = record; this.fgsDocumentLoaded = true; }
     } catch (e) { this.showToast(e.message, 'error'); }
   },
   async openFgsArtifact(reference) {
-    if (!reference?.artifactId || this.replay.active) return;
+    if (!reference?.artifactId) return;
     const projectId = this.selectedProjectId, graphId = this.selectedGraphId, id = this.fgsSelection?.id;
     try {
       const page = await this.api('GET', `/v2/projects/${this.selectedProjectId}/evidence/${reference.artifactId}`);
@@ -211,8 +210,5 @@ window.redtraceFgsView = {
   },
   fgsVisibleSteps() { return (this.fgs?.steps || []).filter(s => !s.deleted && (!this.fgsStepFilter || s.goalId === this.fgsStepFilter)); },
   fgsOpenReference(id) { const n = this.fgs?.nodes.find(n => n.id === id); if (n) this.selectFgsNode(n.nodeType, id); else if (this.fgsReferenceSteps().some(s => s.id === id && !s.deleted)) this.selectFgsNode('step', id); },
-  nativeProject(graph) {
-    return { project: { ...graph.project, bootstrap_enabled: graph.project.bootstrap, created_at: graph.project.createdAt }, facts: [...graph.facts, ...graph.goals.filter(g => !g.parentId)], hints: graph.hints.map(h => ({ ...h, created_at: h.createdAt })),
-      intents: graph.steps.filter(s => !s.deleted).map(s => ({ ...s, from: s.sourceIds, to: s.status === 'done' ? s.resultGoalId || s.factIds.at(-1) || null : null, state: { pending: 'open', running: 'working', paused: 'open', parked: 'parked', blocked: 'blocked', done: 'concluded', cancelled: 'dropped' }[s.status], worker: s.status === 'paused' ? null : s.worker, role: s.role ?? 'soldier', initial_mission: !!s.bootstrap, execution_profile: s.executionProfile, created_at: s.createdAt, concluded_at: s.endedAt, failure_count: s.failureCount || 0, failure_signature: s.failure, retry_after: s.retryAfter, circuit_open: s.circuitOpen, attempt_count: s.attempts, cumulative_runtime_ms: s.runtimeMs || 0, fact_yield: s.factIds.length })) };
-  },
+
 };

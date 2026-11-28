@@ -139,9 +139,7 @@ test('native canvas projection renders active Steps as virtual nodes, then swaps
     const done = canvas(s.graph(id))
     assert.ok(done.app.fgsBuildElements().nodes.every((n: any) => n.data.nodeType !== 'step'), 'completed Step node disappears from the canvas')
     assert.ok(done.view.edges.some(e => e.source === 'origin' && e.target === fact.id && e.relation === 'derived' && e.stepIds.length === 1))
-    const project = done.app.nativeProject(done.g)
-    assert.equal(project.hints[0].created_at, hint.createdAt)
-    assert.ok([project.project.created_at, ...project.intents.map((i: any) => i.created_at)].every(t => typeof t === 'string'))
+    assert.equal(done.g.hints[0].createdAt, hint.createdAt)
   } finally { s.close() }
 })
 
@@ -160,7 +158,7 @@ test('current graph polling clears removed node/edge selections and keeps surviv
 test('detail bindings tolerate a removed record while Alpine destroys the old node template', () => {
   const markup = readFileSync(new URL('../../../static/index.html', import.meta.url), 'utf8')
   const detail = markup.slice(markup.indexOf('<section data-testid="fgs-node-detail"'), markup.indexOf('<section data-testid="fgs-edge-detail"'))
-  const context = vm.createContext({ window: {}, fgsDocumentLoaded: false, fgsSelection: null, fgsSelectionRecord: () => null, formatTime: () => '', factDisplayId: () => '', replay: { active: false }, project: { project: { status: 'active' } } })
+  const context = vm.createContext({ window: {}, fgsDocumentLoaded: false, fgsSelection: null, fgsSelectionRecord: () => null, formatTime: () => '', factDisplayId: () => '', project: { project: { status: 'active' } } })
   const appScript = [...markup.matchAll(/<script>([\s\S]*?)<\/script>/g)].find(item => item[1].includes('function redtraceApp()'))![1]
   vm.runInContext(appScript, context); context.legionRole = vm.runInContext('redtraceApp().legionRole', context)
   const bindings = [...detail.matchAll(/x-(text|show|for)="([^"]*fgsSelectionRecord\(\)[^"]*)"/g)]
