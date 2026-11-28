@@ -59,6 +59,8 @@
 
 42. **Completed — keep one native-build entry per Engine start.** Remove Engine's `prestart` hook: `start` already delegates through CLI to the launcher, which imports the native builder before boot. `pretest` remains necessary because tests do not enter through the launcher. npm help now follows the same build-free help path as the direct CLI; normal startup still propagates native-build failures.
 
+43. **Completed — use the authoritative execution identity in the native Planner fixture.** The existing parallel-Step fixture now reads the current execution contract's `id` instead of finding the first Step ID mentioned anywhere in model messages. It uses that one ID for the running Run, retained proof file, and Fact title; this removes the earlier fixture ambiguity without changing production context or adding tests.
+
 ## Verification ledger
 
 - Baseline Engine type check passed in the primary checkout. In the isolated worktree, the first check could not find `tsc`; after linking the already-installed local dependency directories and DSH build output into the disposable worktree, the unchanged baseline check passed.
@@ -113,6 +115,8 @@
 - Batch 35: With `REDTRACE_SOURCE_ROOT` set to an external resources-only directory and `REDTRACE_DSH_ROOT` set to the existing built runtime, the unchanged `llm-native` and `llm-polling` suites reproduced two missing-self-module failures (8 pass, 2 fail). After direct Cordis registration, the same command and inputs passed 10/10, including all three protocols, selected-endpoint failure, isolation/disposal, and concurrent calls. An external candidate copy was rolled back to the original adapter hash and reproduced the same two failures. Adapter syntax check passed; no permanent test or additional runtime mechanism was introduced. No real provider or Benchmark was used.
 
 - Batch 36: Real `npm start` commands ran on external baseline, modified, and rollback copies with only Cargo execution replaced by an exit-37 fixture. Help changed from prestart failure (37) to the actual help response (0, empty stderr), then returned to 37 after rollback. Ordinary startup returned 37 in every state; the modified state reached the launcher's real native builder and stopped before boot. Patch reconstruction and rollback restored the original manifest bytes; main native hash was unchanged. No Cargo build, permanent test, dependency change, or startup-duration claim.
+
+- Batch 37: The existing `artex-planner.test.ts` test selected by `--test-name-pattern='shipped DSH host'` passed 1/1 after the fixture correction, including native Planner parallel Steps, Worker proofs, and acceptance. The prior Batch31 baseline/candidate misselection diagnosis was reused rather than rerun. Baseline/modified/rollback fixture syntax checks passed, patch reconstruction matched the candidate, and rollback restored the original hash. `build-native.mjs --prebuilt` checked the shared addon and generated only a worktree-local fingerprint; the main addon hash stayed unchanged. No new test, diagnostic logging, runtime control, Cargo build, or real Benchmark.
 
 ## Scope limits
 

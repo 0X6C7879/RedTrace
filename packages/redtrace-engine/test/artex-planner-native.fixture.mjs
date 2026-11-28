@@ -31,8 +31,8 @@ const model=createServer(async(req,res)=>{try{
   else{name='legion_plan_done';args={state:'two Workers dispatched; review their retained proof and actual trace'}}
  }else{
   assert(system.includes('你是 SOLDIER'));assert(names.includes('bash'));assert(!names.includes('TodoWrite'));assert(!names.includes('legion_todos'));assert(!names.includes('legion_step'));workerExecution=true
-  const step=fgs.steps.find(s=>s.role==='soldier'&&body.messages.map(text).join('\n').includes(s.id)),runs=await get('/v2/projects/'+projectId+'/runs'),run=runs.find(r=>r.stepId===step.id&&r.status==='running')
-  if(!calls.includes('submit_fact')){mkdirSync(run.workspaceRoot,{recursive:true});writeFileSync(path.join(run.workspaceRoot,'proof.txt'),'literal native local protocol evidence '+step.id);name='submit_fact';args={title:'native proof '+step.id,description:'verified local fixture output',evidence:[{description:'actual retained file bytes',path:'proof.txt'}]}}
+  const stepId=JSON.parse(body.messages.map(text).join('\n').match(/当前执行契约（以本快照为准）：([^\n]+)/)[1]).id,runs=await get('/v2/projects/'+projectId+'/runs'),run=runs.find(r=>r.stepId===stepId&&r.status==='running')
+  if(!calls.includes('submit_fact')){mkdirSync(run.workspaceRoot,{recursive:true});writeFileSync(path.join(run.workspaceRoot,'proof.txt'),'literal native local protocol evidence '+stepId);name='submit_fact';args={title:'native proof '+stepId,description:'verified local fixture output',evidence:[{description:'actual retained file bytes',path:'proof.txt'}]}}
   else{name='finish_step';args={summary:'assigned local Step verified',...(system.includes('你是 SCOUT')?{difficulty:'easy',family:'local-fixture'}:{})}}
  }
  assert(names.includes(name),name)

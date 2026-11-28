@@ -52,3 +52,4 @@
 - [x] Reuse one Goal read for `Store.addStep()` Graph ownership, Goal ID, and status checks within its existing transaction; preserve scoped creation and closed-Goal report requests.
 - [x] Delete unreachable Independent Reason launch-context branches and unused string notice; retain active Planner/Worker contexts, scoped Hints, native graph notices, and historical Run records.
 - [x] Delete the ignored historical Run parameter from project-info projection and remove the dead detail scan and per-Project summary query feeding it.
+- [x] Fix the native parallel-Planner fixture to select the current Step by its execution contract ID rather than matching all message text.
