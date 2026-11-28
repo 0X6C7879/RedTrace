@@ -34,3 +34,17 @@
 - **Context:** `Store` is a transaction/persistence boundary with widespread direct callers. Splitting its mutation methods would leak invariants. `conversationAuditEvents` is a pure event projection used by Store, audit API, and workbench.
 - **Decision:** Keep Store persistence and lifecycle code together. Move the pure projection and its kind allowlist to `audit-projection.ts`; re-export it from Store for existing consumers while direct internal consumers import the canonical module.
 - **Consequences:** The projection has a clear owner and Store loses unrelated formatting logic without changing SQL, transaction behavior, or public import compatibility. Larger Store decomposition remains deferred.
+
+## ADR 0006 — Defer root package-manager migration
+
+- **Status:** pending product decision
+- **Context:** The root declares `packageManager: pnpm@11.7.0`, while root/Engine lockfiles, CI, Dockerfile, README, and ordinary scripts use npm. The vendored DSH runtime has its own pnpm workflow and is deliberately installed separately.
+- **Decision:** Do not change the declaration, lockfiles, CI, or scripts as part of architecture cleanup. Treat the root package-manager choice as an explicit migration decision requiring one owner and one lockfile strategy.
+- **Consequences:** The mismatch remains visible and documented rather than being silently normalized into a partially migrated state. DSH’s separate pnpm workflow remains unchanged.
+
+## ADR 0007 — Keep runtime Node checks until support policy is centralized
+
+- **Status:** pending follow-up
+- **Context:** Root and Engine package manifests declare the same Node range (`^24.11.0 || >=26.0.0`), while Engine and launcher entrypoints also reject unsupported versions at runtime. Removing a check could change startup behavior; leaving all values duplicated allows drift.
+- **Decision:** Keep the existing manifest and runtime checks for now. First add an executable consistency check or a shared policy source with verified launcher coverage; then consider deleting duplicate literals.
+- **Consequences:** Current startup safeguards and declared support remain unchanged. The duplication is tracked as a bounded follow-up rather than expanded into a speculative abstraction.

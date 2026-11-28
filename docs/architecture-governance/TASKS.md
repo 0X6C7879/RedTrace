@@ -9,6 +9,7 @@
 - [x] Make Worker role choices and timeout sections consume canonical mode roles from `/worker-config`.
 - [ ] Trace remaining Rust mission-role strings, tool-domain schema consumers, and historical UI labels; preserve legacy/API semantics before consolidation.
 - [ ] Decide whether the repository's package-manager declaration or CI/lockfiles are authoritative before changing installation workflows.
+- [ ] Centralize or mechanically verify Node support range across manifests and launcher checks before changing any runtime guard.
 - [x] Map Store persistence/migration/query seams and extract the pure audit projection without moving persistence invariants.
 - [ ] Revisit Store mutation/query seams only with focused behavior tests and an explicit transaction ownership plan.
 - [ ] Inspect DSH plugin lifecycle/catalog and Engine operation/action contracts for demonstrated duplicate logic and ownership boundaries.
