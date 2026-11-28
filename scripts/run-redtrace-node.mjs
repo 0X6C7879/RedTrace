@@ -33,7 +33,7 @@ if (values.help) { console.log('RedTrace Node: --root DIR --host 127.0.0.1 --por
     const portable = value => value.replaceAll('\\', '/')
     const content = (await readFile(profile, 'utf8'))
       .replaceAll('../../vendor/deepseek-harness', portable(path.join(codeRoot, 'vendor/deepseek-harness')))
-      .replaceAll('../../packages/redtrace-engine', portable(path.join(runtimeRoot, 'packages/redtrace-engine')))
+      .replaceAll('../../packages/redtrace-engine', portable(path.join(codeRoot, 'packages/redtrace-engine')))
     profile = path.join(managed, 'node.cordis.yml'); await writeFile(profile, content)
   }
   const ctx = await boot('redtrace-node', profile)
