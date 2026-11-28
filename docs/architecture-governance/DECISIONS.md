@@ -13,3 +13,10 @@
 - **Context:** The package root assembles implementation modules. An implementation-to-root dependency reverses that direction and can create cycles or hide ownership behind the public barrel.
 - **Decision:** Engine source modules other than `index.ts` must not import, re-export from, dynamically import, or `require` that root. Public consumers may continue to use the root export.
 - **Consequences:** A focused AST test guards this boundary. It prevents this specific dependency inversion only; it does not enforce all Engine/DSH or Engine-internal layering rules.
+
+## ADR 0003 — Keep the current Engine-to-DSH source allowlist explicit
+
+- **Status:** accepted
+- **Context:** Engine imports role semantics, tool-domain behavior, and task-plugin descriptors from DSH source. Those modules are used by both runtime sides and contain the current canonical definitions; copying them into Engine would create competing authorities. DSH also loads several Engine-owned capabilities through host plugin paths and native helpers.
+- **Decision:** Keep the three observed direct DSH source dependencies (`roles.ts`, `tool-domains.ts`, and `task-plugins.ts`) and guard the allowlist. Do not treat this as general permission for Engine to depend on DSH implementation modules. Document runtime path bridges separately and leave them unchanged until their resolution/lifecycle contracts are mapped.
+- **Consequences:** Engine code remains integrated with DSH and is not independently packaged. The guard prevents unreviewed direct-source imports, but does not prove the dynamic/runtime graph has no unwanted coupling.
