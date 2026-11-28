@@ -45,8 +45,8 @@ export function graphRoutes(router: Router, store: Store, planningTodos?: (proje
       send(c.res, prefix ? graph : legacyProject(view(c), graph.project.id), 201)
     })
     router.add('GET', `${prefix}/projects/:project`, c => store.project(p(c)).mode==='benchmark'&&!c.url.searchParams.has('graphId') ? {project:prefix?store.project(p(c)):legacyProjectInfo(store.project(p(c))),graphs:store.projectGraphs(p(c))} : prefix ? view(c).graph(p(c)) : legacyProject(view(c), p(c)))
-    router.add('PUT', `${prefix}/projects/:project/title`, async c => { view(c).rename(p(c), (await body(c.req, Type.Object({ title: text }))).title); return prefix ? view(c).project(p(c)) : legacyProject(view(c), p(c)).project })
-    router.add('PUT', `${prefix}/projects/:project/status`, async c => { view(c).setStatus(p(c), (await body(c.req, Type.Object({ status: Type.Union([Type.Literal('active'), Type.Literal('stopped')]) }))).status); return prefix ? view(c).project(p(c)) : legacyProject(view(c), p(c)).project })
+    router.add('PUT', `${prefix}/projects/:project/title`, async c => { const project = view(c).rename(p(c), (await body(c.req, Type.Object({ title: text }))).title); return prefix ? project : legacyProjectInfo(project) })
+    router.add('PUT', `${prefix}/projects/:project/status`, async c => { const project = view(c).setStatus(p(c), (await body(c.req, Type.Object({ status: Type.Union([Type.Literal('active'), Type.Literal('stopped')]) }))).status); return prefix ? project : legacyProjectInfo(project) })
     router.add('POST', `${prefix}/projects/:project/hints`, async c => {
       const b=await body(c.req,Type.Object({content:text,creator:text}))
       send(c.res,store.commanderInput(p(c),b.content,b.creator,c.url.searchParams.get('graphId')??undefined),201)
@@ -129,5 +129,5 @@ export function graphRoutes(router: Router, store: Store, planningTodos?: (proje
     if (b.from.includes('goal')) throw new HttpError(400, 'goal cannot be used in from')
     return legacyIntent(view(c).complete(p(c), b.description, b.from, b.worker))
   })
-  router.add('POST', '/projects/:project/reopen', async c => { const b = await body(c.req, Type.Object({ description: text, creator: text })), hint = view(c).reopen(p(c), b.description, b.creator); return { project: legacyProject(view(c), p(c)).project, hint } })
+  router.add('POST', '/projects/:project/reopen', async c => { const b = await body(c.req, Type.Object({ description: text, creator: text })), hint = view(c).reopen(p(c), b.description, b.creator); return { project: legacyProjectInfo(view(c).project(p(c))), hint } })
 }

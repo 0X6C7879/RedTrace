@@ -180,3 +180,7 @@ Root and Engine npm lockfiles own their explicit npm install/ci paths. The root 
 ## Mission isolation mutation (Batch61)
 
 The workspace uses `PATCH /v2/projects/:project/steps/:node` with native `executionProfile`, `expectedVersion` and revision `mode`. Unclaimed Steps amend in place; previously claimed ordinary Steps use Store's existing replacement lifecycle and the UI selects the returned Step ID. A paused Run with pending tools remains `unknown`, its replacement remains `blocked`, and existing resolution releases it. Claimed bootstrap Steps cannot be replaced; unclaimed bootstrap settings remain editable. The legacy execution-profile route has no remaining caller and is deleted. The separate conclude route retains its atomic claim/Fact/finish contract; it is not a generic Step edit.
+
+## Project metadata responses (Batch62)
+
+`Store.rename()` and `Store.setStatus()` return the authoritative updated Project. Their native routes return that value directly; legacy routes use the existing `legacyProjectInfo()` metadata projector. Reopen keeps its native transaction and Hint, then projects only the Project record. `legacyProject()` remains a full graph/history projection for callers that actually return facts, intents and hints; metadata-only responses do not call it. No separate mutation mapper or graph cache is required.
