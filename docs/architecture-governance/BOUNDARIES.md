@@ -28,6 +28,17 @@ Existing tests cover the loader's split roots, plugin ordering/status, session t
 
 These bridges are real dependencies and currently make the package boundary host-integrated rather than independently publishable. The trace covers the principal host/session/native paths, not every generated path or dynamic consumer; a direct-import allowlist does not police these string-based edges.
 
+### Bootstrap roots and generated runtime
+
+- `packages/redtrace-engine/src/cli.ts` delegates to `scripts/run-redtrace-node.mjs`, which builds/checks the shared native addon before booting DSH. The launcher loads the boot package from `codeRoot`, reads the Cordis profile from `sourceRoot`, and sets `REDTRACE_CODE_ROOT`/`REDTRACE_SOURCE_ROOT` for DSH. At launch, `REDTRACE_DSH_ROOT` selects `codeRoot` and `REDTRACE_SOURCE_ROOT` selects `sourceRoot`; both default to the checkout containing the launcher.
+- The profile's `name` paths compose upstream DSH services with Engine compatibility modules. When `codeRoot !== sourceRoot`, the launcher writes a managed Cordis profile: vendor paths point into `codeRoot`, Engine paths point into the launcher's `runtimeRoot`. This is runtime-generated configuration, not a second tracked profile.
+- `packages/redtrace-dsh/src/loader.ts` loads vendored DSH and compiled `packages/redtrace-dsh/lib/**` from `REDTRACE_CODE_ROOT`; other repository-relative paths, including user plugins, resolve from `REDTRACE_SOURCE_ROOT`. Its loader test covers split roots, but not every path family or deployment-root combination. `packages/redtrace-dsh/tsconfig.json` compiles `src/` to ignored `lib/`; production host imports use that generated output.
+- Session-scoped tool loading is separate from `PluginManager` host mounting: `execution-tools.ts` mounts DSH/vendor tool families per Execute scope and loads Web Search from `packages/redtrace-engine/node_modules/dsh-web-search-free/dist/index.js`. Catalog `modulePath` remains UI metadata and is not a complete load manifest.
+- `scripts/build-native.mjs` fingerprints Rust sources and builds/checks the single Engine addon at `packages/redtrace-engine/src/native/redtrace_native.node`. Engine consumers include audit/knowledge projections, planning guards, Legion missions, and the runner; DSH `spill.ts` and `tool-domains.ts` also load this artifact. The Rust-owned `native/src/runtime/domain-catalog.json` is read by DSH and embedded by Rust, so it is a cross-language source rather than a DSH-only file.
+- `scripts/update-dsh.mjs` stages vendor, Engine and DSH packages, builds upstream host libraries plus DSH `lib/`, then tests with `REDTRACE_SOURCE_ROOT` and staged `REDTRACE_CODE_ROOT` before swapping in the verified runtime. This establishes the supported update path but does not prove every external deployment uses identical roots.
+
+The runtime graph is materially mapped but not complete: literal and computed plugin paths still need comparison against build outputs, and the supported combinations of launcher/runtime/source/code roots need an explicit deployment contract before any path consolidation.
+
 ## UI state and role configuration
 
 - Persisted project/configuration state is owned by Engine APIs and `Store`/`Configuration`; the Alpine UI holds view selection, filters, selected items, and edit drafts. Small browser-persistent preferences/selections are listed below; they do not replace server-owned domain state.
@@ -79,7 +90,7 @@ Historical `planner`, `worker`, and `reporter` values remain meaningful in migra
 ## Error and retry ownership
 
 - Engine `src/model-recovery.ts` is the task-level recovery authority (`RECOVERABLE_MODEL_FAILURES`, classification, delay, and recovery-worker selection). Scheduler watchdog handling, Store planner retry state, and the project-stop guard consume that policy for different lifecycle decisions.
-- Engine `src/models.ts` also defines provider-call `retryPolicy.retryableCodes`, consumed by compatibility-layer LLM polling. That policy covers pre-content failover (`RATE_LIMIT`, `SERVER`, `TIMEOUT`, `TRANSPORT`, `STREAM_CLOSED`, `EMPTY_RESPONSE`), while `compat/llm.mjs` separately decides broad cross-provider failover eligibility and which exhausted failures remain recoverable. `model-recovery.ts` covers completed task/run recovery, route rotation, backoff, and unknown-side-effect safeguards. DSH's vendored `llm-retry` mount remains below this Engine task boundary.
+- Engine `src/models.ts` owns `RETRYABLE_MODEL_FAILURE_CODES`, used both by provider-call `retryPolicy.retryableCodes` and `compat/llm.mjs` when preserving an exhausted pre-content failure for native bounded retry. `compat/llm.mjs` separately decides broad cross-provider failover eligibility: it includes this shared set plus other auth/quota failures and status rules. `model-recovery.ts` covers completed task/run recovery, route rotation, backoff, and unknown-side-effect safeguards. DSH's vendored `llm-retry` mount remains below this Engine task boundary.
 - Existing tests cover provider failover without replay, Worker recovery/route rotation, non-recoverable scheduling failures, planner backoff/reset, and project-stop blocking on recoverable work. These policies intentionally differ; no duplicate recovery policy was found that is safe to delete now.
 
 ## Store extraction seam
@@ -97,5 +108,5 @@ Project-scoped audit-event deletion and C2 audit cleanup filter on the route's p
 ## Not established yet
 
 - Whether each plugin path can be expressed through a smaller stable host interface without a new forwarding layer.
-- The complete graph of computed module loading, generated JavaScript, native linkage, and dependency package resolution.
+- Full comparison of every literal/computed plugin path against built artifacts, and the supported source/code/runtime root combinations.
 - Whether any of these runtime bridges are redundant or part of an external/plugin contract.

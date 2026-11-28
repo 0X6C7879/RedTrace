@@ -1,5 +1,7 @@
 import type { EngineConfig, Provider } from './types.ts'
 
+export const RETRYABLE_MODEL_FAILURE_CODES = ['RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', 'STREAM_CLOSED', 'EMPTY_RESPONSE'] as const
+
 // Unknown gateway IDs need an explicit declaration; a settings label is not capability evidence.
 export function modelReasoningEfforts(model: Provider['models'][number]) {
   if (model.thinkingFormat === 'none' || model.reasoningEfforts === false) return false
@@ -14,7 +16,7 @@ export function providerProfiles(config: EngineConfig) {
     const keyName = `REDTRACE_DSH_KEY_${Buffer.from(name).toString('hex').toUpperCase()}`
     const key = p.apiKey ?? (p.apiKeyEnv ? process.env[p.apiKeyEnv] : undefined)
     if (key) env[keyName] = key
-    providers[name] = { retryPolicy: {mode:'normal',retryableCodes:['RATE_LIMIT','SERVER','TIMEOUT','TRANSPORT','STREAM_CLOSED','EMPTY_RESPONSE']}, displayName: name, api: p.api, baseURL: p.baseUrl.replace(/\/$/, ''), apiKeyEnv: keyName,
+    providers[name] = { retryPolicy: {mode:'normal',retryableCodes:[...RETRYABLE_MODEL_FAILURE_CODES]}, displayName: name, api: p.api, baseURL: p.baseUrl.replace(/\/$/, ''), apiKeyEnv: keyName,
       models: p.models.map(m => ({ id: m.id, name: m.id, contextWindow: m.contextWindow, maxTokens: m.maxTokens, input: ['text', 'image'],
         ...(modelReasoningEfforts(m) === undefined ? {} : { reasoningEfforts: modelReasoningEfforts(m) }),
         ...(p.api === 'openai-completions' ? { compat: { supportsDeveloperRole: false,
