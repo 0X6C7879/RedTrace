@@ -3,7 +3,8 @@
 ## Next
 
 - [ ] Inventory Engine↔DSH static and dynamic imports; classify shared contracts, host adapters, and runtime-owned implementation imports.
-- [ ] Add a narrowly scoped architecture check only after the allowlist and actual import contract are agreed and verified.
+- [x] Guard the confirmed Engine rule that implementation modules do not import the package composition root.
+- [ ] Inventory Engine↔DSH imports before considering broader import-boundary enforcement.
 - [ ] Trace role/tool vocabularies across TypeScript, `static/`, Rust, schemas, and persisted configuration; record canonical source per concept and preserve legacy/API semantics.
 - [ ] Decide whether the repository's package-manager declaration or CI/lockfiles are authoritative before changing installation workflows.
 - [ ] Map Store persistence/migration/query seams and identify a cohesive extraction candidate with direct callers and behavior tests before splitting.
