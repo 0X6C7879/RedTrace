@@ -53,7 +53,7 @@ fi
 
 printf '==> building DSH runtime\n' >&2
 (cd "$DSH_ROOT" && REDTRACE_DSH_ROOT="$DSH_ROOT" node "$ROOT/scripts/dsh-pnpm.mjs" run build:native-system) || exit 1
-(cd "$DSH_ROOT" && "$DSH_ROOT/node_modules/.bin/tsc" -b tsconfig.host.json && "$DSH_ROOT/node_modules/.bin/tsdown" --env.DSH_BUILD_FACE host) || exit 1
+(cd "$DSH_ROOT" && REDTRACE_DSH_ROOT="$DSH_ROOT" node "$ROOT/scripts/dsh-pnpm.mjs" run build:lib:host) || exit 1
 (cd "$ROOT" && node "$DSH_ROOT/node_modules/typescript/bin/tsc" -p "$ROOT/packages/redtrace-dsh/tsconfig.json") || exit 1
 
 if [[ -n "${WSL_DISTRO_NAME:-}" && "$ROOT" == /mnt/* ]]; then
