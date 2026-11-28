@@ -51,6 +51,8 @@
 
 38. **Completed — delete retired Independent Reason launch paths and empty parameters.** `executionContext()` now builds only the active Execute Hint page (project/current-Step scope, Step-first order, 9-row lookahead and 8-row payload); the unreachable decide-only Goal/cursor/all-Step branches are gone. Remove the empty `launchContext` channels argument, the unused `criticalNotice()` string helper, and ignored activity arguments from prompt/limit helpers; migrate all production and fixture callers. Preserve historical `decide` Run data, Planner contexts, Store cursors and `graphUpdate()`/NativeGraphNotice delivery. No new test, control, or runtime/performance claim.
 
+39. **Completed — unify runtime code-root ownership and fix split-root resolution.** Removed the launcher-derived `REDTRACE_CODE_ROOT` alias and made `REDTRACE_DSH_ROOT` the runtime code-root variable across loader, update routes, staging, fixtures, and benchmarks. Renamed the DSH package-manager helper's separate vendor-directory override to `REDTRACE_DSH_PACKAGE_ROOT`. Engine `node_modules` now resolves from code root, and `build-dsh.sh` compiles against that root's Node types. The split-root Web Search import and missing Node types were both reproduced before the fix. Focused loader, helper, and compilation checks passed; a full WSL build and Soldier session smoke were not run because the governance worktree lacks installed/generated runtime dependencies.
+
 ## Verification ledger
 
 - Baseline Engine type check passed in the primary checkout. In the isolated worktree, the first check could not find `tsc`; after linking the already-installed local dependency directories and DSH build output into the disposable worktree, the unchanged baseline check passed.

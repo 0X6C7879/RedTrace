@@ -26,6 +26,7 @@
 - [x] Scan the resolvable Engine/compat/DSH source import graph, including literal dynamic imports and `require()` calls; no cycle was found.
 - [ ] Complete the runtime dependency graph for computed plugin loading, generated JavaScript, and native/vendor resolution before declaring cycle analysis complete.
 - [ ] Compare every literal/computed plugin path with actual build outputs and document supported launcher/runtime/source/code root combinations.
+- [x] Route runtime Engine dependencies from `REDTRACE_DSH_ROOT`, reserve the package-manager override for `REDTRACE_DSH_PACKAGE_ROOT`, and resolve Node types from the selected runtime root.
 - [x] Verify the host `redtrace-scheduler` static import, source-to-generated output, and injected Engine lifecycle; distinguish this path from loader-selected dynamic roots without claiming all runtime paths are covered.
 - [x] Review the oneliner-kinds listener lookup with its caller and align it with project resource ownership.
 - [x] Scope Operations audit-event and C2-event deletions to the requested project while preserving `_global` behavior.

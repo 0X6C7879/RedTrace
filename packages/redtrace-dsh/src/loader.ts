@@ -3,11 +3,11 @@ import path from 'node:path'
 import type { CordisFiber, ScopedContext } from './types.js'
 
 export const repoRoot = path.resolve(process.env.REDTRACE_SOURCE_ROOT || fileURLToPath(new URL('../../../', import.meta.url)))
-const codeRoot = path.resolve(process.env.REDTRACE_CODE_ROOT || repoRoot)
+const codeRoot = path.resolve(process.env.REDTRACE_DSH_ROOT || repoRoot)
 
 /** Load a module from the DSH harness or this repository by repo-relative path. */
 export async function load(relative: string): Promise<any> {
-  const root = relative.startsWith('vendor/deepseek-harness/') || relative.startsWith('packages/redtrace-dsh/lib/') ? codeRoot : repoRoot
+  const root = relative.startsWith('vendor/deepseek-harness/') || relative.startsWith('packages/redtrace-dsh/lib/') || relative.startsWith('packages/redtrace-engine/node_modules/') ? codeRoot : repoRoot
   return import(pathToFileURL(path.join(root, relative)).href)
 }
 

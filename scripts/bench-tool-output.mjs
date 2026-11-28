@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import path from 'node:path'
 
 const repository = fileURLToPath(new URL('../', import.meta.url))
-const moduleUrl = pathToFileURL(realpathSync(path.join(process.env.REDTRACE_CODE_ROOT ?? repository, 'packages/redtrace-dsh/lib/spill.js'))).href
+const moduleUrl = pathToFileURL(realpathSync(path.join(process.env.REDTRACE_DSH_ROOT ?? repository, 'packages/redtrace-dsh/lib/spill.js'))).href
 const source = execFileSync('git', ['show', '42d6b795:packages/redtrace-dsh/src/spill.ts'], { cwd: repository, encoding: 'utf8' })
 const baselineUrl = moduleUrl + '?original'
 registerHooks({ load(url, context, next) {

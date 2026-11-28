@@ -7,8 +7,8 @@ import { fileURLToPath } from 'node:url'
 const repositoryRoot = new URL('..', import.meta.url)
 const corepack = fileURLToPath(new URL('node_modules/corepack/dist/corepack.js', repositoryRoot))
 const managerBin = fileURLToPath(new URL('node_modules/.bin/', repositoryRoot))
-const dshRoot = process.env.REDTRACE_DSH_ROOT
-  ? resolve(process.env.REDTRACE_DSH_ROOT)
+const dshRoot = process.env.REDTRACE_DSH_PACKAGE_ROOT
+  ? resolve(process.env.REDTRACE_DSH_PACKAGE_ROOT)
   : resolve(fileURLToPath(new URL('vendor/deepseek-harness', repositoryRoot)))
 const manager = JSON.parse(readFileSync(join(dshRoot, 'package.json'), 'utf8')).packageManager
 if (!/^pnpm@\d+\.\d+\.\d+$/.test(manager)) throw new Error('Invalid DSH package manager')

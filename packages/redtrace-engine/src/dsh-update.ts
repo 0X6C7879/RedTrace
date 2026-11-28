@@ -15,7 +15,7 @@ function updateErrorSummary(error: string) {
 }
 
 export async function dshUpdateRoutes(router: Router, root: string, scheduler: Scheduler) {
-  const codeRoot = path.resolve(process.env.REDTRACE_CODE_ROOT || root)
+  const codeRoot = path.resolve(process.env.REDTRACE_DSH_ROOT || root)
   const filename = path.join(codeRoot, 'vendor/deepseek-harness/package.json')
   // The updater rewrites package.json in place; a read that lands inside the
   // truncated window sees empty/partial JSON, so retry instead of failing the
