@@ -29,6 +29,7 @@
 - [x] Scope Operations audit-event and C2-event deletions to the requested project while preserving `_global` behavior.
 - [x] Cover the audit-delete project boundary and `_global` exception in the existing HTTP contract test.
 - [x] Share provider retryable failure codes across model profiles and compatibility-layer error handling without merging provider failover or task recovery policies.
+- [x] Remove per-queued-candidate SQLite lookups used only to discover active operation resource IDs; preserve the existing same-resource serialization contract.
 
 ## Completed
 
