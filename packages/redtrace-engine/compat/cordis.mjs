@@ -9,7 +9,6 @@ import { validateToolArguments } from '../src/tool-validation.ts'
 import { body, queryNumber } from '../src/http.ts'
 import { mountGlobalChat } from './chat.mjs'
 import { attachLegionMailbox, runCommander, createCommanderController, readCommanderLog } from './legion.mjs'
-import {createHash, randomUUID} from 'node:crypto'
 import path from 'node:path'
 import { mkdir, realpath } from 'node:fs/promises'
 import { watch, realpathSync } from 'node:fs'
@@ -218,7 +217,7 @@ export async function apply(ctx, options) {
     const step = store.assignment(run)
     const reporting = isReportStep(step), planning = step?.role === 'general'
     const task = { usage: { inputTokens: run.inputTokens, outputTokens: run.outputTokens, cacheReadTokens: run.cacheReadTokens, cacheWriteTokens: run.cacheWriteTokens }, type: executionRole(store.project(run.projectId).mode,step?.role), projectId: run.projectId, intentId: run.stepId ?? undefined,
-      worker: worker.name, sessionId: run.id, runId: run.id, committed: false, notificationEpoch: randomUUID(), server: options.server, startedAt: Date.now(), executionProfile: step?.executionProfile ?? 'direct' }
+      worker: worker.name, sessionId: run.id, runId: run.id, committed: false, server: options.server, startedAt: Date.now(), executionProfile: step?.executionProfile ?? 'direct' }
     if (!shared.presets.has(task.type)) throw new Error(`Cordis task preset ${task.type} is disabled`)
     const cwd = run.workspaceRoot ?? path.join(config.workspaceRoot, run.projectId); await mkdir(cwd, { recursive: true })
     let finished = false, concludeOnly = false, handle, legionMailbox

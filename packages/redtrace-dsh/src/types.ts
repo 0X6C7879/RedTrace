@@ -111,8 +111,6 @@ export interface RuntimeTask {
   deliveredHints?: Set<string>
   startedAt?: number
   handle?: AgentHandle
-  /** Fresh on activation; unread notices are not replayed on resume. */
-  notificationEpoch?: string
   cancelled?: boolean
   streamedText?: boolean
   streamedThinking?: boolean
