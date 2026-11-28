@@ -473,7 +473,7 @@ export function operationRoutes(router: Router, ops: Operations) {
     } catch (error) { throw new HttpError(400, `Connection test failed: ${error instanceof Error ? error.message : String(error)}`) }
   })
   add('GET', '/c2/listeners/:listener/oneliner-kinds', c => {
-    const listener = ops.resource(c.params.listener); if (listener.kind !== 'c2_listener') throw new HttpError(400, 'Resource is not a C2 listener')
+    const listener = c.params.project === '_global' ? ops.resource(c.params.listener) : ops.ownedResource(c.params.project, c.params.listener); if (listener.kind !== 'c2_listener') throw new HttpError(400, 'Resource is not a C2 listener')
     return { listener_id: listener.id, kinds: compatibleOneliners(JSON.parse(listener.metadata_json)) }
   })
   add('POST', '/c2/payloads/oneliner', async c => {

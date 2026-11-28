@@ -21,7 +21,7 @@
 - [x] Extend architecture maps for tests and build tooling with source-backed ownership and known contracts.
 - [ ] Define API authentication expectations for explicit non-loopback binding; do not treat `x-redtrace-worker` provenance as caller authentication.
 - [ ] Reassess import cycles using dynamic loading and generated/native boundaries; the current TypeScript scan is not a complete runtime graph.
-- [ ] Review the unscoped oneliner-kinds listener lookup with its callers before changing its cross-project response contract.
+- [x] Review the oneliner-kinds listener lookup with its caller and align it with project resource ownership.
 
 ## Completed
 
