@@ -10,7 +10,7 @@ import { Store } from '../src/store.ts'
 import { graphTools, launchContext } from '../src/runner.ts'
 import { serveEngine } from '../src/index.ts'
 import { executionResult } from '../src/execution-result.ts'
-import { resourceTools, verbTask, channelsFor } from '../src/capability-verbs.ts'
+import { resourceTools, verbTask } from '../src/capability-verbs.ts'
 import { HttpError } from '../src/types.ts'
 import type { EngineConfig, Worker } from '../src/types.ts'
 const { executionEvidenceReadGuard } = await import(new URL('../compat/cordis.mjs', import.meta.url).href)
@@ -62,7 +62,6 @@ test('Resource APIs, task polling and routing stay Project-scoped; accepted larg
   assert.throws(()=>engine.operations.createTask(a.id,foreign.id,{action:'command',arguments:{command:'never'},actor_type:'soldier',actor:'fixture'}),/not found in this Project/)
   assert.throws(()=>engine.operations.createTask(a.id,global.id,{action:'command',arguments:{command:'never'},actor_type:'soldier',actor:'fixture'}),/not found in this Project/)
   await assert.rejects(verbTask({operations:engine.operations},task.id,b.id),/not found in this Project/)
-  assert.deepEqual(channelsFor({operations:engine.operations},[],8,a.id).map(r=>r.id),[own.id])
   const run=engine.store.claim(a.id,'execute',worker,engine.store.addStep(a.id,{description:'Resource isolation fixture',sourceIds:['origin']}).id),list=resourceTools({store:engine.store,run,worker,config:{} as EngineConfig,signal:new AbortController().signal},{operations:engine.operations})
   assert.equal((await list.find(t=>t.name==='resource_list')!.execute('list',{}) as any).details.resources.length,1)
   await assert.rejects(list.find(t=>t.name==='resource_get')!.execute('foreign',{resource_id:foreign.id}),/not found in this Project/)

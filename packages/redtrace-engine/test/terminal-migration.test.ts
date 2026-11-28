@@ -18,7 +18,7 @@ test('legacy tool declarations do not rewrite Step contracts or restart unconfir
   try {
     projectId = store.createProject({ title: 'Legacy terminals', origin: 'Fixture', goal: 'Keep task contracts', bootstrap: false }).project.id
     for (const status of ['pending', 'running', 'paused', 'blocked', 'done', 'cancelled', 'deleted'] as const) {
-      const step = store.addStep(projectId, { description: `Legacy ${status}`, sourceIds: ['origin'], requires: ['remote.command'], executionProfile: 'isolated' })
+      const step = store.addStep(projectId, { description: `Legacy ${status}`, sourceIds: ['origin'], executionProfile: 'isolated' })
       if (status === 'running') {
         const run = store.claim(projectId, 'execute', { name: 'fixture', backend: 'mock' }, step.id)
         run.pendingTools = ['old-terminal-write']; run.status = 'unknown'
@@ -26,7 +26,7 @@ test('legacy tool declarations do not rewrite Step contracts or restart unconfir
         runId = run.id
       }
       const legacy = { ...store.node<Step>(projectId, step.id), status: status === 'deleted' ? 'pending' : status as StepStatus,
-        requires: ['remote.terminal.open', 'remote.command', 'remote.terminal.send'], ...(status === 'deleted' ? { deleted: true } : {}) }
+        requires: ['remote.terminal.open', 'remote.command', 'remote.terminal.send'], plugins: ['redtrace-reverse'], ...(status === 'deleted' ? { deleted: true } : {}) }
       store.db.prepare('UPDATE nodes SET data=? WHERE project_id=? AND id=?').run(JSON.stringify(legacy), projectId, step.id)
       originals.push(legacy)
     }
@@ -46,8 +46,6 @@ test('legacy tool declarations do not rewrite Step contracts or restart unconfir
     const events = store.events(projectId!)
     assert.deepEqual(events, beforeEvents)
     assert.equal(store.project(projectId!).revision, revision!)
-    const before = store.node<Step>(projectId!, originals[0].id)
-    assert.deepEqual(store.updateStep(projectId!, originals[0].id, { requires: ['remote.terminal.read'] }), before)
   } finally { store.close() }
   store = new Store(filename)
   try {

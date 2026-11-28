@@ -21,7 +21,7 @@ function commandOutcome(content: unknown, background: unknown) {
   if(typeof content!=='string'||background||/\[still running after \d+ms; moved to background job [^\]\n]+\]$/.test(content))return undefined
   return parseExitStatus(content)
 }
-export interface StepUpdate { description?: string; sourceIds?: string[]; goalId?: string; priority?: number; status?: 'cancelled' | 'pending'; executionProfile?: Step['executionProfile']; requires?: string[]; plugins?: string[]; expectedVersion?: number; mode?: 'amend' | 'replace' }
+export interface StepUpdate { description?: string; sourceIds?: string[]; goalId?: string; priority?: number; status?: 'cancelled' | 'pending'; executionProfile?: Step['executionProfile']; expectedVersion?: number; mode?: 'amend' | 'replace' }
 
 // Graph events carry delivery metadata, never a second copy of graph state.
 function graphEventPayload(payload: unknown): Record<string, Json> {
@@ -604,7 +604,7 @@ export class Store {
     const run = this.run(runId)
     return { throughEvidenceSeq: run.deliveredEvidenceSeq ?? run.planningEvidenceSeq ?? 0, throughHintSeq: run.deliveredHintSeq ?? run.planningHintSeq ?? 0 }
   }
-  addStep(id: string, input: { description: string; sourceIds: string[]; goalId?: string; creator?: string; priority?: number; executionProfile?: Step['executionProfile']; requires?: string[]; plugins?: string[]; bootstrap?: boolean; dependsOn?: string[] } & Pick<LegionAssignment, 'role' | 'taskKey' | 'parentStepId' | 'specialist' | 'reportFindingId' | 'plannerId'>): Step {
+  addStep(id: string, input: { description: string; sourceIds: string[]; goalId?: string; creator?: string; priority?: number; executionProfile?: Step['executionProfile']; bootstrap?: boolean; dependsOn?: string[] } & Pick<LegionAssignment, 'role' | 'taskKey' | 'parentStepId' | 'specialist' | 'reportFindingId' | 'plannerId'>): Step {
     return this.transaction(() => {
       if (isReportStep(input)) this.project(id); else this.writable(id)
       const graphId = this.node<Goal>(id, input.goalId ?? this.rootGoalId(id), 'goal').graphId ?? undefined

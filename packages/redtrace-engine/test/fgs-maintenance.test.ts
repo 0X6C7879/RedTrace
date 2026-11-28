@@ -50,7 +50,6 @@ test('live amendment preserves Run, requires sync and rejects old tool call tree
     assert.equal(synced.step.description, 'Corrected strategy')
     assert.match(guard.check({ name: 'bash', rootCallId: 'old' })!, /Old call trees/)
     guard.beginTurn(); assert.equal(guard.check({ name: 'bash', rootCallId: 'new' }), undefined)
-    assert.equal(s.updateStep(id, step.id, { requires: ['remote.command'], expectedVersion: s.node(id, step.id).version, mode: 'amend' }).planVersion, amended.planVersion)
     const version = s.node<Step>(id, step.id).planVersion
     s.addFact(id, 'Already-issued command evidence', { runId: run.id })
     assert.equal(s.node<Step>(id, step.id).planVersion, version, 'evidence arrival is not a plan revision')

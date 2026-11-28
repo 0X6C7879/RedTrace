@@ -7,54 +7,42 @@ import os from 'node:os'
 import path from 'node:path'
 import { Store } from '../src/store.ts'
 import { serveEngine } from '../src/index.ts'
-import { graphTools } from '../src/runner.ts'
-import { validateTaskPlugins } from '../src/task-plugins.ts'
-import type { EngineConfig, Step, Worker } from '../src/types.ts'
+import type { Step, Worker } from '../src/types.ts'
 
 const worker: Worker = { name: 'fixture', backend: 'mock', provider: 'mock', model: '', enabled: true, reason: true, explore: true, bootstrap: true, maxRunning: 4, priority: 0 }
-const config: EngineConfig = { workers: [worker], providers: {}, maxProjectWorkers: 4, maxRunningProjects: 1, maxSteps: null, decideTimeout: 30, executeTimeout: 30, concludeTimeout: 5, bootstrapTimeout: 30, bootstrapConcludeTimeout: 5, workspaceRoot: '/tmp' }
 const input = { description: 'Analyze fixture', sourceIds: ['origin'], plugins: ['redtrace-reverse'] }
 
-test('legacy task declarations are validated at compatibility boundaries but not stored in new Steps', t => {
+test('retired task declarations are not stored in new Steps', t => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'redtrace-step-plugins-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   let store = new Store(path.join(root, 'state.db'))
   try {
     const id = store.createProject({ title: 'Tasks', origin: 'Scope', goal: 'Analyze', bootstrap: false }).project.id
-    assert.equal(store.addStep(id, { description: 'Ordinary', sourceIds: ['origin'] }).plugins, undefined)
-    for (const value of [null, {}, ['redtrace-core'], ['missing'], ['redtrace-reverse', 'redtrace-reverse']]) assert.throws(() => validateTaskPlugins(value), /Invalid task plugins/)
     const step = store.addStep(id, input)
     store.close(); store = new Store(path.join(root, 'state.db'))
-    assert.equal(store.node<Step>(id, step.id, 'step').plugins, undefined)
-    store.updateStep(id, step.id, { plugins: [] })
-    assert.equal(store.node<Step>(id, step.id, 'step').plugins, undefined)
+    assert.equal(Object.hasOwn(store.node<Step>(id, step.id, 'step'), 'plugins'), false)
   } finally { store.close() }
 })
 
-test('legacy tool declarations do not revise a running contract; real replacements retain lifecycle checks', () => {
+test('paused Steps retain their execution and real replacements retain lifecycle checks', () => {
   const store = new Store(':memory:')
   try {
     const id = store.createProject({ title: 'Tasks', origin: 'Scope', goal: 'Analyze', bootstrap: false }).project.id
     const step = store.addStep(id, input), run = store.claim(id, 'execute', worker, step.id)
     store.finishRun(run.id, 'paused')
     assert.equal(store.claim(id, 'execute', worker, step.id).id, run.id)
-    assert.equal(store.node<Step>(id, step.id, 'step').plugins, undefined)
     const current = store.node<Step>(id, step.id, 'step')
-    const unchanged = store.updateStep(id, step.id, { plugins: [], mode: 'amend', expectedVersion: current.version })
-    assert.equal(unchanged.planVersion, current.planVersion)
-    assert.equal(unchanged.id, step.id)
     const next = store.updateStep(id, step.id, { description: 'Retry same task', mode: 'replace', expectedVersion: current.version })
-    assert.equal(next.plugins, undefined)
     assert.equal(next.replacementPending, true)
     store.finishRun(run.id, 'cancelled')
     assert.equal(store.node<Step>(id, next.id, 'step').status, 'pending')
   } finally { store.close() }
 })
 
-test('Commander Mission schemas do not select plugins and preserve native FGS routing',async()=>{const store=new Store(':memory:');try{const id=store.createProject({title:'Task',origin:'Scope',goal:'Analyze'}).project.id;new LegionStore(store).claimCommand();const tools=legionTools(store,'commander',store.projects()[0].id,null,()=>{}),spawn=tools.find(t=>t.name==='legion_step')!;const schema=JSON.parse(JSON.stringify(spawn.parameters)).properties;assert.equal(schema.plugins,undefined);assert.equal(schema.requires,undefined);const result=await spawn.execute('create',{projectId:id,description:'Analyze fixture',sourceIds:['origin']});assert.equal((result.details as Step).plugins,undefined);assert.ok(!tools.some(t=>/mcp__rea__|reverse_tools|start_plugin/.test(t.name)))}finally{store.close()}})
+test('Commander Mission schemas do not select plugins and preserve native FGS routing',async()=>{const store=new Store(':memory:');try{const id=store.createProject({title:'Task',origin:'Scope',goal:'Analyze'}).project.id;new LegionStore(store).claimCommand();const tools=legionTools(store,'commander',store.projects()[0].id,null,()=>{}),spawn=tools.find(t=>t.name==='legion_step')!;const schema=JSON.parse(JSON.stringify(spawn.parameters)).properties;assert.equal(schema.plugins,undefined);assert.equal(schema.requires,undefined);const result=await spawn.execute('create',{projectId:id,description:'Analyze fixture',sourceIds:['origin']});assert.equal(Object.hasOwn(result.details as Step,'plugins'),false);assert.ok(!tools.some(t=>/mcp__rea__|reverse_tools|start_plugin/.test(t.name)))}finally{store.close()}})
 
 
-test('v2 and legacy HTTP contracts ignore valid legacy declarations and preserve input validation', async t => {
+test('Step HTTP contracts ignore retired declarations and validate active fields', async t => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'redtrace-step-plugins-api-'))
   const engine = await serveEngine({ root, port: 0, autoStart: false })
   t.after(async () => { await engine.close(); rmSync(root, { recursive: true, force: true }) })
@@ -66,11 +54,11 @@ test('v2 and legacy HTTP contracts ignore valid legacy declarations and preserve
   const project = await request('/v2/projects', 'POST', { mode:'general', title: 'Task', origin: 'Scope', goal: 'Analyze', bootstrap: false })
   const base = `/v2/projects/${project.data.project.id}/steps`
   const step = await request(base, 'POST', input)
-  assert.equal(step.status, 201); assert.equal(step.data.plugins, undefined)
-  assert.equal((await request(base, 'POST', { ...input, plugins: ['redtrace-core'] })).status, 422)
-  assert.equal((await request(base, 'POST', { ...input, plugins: ['redtrace-reverse', 'redtrace-reverse'] })).status, 422)
+  assert.equal(step.status, 201); assert.equal(Object.hasOwn(step.data, 'plugins'), false)
+  assert.equal((await request(base, 'POST', { ...input, plugins: null, requires: {} })).status, 201)
+  assert.equal((await request(base, 'POST', { ...input, sourceIds: [] })).status, 422)
   const cleared = await request(`${base}/${step.data.id}`, 'PATCH', { plugins: [], expectedVersion: step.data.version })
-  assert.equal(cleared.status, 200); assert.equal(cleared.data.plugins, undefined)
+  assert.equal(cleared.status, 200); assert.equal(Object.hasOwn(cleared.data, 'plugins'), false)
   const legacy = await request(`/projects/${project.data.project.id}/intents`, 'POST', { from: ['origin'], description: input.description, creator: 'human', plugins: input.plugins })
-  assert.equal(legacy.status, 201); assert.equal(legacy.data.plugins, undefined)
+  assert.equal(legacy.status, 201); assert.equal(Object.hasOwn(legacy.data, 'plugins'), false)
 })

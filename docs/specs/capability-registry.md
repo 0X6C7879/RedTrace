@@ -2,7 +2,7 @@
 
 能力层只有一轴:
 
-- **能力动词(capability verb)**:`remote.command`、`remote.file.read` 等动作动词,描述"系统能做什么"。Step 的 `requires` 字段声明所需动词,决定该会话暴露哪些动词工具、以及派发时如何选择实现通道。本轴由动词注册表管理。
+- **能力动词(capability verb)**:`remote.command`、`remote.file.read` 等动作动词,描述"系统能做什么"。动词注册表定义工具和适配器契约;Execute 会话通过工具配置和实时适配器/插件状态使用能力,不再按 Step 声明另一套能力或插件选择。
 
 Skill 无分类轴:Execute 会话统一通过 DSH 原生 skill 栈(`skill` + `skill-filesystem(customSkillDirs=.redtrace/skills)` + `tool-skill`)加载全部启用 Skill,由 agent 按需自主调用;Decide(Reason)不限制 Explore 可用的 Skill,add_step 也不再携带分类字段。
 
@@ -12,7 +12,7 @@ Skill 无分类轴:Execute 会话统一通过 DSH 原生 skill 栈(`skill` + `sk
 |---|---|---|
 | 动词注册表 | `packages/redtrace-engine/src/capability-verbs.ts` | 动词定义(id/描述/参数 schema/risk/operation action)、适配器声明(verbs/kinds/pluginId/establish 提示)、`GET /capabilities/verbs` 路由 |
 | 派发器 | 同上 `dispatchVerb` | 通道选择 → `Operations.createTask` → 轮询至终态;长任务可继续查询 |
-| 工具工厂 | 同上 `verbTools` | 按 Step.requires 生成中立 AgentTool(`remote_command` 等)，仅由 DSH 宿主注册到原生工具运行时 |
+| 工具工厂 | 同上 `verbTools` | 从标准注册表生成中立 AgentTool(`remote_command` 等)，由 DSH 宿主按活动阶段、工具配置和实时适配器状态注册到原生工具运行时 |
 | 通道族插件 | `packages/redtrace-dsh/src/webshell.ts`、`c2.ts` | Cordis 插件 `redtrace-webshell` / `redtrace-c2`,进插件管理页,提供族专属工具(探测、listener/payload/会话)并以其运行状态门控适配器 |
 | SSH/SFTP | `packages/redtrace-engine/src/operation-execution.ts` | 上传/下载仅由真实 direct SSH + 已探测 SFTP 子系统的适配器提供 |
 
@@ -25,12 +25,11 @@ Skill 无分类轴:Execute 会话统一通过 DSH 原生 skill 栈(`skill` + `sk
 5. 适配器可用性 = 其 pluginId 对应的 Cordis 插件处于 running 状态(compat 宿主经 `adapterAvailability` 注入 `PluginManager.running`);停用插件即从派发中移除该族通道。引擎独立运行(测试)时默认全部可用。
 6. 建立通道不在派发器职责内:族专属工具(`webshell_register`、`c2_session_create`、`c2_listener_create` 等)与通用 `resource_register`(引擎侧,支持 secret)负责注册,人机共用,注册结果全部出现在 Web UI 运维页。redtrace-resource 独立插件已退役:通用注册/查询/详情由引擎侧 `resource_register / resource_list / resource_get` 承担(全部 Execute 会话可用,含 secret 存储与 pi 后端),通道族富表单注册在 redtrace-webshell / redtrace-c2 插件。
 
-## Step.requires
+## Execute 工具可见性
 
-- `add_step` 增加 `requires` 参数(enum 动态来自注册表,≤16 项不重复);`store.addStep/updateStep` 校验动词存在;旧意图 API(`POST /projects/:id/intents`)与 v2 steps API 同步透传;`legacyIntent` 投影回显。
-- Execute 会话在 `step.requires` 非空时:暴露对应动词工具(任何 `remote.*` 动词自动附带 `remote_task` 轮询工具);launch prompt JSON 附带 `channels` 切片(匹配 kinds 的可用资源,≤8 条)。
-- conclude 阶段 restrict 到图工具,动词工具自动切断;Decide 只见图工具,永不接触动词。
-- requires 为空 → 行为与旧版完全一致(无动词工具、无 channels 切片)。
+- 非规划、非报告的 Execute 会话使用标准动词工具集合,工具配置和实时适配器/插件状态决定可用性;规划和报告阶段不注册动词工具。通道仍在实际调用时按 `via`/`target` 规则选择。
+- Step 的 `requires` 与 `plugins` 已退役,不再出现在创建/更新工具和 HTTP 请求的声明字段中;没有按 Step 选择插件或向 launch prompt 注入 `channels` 的第二条路径。
+- HTTP 沿用框架已有的未知字段忽略行为,不为退役字段增加拒绝或兼容逻辑。旧数据库 JSON 无需清洗,其中遗留字段不再控制执行。历史 Step 插件声明验收见 [rea-acceptance.md](../rea-acceptance.md),不作为当前契约。
 
 ## 扩展路径(按已验证实现开放)
 

@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { serveEngine } from '../src/index.ts'
-import { dispatchVerb, verbTask, verbTools, verbToolAvailable, channelsFor, resourceTools, VerbDispatchError } from '../src/capability-verbs.ts'
+import { dispatchVerb, verbTask, verbTools, verbToolAvailable, resourceTools, VerbDispatchError } from '../src/capability-verbs.ts'
 import { fixtureFrame, fixtureAuthorize } from './execution-fixture.ts'
 import type { VerbRuntime } from '../src/capability-verbs.ts'
 
@@ -121,21 +121,11 @@ test('verb registry: channel reuse, selection rules, unattended execution withou
       return true
     })
 
-    // Step.requires round-trip: creation, validation, and tool exposure.
-    const step = engine.store.addStep(project.id, { description: 'run remote commands', sourceIds: ['origin'], requires: ['remote.command'] })
-    assert.equal(step.requires, undefined)
-    assert.deepEqual(channelsFor(runtime, [], 8, project.id).map((c: any) => c.id).sort(), [shellA.id, shellB.id].sort())
-    const tools = verbTools({ store: engine.store, run: { projectId: project.id, stepId: step.id } as any, worker: { name: 'worker-1' } as any, config: {} as any, signal: new AbortController().signal }, runtime, step)
+    const step = engine.store.addStep(project.id, { description: 'run remote commands', sourceIds: ['origin'] })
+    const tools = verbTools({ store: engine.store, run: { projectId: project.id, stepId: step.id } as any, worker: { name: 'worker-1' } as any, config: {} as any, signal: new AbortController().signal }, runtime)
     assert.ok(tools.some(t => t.name === 'remote_command')); assert.ok(tools.some(t => t.name === 'remote_task')); assert.ok(tools.some(t => t.name === 'remote_file_read'))
-    assert.equal(engine.store.addStep(project.id, { description: 'legacy declaration', sourceIds: ['origin'], requires: ['remote.nope'] }).requires, undefined)
-    const api = await request(`/v2/projects/${project.id}/steps`, 'POST', { description: 'api step', sourceIds: ['origin'], requires: ['remote.file.read'] })
+    const api = await request(`/v2/projects/${project.id}/steps`, 'POST', { description: 'api step', sourceIds: ['origin'] })
     assert.equal(api.status, 201)
-    assert.equal(api.data.requires, undefined)
-    const invalid = await request(`/v2/projects/${project.id}/steps`, 'POST', { description: 'api bad', sourceIds: ['origin'], requires: ['bogus.verb'] })
-    assert.equal(invalid.status, 201)
-
-    // Steps without requires expose no verb tools.
-    assert.ok(verbTools({} as any, runtime, undefined).some(t => t.name === 'remote_command'))
   } finally {
     await engine.close(); remote.close(); rmSync(root, { recursive: true, force: true })
   }
@@ -158,7 +148,7 @@ test('resource tools: agent registration with secrets becomes a visible, dispatc
   const runtime = { operations: engine.operations }
   try {
     const { project } = engine.store.createProject({ title: 'ResourceTools', origin: 'Fixture', goal: 'Verify agent registration' })
-    const step = engine.store.addStep(project.id, { description: 'run remote commands', sourceIds: ['origin'], requires: ['remote.command', 'remote.file.touch'] })
+    const step = engine.store.addStep(project.id, { description: 'run remote commands', sourceIds: ['origin'] })
     const context = { store: engine.store, run: { projectId: project.id, stepId: step.id, activity: 'execute' } as any, worker: { name: 'worker-1' } as any, config: {} as any, signal: new AbortController().signal }
     const tools = resourceTools(context, runtime)
     const byName = (name: string) => {
