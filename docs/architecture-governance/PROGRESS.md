@@ -67,6 +67,8 @@
 
 46. **Completed — reuse the validated Run in execution launch context.** `launchContext()` passes its already-read Run and Graph-scoped Store to the private `executionContext()` helper. Delete the second Run read and Graph view construction; the public launch interface, first scope checks, Planner branch, and context fields stay unchanged. No cache, wrapper, compatibility path, or new control mechanism.
 
+47. **Completed — parse producer metadata once for Trace access.** `read_execution(run_id)` reuses one parsed audit row and one Project mode read to enforce the existing Graph and General Planner exclusions. Missing producer and foreign Graph still reject before mode lookup. List pagination, Trace expansion, schemas, and returned payloads are unchanged; no authorization wrapper or compatibility path was added.
+
 ## Verification ledger
 
 - Baseline Engine type check passed in the primary checkout. In the isolated worktree, the first check could not find `tsc`; after linking the already-installed local dependency directories and DSH build output into the disposable worktree, the unchanged baseline check passed.
@@ -129,6 +131,8 @@
 - Batch 39: Measured the existing real Store/LegionStore method using 100-event pages and 41 samples per fixture. Message references include deliberate duplicate IDs; counts above are actual page messages. p95 was 0.234/0.267/0.268/0.528 ms for 0/2/20/100 message events. No source change or test suite rerun was justified. This is a local method measurement, not Agent or Benchmark latency.
 
 - Batch 40: Existing `role-context-slimming`, `project-graphs`, and `benchmark-task-todos` tests passed 23/23 before and after the change. A real Store smoke retained byte-identical BASELINE/MODIFIED/ROLLBACK output for General/Benchmark scope, dependencies, Step-first Hints, handoff, scoped/unscoped equality, foreign-Project 403, foreign-Graph 404, and missing-Run 404. The fixture observed one fewer Run read and five fewer total SQL preparations per Execute launch: 23→18 for General, 37→32 for Benchmark. This is query-count evidence, not end-to-end latency. Patch reconstruction and external rollback matched original/candidate hashes. Initial external fixture failures (missing prompt assets and omitted required taskKey) were corrected without rerunning the already-passed baseline suite. The final shared Engine check passed; independent source review found no issue. No new permanent test, LLM input, or runtime control.
+
+- Batch 41: Existing Fact-provenance, Reporter-exact-Trace, and Planner-TodoList access tests passed 3/3 before and after the change. Real Store BASELINE/MODIFIED/ROLLBACK stdout matched exactly: General rejects planner/general producer types and allows soldier; Benchmark allows all three; list visibility and missing/cross-Project/cross-Graph 404s are unchanged. Missing/foreign-Graph requests also retained 404 with deliberately malformed Project JSON in the in-memory fixture, proving mode lookup was not moved before those checks. Engine check passed; patch reconstruction and external rollback restored the original hash. Independent source review found no issue. No new permanent test, dependency, control, or Agent context.
 
 ## Scope limits
 
