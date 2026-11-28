@@ -2,6 +2,8 @@
 
 ## Next
 
+- [ ] Delete the unused tool-registration helpers and discarded pre-setup `graphTools()` construction; keep the live registration path and reuse one mode read for descriptions.
+- [ ] Delete Independent Reason's unreachable launch-context branches and unused string notice; retain current Planner contexts, Hint scoping, native graph notices, and historical Run records.
 - [x] Inventory direct Engine → DSH TypeScript imports; classify and guard the current two-module source allowlist (`roles.ts`, `tool-domains.ts`).
 - [x] Trace the principal DSH-to-Engine plugin, host lifecycle, native loading and dependency-resolution paths; keep the all-generated/dynamic graph explicitly out of scope until fully traced.
 - [x] Trace CLI bootstrap roots, generated Cordis profile rewriting, DSH build output, session-scoped module loading, native-addon consumers, and staged DSH update paths; record unresolved deployment-root/path coverage.
@@ -45,3 +47,4 @@
 - [x] Make raw model numeric fields optional to match accepted YAML input; keep resolved runtime model values required.
 - [x] Remove repeated numeric defaults from the Provider UI request; let the existing Provider API materialize omitted values.
 - [x] Delete retired per-Step `requires`/`plugins` declarations across Engine and DSH, remove their dead helpers/parameters and Engine catalog dependency, and mark historical declaration acceptance as retired.
+- [x] Reuse one Goal read for `Store.addStep()` Graph ownership, Goal ID, and status checks within its existing transaction; preserve scoped creation and closed-Goal report requests.

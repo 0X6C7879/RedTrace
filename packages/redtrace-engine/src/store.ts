@@ -607,8 +607,9 @@ export class Store {
   addStep(id: string, input: { description: string; sourceIds: string[]; goalId?: string; creator?: string; priority?: number; executionProfile?: Step['executionProfile']; bootstrap?: boolean; dependsOn?: string[] } & Pick<LegionAssignment, 'role' | 'taskKey' | 'parentStepId' | 'specialist' | 'reportFindingId' | 'plannerId'>): Step {
     return this.transaction(() => {
       if (isReportStep(input)) this.project(id); else this.writable(id)
-      const graphId = this.node<Goal>(id, input.goalId ?? this.rootGoalId(id), 'goal').graphId ?? undefined
-      const goalId = this.node<Goal>(id,input.goalId ?? this.rootGoalId(id),'goal').id; if (!isReportStep(input) && this.node<Goal>(id, goalId, 'goal').status !== 'open') throw new HttpError(409, 'Goal is closed')
+      const goal = this.node<Goal>(id, input.goalId ?? this.rootGoalId(id), 'goal')
+      const graphId = goal.graphId ?? undefined, goalId = goal.id
+      if (!isReportStep(input) && goal.status !== 'open') throw new HttpError(409, 'Goal is closed')
       const profile = input.executionProfile ?? 'direct'; if (!['direct', 'isolated'].includes(profile)) throw new HttpError(422, 'Invalid execution profile')
       const mode = this.project(id).mode
       if (input.role === 'scout') throw new HttpError(422, `Invalid ${mode} role`)
