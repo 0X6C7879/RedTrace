@@ -83,3 +83,10 @@
 - **Context:** DSH TypeScript owns `MODE_ROLES`, while the Rust N-API Mission entry point repeats mode/role acceptance to validate direct native inputs. Historical role strings also remain in persisted-data migration and reporting.
 - **Decision:** Preserve Native boundary validation and historical role semantics. Add a behavior test that feeds the current DSH role matrix to the real Native Mission entry point and verifies both accepted combinations and invalid/retired role rejection.
 - **Consequences:** No generated cross-language schema is added, and existing valid/invalid runtime behavior is unchanged. A DSH role change that is not reflected in Rust now fails a focused contract test.
+
+## ADR 0013 — Preserve distinct UI, logging, and identity boundaries
+
+- **Status:** accepted; external-bind authentication remains pending product decision
+- **Context:** Browser caches/preferences, API request helpers, Cordis logs, server error responses, project ownership checks, worker provenance, C2 credentials, and deletion confirmations have different lifetimes and security purposes. Operations project scope has a narrow oneliner-kinds route exception; listener and session token persistence also differ.
+- **Decision:** Document their current owners and keep them separate absent a demonstrated behavioral duplicate. Do not treat `x-redtrace-worker` as authentication or infer a remote-access policy from loopback default binding. Resolve API authentication requirements before endorsing non-loopback exposure.
+- **Consequences:** No API, storage, logging, or client-cache behavior changes. Remote-bind deployments remain outside the assurance established by this map; reverse-proxy and deployment controls require separate review. The map calls out the unscoped oneliner-kinds lookup and preserves distinct listener/session token storage behavior for future review.

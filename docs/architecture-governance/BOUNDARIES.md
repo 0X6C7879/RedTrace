@@ -30,10 +30,31 @@ These bridges are real dependencies and currently make the package boundary host
 
 ## UI state and role configuration
 
-- Persisted project/configuration state is owned by Engine APIs and `Store`/`Configuration`; the Alpine UI holds view selection, filters, selected items, and edit drafts. The confirmed browser-persistent preference is side-panel width (`static/index.html` `loadSidePanelWidth`/`saveSidePanelWidth`).
+- Persisted project/configuration state is owned by Engine APIs and `Store`/`Configuration`; the Alpine UI holds view selection, filters, selected items, and edit drafts. Small browser-persistent preferences/selections are listed below; they do not replace server-owned domain state.
 - `GET /worker-config` serves `Configuration.snapshot()` and is consumed by `static/index.html` `loadWorkerConfig()` → `applyWorkerSnapshot()`. `GET /console/tools` separately supplies `roleGroups` to the tool-permission UI in `static/console.js`.
 - Worker role choices and task-timeout sections now derive from the configuration snapshot's `role_groups`, sourced from DSH `MODE_ROLES`; older Planner/Worker/Reporter labels remain historical display concepts, not configurable roles.
 - API wrappers in `static/index.html`, `static/capabilities.js`, `static/audit.js`, and `static/operations.js` target different route/error semantics. Do not merge them solely because they all issue HTTP requests.
+
+### UI persistence and cache boundaries
+
+- Durable configuration, graph/workbench entities, tasks, evidence, resources, and audit records remain server/API/Store-owned. Current browser storage uses side-panel width (`redtrace.sidePanelWidth`), selected project conversation (`redtrace-conversation-${projectId}`), and last global-chat selection (`redtrace-global-chat`); these are view preferences/selections, not alternate business records. Route state also appears in the URL hash.
+- Audit SSE/dedup, workbench event cursors and `event_uid` dedup, console directory/expansion maps, operations polling, and plugin-status polling have distinct transport/freshness contracts. Keep them separate unless an endpoint-specific lifecycle test demonstrates safe consolidation.
+- The UI retains a legacy `/runtime/config` fallback around common environment snapshot loading. Do not remove it without checking older host/API compatibility.
+
+## Logging and identity/authorization boundaries
+
+- Production log ownership is Cordis `ctx.logger`. `compat/console.mjs` subscribes to a bounded lifecycle-event allowlist and maps failures/unknown outcomes to warnings; `/console/logs` formats buffered records and redacts configured secrets plus common Bearer/query-token/URL-userinfo forms. `test/model-log-fixes.test.ts` covers formatting, those redaction cases, and avoiding model-session reads. At the HTTP boundary, `Router` preserves `HttpError` status/message mappings, converts unexpected route exceptions to a generic 500 and logs only the error type; the outer `serveEngine()` rejection handler also sends a generic 500 but does not log. Config reload and LLM failover have their own narrow log paths. These are distinct error/log paths.
+- `serveEngine()` binds to `127.0.0.1` by default; a non-loopback host is explicit. In the inspected Engine routes, no single API authentication middleware was found. `x-redtrace-worker` is used as caller-supplied worker actor/provenance and for route behavior; it is not an authentication credential and must not be treated as such.
+- Project-scoped Operations resource/task routes check ownership and return not-found for cross-project access; Worker callers are rejected from global-scope routes. `GET /projects/:project/c2/listeners/:listener/oneliner-kinds` is a narrow exception: it reads a listener by resource ID without checking project ownership and returns compatible oneliner kinds. C2 listener registration returns `secret_once` but also retains the plaintext listener token in `secret_json` for payload generation; C2 session check-in returns a token while storing only its digest. Both validate supplied tokens with a digest and constant-time comparison. Project deletion uses a hashed, project/actor-bound, expiring one-use confirmation token. These are distinct scope, credential, and deletion contracts.
+
+External or LAN binding authentication remains a deployment/product decision. The loopback default and per-resource ownership checks do not establish that remote callers are authenticated; reverse-proxy and deployment-level controls were not audited here.
+
+## Test and build ownership
+
+- Root `package.json` owns build/test orchestration (`dsh:install`, `dsh:build`, `dsh:test`); `packages/redtrace-engine/package.json` owns Engine type-check/test entry points and runs the native build as the test pre-hook; `packages/redtrace-dsh/package.json` owns the DSH test entry point. Tests and their fixtures are kept with their owning package.
+- `.github/workflows/dsh-mainline.yml` is the integration gate: it installs root and Engine dependencies with npm, installs the vendored DSH workspace through `scripts/dsh-pnpm.mjs`, builds, then runs Engine checks/tests, DSH tests, and launcher smoke checks across Windows/macOS/Linux and Node 24/26.
+- `scripts/build-native.mjs` fingerprints native sources and builds/checks the Engine addon. `scripts/update-dsh.mjs` and `scripts/check-dsh-runtime.mjs` own the vendored DSH update/compatibility workflow.
+- The root `packageManager` declaration still conflicts with its npm lockfile and npm-based CI/launcher/container paths; vendored DSH has a separate pnpm lockfile. Node support is also repeated in manifests and launcher/runtime checks. Both remain explicit decisions in `DECISIONS.md`; no install or runtime policy was changed by this map.
 
 ## Configuration and environment ownership
 
@@ -70,3 +91,4 @@ Historical `planner`, `worker`, and `reporter` values remain meaningful in migra
 - Whether each plugin path can be expressed through a smaller stable host interface without a new forwarding layer.
 - The complete graph of computed module loading, generated JavaScript, native linkage, and dependency package resolution.
 - Whether any of these runtime bridges are redundant or part of an external/plugin contract.
+- Whether the narrow oneliner-kinds resource lookup should enforce project ownership; keep its current response contract unchanged until reviewed with its callers.
