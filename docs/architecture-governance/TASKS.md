@@ -13,6 +13,8 @@
 - [x] Map Store persistence/migration/query seams and extract the pure audit projection without moving persistence invariants.
 - [ ] Revisit Store mutation/query seams only with focused behavior tests and an explicit transaction ownership plan.
 - [ ] Inspect DSH plugin lifecycle/catalog and Engine operation/action contracts for demonstrated duplicate logic and ownership boundaries.
+- [x] Reuse the canonical `Operations.terminalTasks` in capability dispatch instead of maintaining a second status list.
+- [ ] Confirm and correct the `resource_register` tool description's omission of `host` and `entry` if those kinds are intended for Agent registration.
 - [ ] Extend architecture maps for configuration, errors/retries, logging, auth, UI state, caching, tests and build tooling with source-backed ownership and known contracts.
 - [ ] Reassess import cycles using dynamic loading and generated/native boundaries; the current TypeScript scan is not a complete runtime graph.
 

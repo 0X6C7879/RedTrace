@@ -36,6 +36,10 @@ These bridges are real dependencies and currently make the package boundary host
 
 `Store` remains the authority for SQLite schema, transactions, graph/run mutations, and lifecycle invariants. Its pure `conversationAuditEvents` projection now lives in `src/audit-projection.ts`; `Store` re-exports that symbol for compatibility while `audit-api.ts`, `workbench.ts`, and `Store` use the canonical projection module directly. No database or transaction code moved.
 
+## Operations task completion contract
+
+`operations.ts` owns the terminal task status set (`terminalTasks`) used by queue waiters and lifecycle routes. Capability dispatch consumes that same set when deciding between a completed result and a pending-task response; it does not define a parallel list. Resource kinds remain owned by `operations.ts`, while Agent verbs/adapters and backend execution stay in their separate capability and execution modules.
+
 ## Not established yet
 
 - Whether each plugin path can be expressed through a smaller stable host interface without a new forwarding layer.

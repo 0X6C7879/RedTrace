@@ -48,3 +48,10 @@
 - **Context:** Root and Engine package manifests declare the same Node range (`^24.11.0 || >=26.0.0`), while Engine and launcher entrypoints also reject unsupported versions at runtime. Removing a check could change startup behavior; leaving all values duplicated allows drift.
 - **Decision:** Keep the existing manifest and runtime checks for now. First add an executable consistency check or a shared policy source with verified launcher coverage; then consider deleting duplicate literals.
 - **Consequences:** Current startup safeguards and declared support remain unchanged. The duplication is tracked as a bounded follow-up rather than expanded into a speculative abstraction.
+
+## ADR 0008 — Reuse the canonical operation terminal statuses
+
+- **Status:** accepted
+- **Context:** `Operations` already exports the terminal task statuses that its waiters and lifecycle routes use, while capability dispatch had copied the same four values to classify completed versus pending results.
+- **Decision:** Keep `Operations.terminalTasks` as the sole status list and have capability dispatch consume it. Keep resource registration, Agent verb/adapter, and backend execution contracts in their existing ownership modules.
+- **Consequences:** Status meaning and ordering do not change; no schema, route, or task lifecycle behavior changes. A future terminal status update now has one source for Operations and capability dispatch.
