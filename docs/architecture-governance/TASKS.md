@@ -19,6 +19,7 @@
 - [x] Remove Engine's inert Scheduler gate pass-through while retaining the optional exported constructor parameter for compatibility.
 - [ ] Consider a built-in plugin-path/build-output consistency check only after catalog display paths are separated from actual host and session mount paths.
 - [x] Extend architecture maps for tests and build tooling with source-backed ownership and known contracts.
+- [x] Map UI composition, token owners, scoped styles, and the shared danger-confirmation entry point; defer cascade changes without rendered evidence.
 - [ ] Define API authentication expectations for explicit non-loopback binding; do not treat `x-redtrace-worker` provenance as caller authentication.
 - [x] Scan the resolvable Engine/compat/DSH source import graph, including literal dynamic imports and `require()` calls; no cycle was found.
 - [ ] Complete the runtime dependency graph for computed plugin loading, generated JavaScript, and native/vendor resolution before declaring cycle analysis complete.

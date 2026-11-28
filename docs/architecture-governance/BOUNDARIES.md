@@ -35,6 +35,12 @@ These bridges are real dependencies and currently make the package boundary host
 - Worker role choices and task-timeout sections now derive from the configuration snapshot's `role_groups`, sourced from DSH `MODE_ROLES`; older Planner/Worker/Reporter labels remain historical display concepts, not configurable roles.
 - API wrappers in `static/index.html`, `static/capabilities.js`, `static/audit.js`, and `static/operations.js` target different route/error semantics. Do not merge them solely because they all issue HTTP requests.
 
+### UI components and design tokens
+
+- The UI uses Alpine, locally loaded Tailwind utilities, and view-specific scripts/styles rather than a separate shared component package. `static/index.html` owns the `redtraceApp()` composition root and combines `window.redtraceFgsView` and `window.redtraceWorkbench`; view styles live in `audit.css`, `operations.css`, `console.css`, `legion.css`, and `workbench.css`.
+- `static/redtrace-theme.css` defines the `--rt-*` palette and font faces. `index.html` separately configures Tailwind `brand.*` colors; `operations.css` still declares `--ops-*` defaults, which the later theme stylesheet overrides on `.operations-shell`. Treat these as a real cascade/legacy seam, not a safe deletion candidate without rendered comparison.
+- The shared danger-confirmation entry point is `window.redtraceConfirm`, registered by `redtraceApp()` and consumed by Operations actions. Other dialogs own distinct forms and lifecycles; keep them local unless a behavior-level duplicate is demonstrated.
+
 ### UI persistence and cache boundaries
 
 - Durable configuration, graph/workbench entities, tasks, evidence, resources, and audit records remain server/API/Store-owned. Current browser storage uses side-panel width (`redtrace.sidePanelWidth`), selected project conversation (`redtrace-conversation-${projectId}`), and last global-chat selection (`redtrace-global-chat`); these are view preferences/selections, not alternate business records. Route state also appears in the URL hash.
