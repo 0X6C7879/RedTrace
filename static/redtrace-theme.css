@@ -769,7 +769,6 @@ body main select:focus {
   --ops-accent-hover: var(--rt-coral-bright);
   --ops-bg: var(--rt-bg);
   --ops-surface: var(--rt-surface);
-  --ops-surface-raised: var(--rt-surface-raised);
   --ops-border: var(--rt-border);
   --ops-text: var(--rt-text);
   --ops-muted: var(--rt-text-muted);

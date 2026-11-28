@@ -90,7 +90,7 @@ The runtime graph is materially mapped but not complete. The finite built-in pat
 ### UI components and design tokens
 
 - The UI uses Alpine, locally loaded Tailwind utilities, and view-specific scripts/styles rather than a separate shared component package. `static/index.html` owns the `redtraceApp()` composition root and combines `window.redtraceFgsView` and `window.redtraceWorkbench`; `fgs-view.js` owns the single canvas projection/style set. View styles live in `audit.css`, `operations.css`, `console.css`, `legion.css`, and `workbench.css`.
-- `static/redtrace-theme.css` defines the `--rt-*` palette and font faces. `index.html` separately configures Tailwind `brand.*` colors; `operations.css` still declares `--ops-*` defaults, which the later theme stylesheet overrides on `.operations-shell`. Treat these as a real cascade/legacy seam, not a safe deletion candidate without rendered comparison.
+- `static/redtrace-theme.css` defines the `--rt-*` palette, font faces and the eight consumed `--ops-*` aliases scoped to `.operations-shell`. The sole product HTML loads it after `operations.css`, which owns view rules but no separate palette. The overwritten dark/light/contrast defaults and unused `--ops-surface-raised` alias are deleted after computed-style comparison. Tailwind `brand.*` remains a distinct utility palette; no equivalent semantics have been established for merging it.
 - The shared danger-confirmation entry point is `window.redtraceConfirm`, registered by `redtraceApp()` and consumed by Operations actions. Other dialogs own distinct forms and lifecycles; keep them local unless a behavior-level duplicate is demonstrated.
 
 ### UI persistence and cache boundaries
