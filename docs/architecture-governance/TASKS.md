@@ -26,7 +26,9 @@
 - [ ] Define API authentication expectations for explicit non-loopback binding; do not treat `x-redtrace-worker` provenance as caller authentication.
 - [x] Scan the resolvable Engine/compat/DSH source import graph, including literal dynamic imports and `require()` calls; no cycle was found.
 - [ ] Complete the runtime dependency graph for computed plugin loading, generated JavaScript, and native/vendor resolution before declaring cycle analysis complete.
-- [ ] Compare every literal/computed plugin path with actual build outputs and document supported launcher/runtime/source/code root combinations.
+- [x] Compare finite built-in Host/session plugin paths with the clean Batch52 outputs; distinguish executable paths from display labels and arbitrary user modules.
+- [x] Execute mixed-root Host/session state-identity and native tool probes; route both code families to `REDTRACE_DSH_ROOT` instead of splitting singleton ownership across launcher and runtime roots.
+- [ ] Complete arbitrary dynamic/native dependency coverage and platform execution for the runtime-root contract; the native builder still belongs to the launcher root. Do not treat the finite path inventory or macOS identity probe as Windows/WSL acceptance.
 - [x] Route runtime Engine dependencies from `REDTRACE_DSH_ROOT`, reserve the package-manager override for `REDTRACE_DSH_PACKAGE_ROOT`, and resolve Node types from the selected runtime root.
 - [x] Remove `probeModel()`'s source-root dynamic self-load; mount the current adapter directly with the existing Cordis plugin API.
 - [x] Verify the host `redtrace-scheduler` static import, source-to-generated output, and injected Engine lifecycle; distinguish this path from loader-selected dynamic roots without claiming all runtime paths are covered.

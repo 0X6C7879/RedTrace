@@ -35,12 +35,12 @@
 - **Decision:** Keep Store persistence and lifecycle code together. Move the pure projection and its kind allowlist to `audit-projection.ts`; all consumers import that canonical module directly. Do not retain a Store re-export: the private Engine package has no repository caller or root export that requires it.
 - **Consequences:** The projection has a clear owner and Store loses unrelated formatting logic without a compatibility layer, while SQL, transaction behavior, and the package's actual public surface remain unchanged. Larger Store decomposition remains deferred.
 
-## ADR 0006 — Defer root package-manager migration
+## ADR 0006 — Defer root package-manager migration (superseded)
 
-- **Status:** pending product decision
+- **Status:** superseded by ADR 0025 after caller review established that the root pnpm declaration was unused.
 - **Context:** The root declares `packageManager: pnpm@11.7.0`, while root/Engine lockfiles, CI, Dockerfile, README, and ordinary scripts use npm. The vendored DSH runtime has its own pnpm workflow and is deliberately installed separately.
 - **Decision:** Do not change the declaration, lockfiles, CI, or scripts as part of architecture cleanup. Treat the root package-manager choice as an explicit migration decision requiring one owner and one lockfile strategy.
-- **Consequences:** The mismatch remains visible and documented rather than being silently normalized into a partially migrated state. DSH’s separate pnpm workflow remains unchanged.
+- **Consequences at the time:** The mismatch remained visible pending investigation. Batch53 subsequently deleted the unused declaration while retaining the existing root/Engine npm and DSH pnpm workflows; there was no install-system migration.
 
 ## ADR 0007 — Retain runtime Node checks and verify the declared range
 
@@ -178,3 +178,10 @@
 - **Status:** accepted
 - **Decision:** Root and Engine use their existing npm lockfiles and explicit npm entry points. DSH alone uses its vendor manifest/pnpm lock and the existing pinned `dsh-pnpm.mjs` runner. Delete the unconsumed root pnpm11.7.0 declaration; do not introduce a replacement version flag, installer or compatibility route.
 - **Evidence:** CI, Docker, Unix/Windows build and launch consumers agree on this split; existing package-manager test passes before/after/external rollback. Lockfiles and dependency resolution remain unchanged. External manual root Corepack usage no longer gets the obsolete pin.
+
+## ADR 0026 — Keep Host and session modules in the selected runtime
+
+- **Status:** accepted
+- **Context:** The loader selects `REDTRACE_DSH_ROOT` for compiled DSH/session code, but a generated profile selected Engine Host modules from the launcher's own root. When source, launcher and runtime roots differ, byte-identical Host/session `state.js` files are distinct ESM instances. Actual native dispatch reproduced a missing live task and failed before its local API request.
+- **Decision:** Change the existing Engine profile rewrite to the selected runtime code root, matching vendor/session resolution. Keep source-owned assets, the existing profile and loader, native state lifecycle, and the launcher's native build owner. Reject a `globalThis` state bridge, another loader, fallback or new root setting.
+- **Consequences:** Default and WSL root alignment is unchanged; a separate complete runtime now supplies both Host and session adapters. A real-launcher profile regression plus actual native Context/Agent/tool execution checks the two boundaries. Mixed-root whole-Engine/native-builder and Windows/WSL execution remain unverified; arbitrary user modules remain outside the finite built-in path inventory.
