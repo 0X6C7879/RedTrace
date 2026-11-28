@@ -16,7 +16,7 @@
 - [x] Inspect DSH plugin lifecycle/catalog and Engine operation/action contracts for demonstrated duplicate logic and ownership boundaries.
 - [x] Reuse the canonical `Operations.terminalTasks` in capability dispatch instead of maintaining a second status list.
 - [x] Confirm and correct the `resource_register` tool description's omission of `host` and `entry`; the canonical schema already accepts both kinds.
-- [x] Remove Engine's inert Scheduler gate pass-through while retaining the optional exported constructor parameter for compatibility.
+- [x] Remove Engine's inert Scheduler gate pass-through and unused constructor parameter; no repository caller used the compatibility surface.
 - [ ] Consider a built-in plugin-path/build-output consistency check only after catalog display paths are separated from actual host and session mount paths.
 - [x] Extend architecture maps for tests and build tooling with source-backed ownership and known contracts.
 - [x] Map UI composition, token owners, scoped styles, and the shared danger-confirmation entry point; defer cascade changes without rendered evidence.
@@ -37,3 +37,4 @@
 - [x] Move `ProbeModel` ownership from the `index.ts` composition root to `config-api.ts`, preserving the public root export.
 - [x] Reuse one `Configuration.read()` result for Worker probe revision checks and probe construction; remove the redundant read and clone while preserving stale-revision 409 behavior.
 - [x] Delegate `build-dsh.sh` host compilation to the canonical `build:lib:host` script through the existing `dsh-pnpm.mjs`; keep split DSH roots and the later source-root compile unchanged.
+- [x] Delete the unused `Store` re-export of `conversationAuditEvents`; all callers import the canonical projection module directly.

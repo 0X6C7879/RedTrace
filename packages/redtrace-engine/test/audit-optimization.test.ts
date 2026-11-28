@@ -212,7 +212,7 @@ test('Worker probe and commit use one normalizer and retain the same defaults/ex
   assert.equal(source('packages/redtrace-engine/src/config-api.ts').match(/model: b\.model \?\? 'mock'/g)?.length, 1)
   const raw: any = { workers: [] }, revision = '0'.repeat(64), snapshots: any[] = []
   const configuration = {
-    read: () => ({ raw, revision }), snapshot: () => ({ raw, revision }),
+    read: () => ({ raw: structuredClone(raw), revision }), snapshot: () => ({ raw, revision }),
     resolve(value: any) { snapshots.push(structuredClone(value.workers[0])); return { workers: value.workers.map((worker: any) => ({ ...worker, backend: 'mock' })), providers: {} } },
     commit(_expected: string, update: (value: any) => void) { update(raw); return this.snapshot() },
   }
