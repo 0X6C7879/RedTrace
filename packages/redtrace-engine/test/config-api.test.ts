@@ -6,6 +6,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { serveEngine } from '../src/index.ts'
 import { Configuration } from '../src/config.ts'
+import { MODE_ROLES } from '../../redtrace-dsh/src/roles.ts'
 
 test('initialization copies seed configuration into the managed root and encrypts its secrets in place', () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'redtrace-config-copy-')), source = path.join(root, 'legacy.yaml')
@@ -37,8 +38,10 @@ test('worker mutations probe the live model before commit and retain the old sna
   const call = async (route: string, method = 'GET', data?: unknown) => { const response = await fetch(url + route, { method, ...(data === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) }) }); return { status: response.status, data: await response.json() as any } }
   try {
     let snapshot = (await call('/worker-config')).data
+    assert.deepEqual(snapshot.role_groups, MODE_ROLES)
     assert.equal((await call('/worker-config/common-env', 'PUT', { expected_revision: snapshot.revision, entries: [{ name: 'bad-name', value: 'x' }] })).status, 422)
     snapshot = (await call('/worker-config/common-env', 'PUT', { expected_revision: snapshot.revision, entries: [{ name: 'API_TOKEN', value: 'token-at-rest' }, { name: 'PUBLIC_URL', value: 'https://example.test' }] })).data
+    assert.deepEqual(snapshot.role_groups, MODE_ROLES)
     const persistedEnvironment = readFileSync(path.join(root, '.redtrace/redtrace.yaml'), 'utf8')
     assert.doesNotMatch(persistedEnvironment, /token-at-rest/); assert.match(persistedEnvironment, /REDTRACE_SECRET/)
     assert.deepEqual(snapshot.common_env, [{ name: 'API_TOKEN', value: 'token-at-rest' }, { name: 'PUBLIC_URL', value: 'https://example.test' }])

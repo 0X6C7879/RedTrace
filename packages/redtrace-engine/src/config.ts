@@ -161,6 +161,7 @@ export class Configuration {
   snapshot() {
     const { raw, revision } = this.read(), config = this.resolve(raw)
     return { revision, engine: config.workers.every(w => w.backend === 'mock') ? 'mock' : 'dsh', execution: 'local',
+      role_groups: MODE_ROLES,
       runtime: { max_project_workers: config.maxProjectWorkers, max_running_projects: config.maxRunningProjects },
       llm_polling: config.llmPolling,
       tasks: Object.fromEntries(Object.entries(config.taskLimits!).map(([role,limits])=>[role,{timeout:limits.timeout,conclude_timeout:limits.concludeTimeout,...(role==='commander'?{inspection_interval:config.commanderInspection!.active,idle_inspection_interval:config.commanderInspection!.idle,...(config.maxSteps!==null?{max_intents:config.maxSteps}:{}),...(config.maxBenchmarkTasks!=null?{max_benchmark_tasks:config.maxBenchmarkTasks}:{})}:{})}])), common_env: Object.entries(config.commonEnv ?? {}).map(([name, value]) => ({ name, value })),
