@@ -77,7 +77,7 @@ async function mountSession(host, { executionProfile, available, type = 'soldier
   await carrier.await()
   const key = { session: cwd }
   const scope = createScope(carrier.ctx, key)
-  const task = { type, projectId: 'p1', worker: 'w', committed: false, executionProfile }
+  const task = { type, projectId: 'p1', worker: 'w', executionProfile }
   let refresh
   await withTimeout(
     mountExecutionTools(scope.ctx, { task, cwd, sessionRoot: cwd, skillsDir: path.join(cwd, 'skills'), available, onRefresh: value => { refresh = value } }),

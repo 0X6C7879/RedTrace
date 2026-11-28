@@ -80,6 +80,7 @@ export interface WorkerRoute {
   reasoning: ReasoningPolicy
 }
 
+/** Shared tool identity and audit state; the host owns the execution lifecycle. */
 export interface RuntimeTask {
   type: TaskType
   projectId: string
@@ -87,31 +88,8 @@ export interface RuntimeTask {
   executionProfile?: ExecutionProfile
   /** Real Worker name; used for claim, heartbeat, audit, and the run index. */
   worker: string
-  /** Model route captured from the selected Worker at launch. */
-  route?: WorkerRoute
-  limits?: TaskLimits
-  maxIntents?: number
-  committed: boolean
   server?: string
   sessionId?: string
-  /** Resume this timed-out session directly in its conclude phase. */
-  concludeOnly?: boolean
-  /** Resume a session interrupted by stopping its Project. */
-  resumeOnly?: boolean
-  runId?: string
-  revision?: number
-  /** Latest planning revision actually delivered through the launch prompt or Graph changes tool. */
-  planningRevision?: number
-  /** New Fact checkpoint announced to a running Reason but not read through the Graph changes tool yet. */
-  pendingPlanningRevision?: number
-  pendingContextRevision?: number
-  /** Blackboard revision durably injected into the project Reason session. */
-  contextRevision?: number
-  /** Hint ids this worker has already seen: launch prompt + runtime injections. */
-  deliveredHints?: Set<string>
-  startedAt?: number
-  handle?: AgentHandle
-  cancelled?: boolean
   streamedText?: boolean
   streamedThinking?: boolean
   /** Last system prompt already projected to the audit stream. */

@@ -71,7 +71,6 @@ export function taskFor(execution: ToolExecution, expected: TaskType | TaskType[
     projectId: runtimeValue('REDTRACE_PROJECT_ID'),
     intentId: process.env.REDTRACE_INTENT_ID,
     worker: runtimeValue('REDTRACE_WORKER'),
-    committed: false,
   }
 }
 

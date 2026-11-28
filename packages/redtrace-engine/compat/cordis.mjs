@@ -217,13 +217,13 @@ export async function apply(ctx, options) {
     const step = store.assignment(run)
     const reporting = isReportStep(step), planning = step?.role === 'general'
     const task = { usage: { inputTokens: run.inputTokens, outputTokens: run.outputTokens, cacheReadTokens: run.cacheReadTokens, cacheWriteTokens: run.cacheWriteTokens }, type: executionRole(store.project(run.projectId).mode,step?.role), projectId: run.projectId, intentId: run.stepId ?? undefined,
-      worker: worker.name, sessionId: run.id, runId: run.id, committed: false, server: options.server, startedAt: Date.now(), executionProfile: step?.executionProfile ?? 'direct' }
+      worker: worker.name, sessionId: run.id, server: options.server, executionProfile: step?.executionProfile ?? 'direct' }
     if (!shared.presets.has(task.type)) throw new Error(`Cordis task preset ${task.type} is disabled`)
     const cwd = run.workspaceRoot ?? path.join(config.workspaceRoot, run.projectId); await mkdir(cwd, { recursive: true })
     let finished = false, concludeOnly = false, handle, legionMailbox
     let refreshLiveTools = () => {}
     const finishActivity = () => {
-      finished = true; task.committed = true
+      finished = true
       if (handle) {
         const pending = pendingGraphNotice(handle.agent)
         if (pending) handle.agent.inbox.remove(pending.message.id)
@@ -248,7 +248,7 @@ export async function apply(ctx, options) {
       if (reporting || planning) scoped.tools.restrict({ allow: planning ? ['read'] : [] })
       if (planning) scoped.tools.guard(ownSpillRead)
       if (!reporting) {
-        mountLegionContext(scoped,ctx,{store,legion:engine.legion,run,task,message})
+        mountLegionContext(scoped,ctx,{store,legion:engine.legion,run,message})
         scoped.on('agent/error',({error})=>{task.failure=error;const current=store.run(run.id);current.failureCode=error?.code??'PROCESS_EXIT';store.saveRun(current)})
       }
       mountActivityPrompt(scoped, store, run, step)
@@ -303,7 +303,7 @@ export async function apply(ctx, options) {
       recordRunEvent(store, run, task, event)
       if(event.type==='tool/result')engine.legion.settleHandoff(run.id)
     })
-    const cancel = () => { task.cancelled = true; if (handle) { handle.agent.cancel({ kind: 'hook', reason: 'FGS activity paused or cancelled' }) } }
+    const cancel = () => { if (handle) { handle.agent.cancel({ kind: 'hook', reason: 'FGS activity paused or cancelled' }) } }
     const message = (text, metadata = {}) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user', ...metadata } })
     const prompt = text => handle.agent.followup(message(text))
     // Mid-run graph notices enter the native Agent inbox.
@@ -317,13 +317,12 @@ export async function apply(ctx, options) {
     }
     const unlistenGraph = listenGraphChanges(store, run, steer)
     const wait = async seconds => {
-      const timer = setTimeout(() => { task.concludeOnly = concludeOnly = true; handle.agent.cancel({ kind: 'hook', reason: 'Activity execution timeout' }) }, seconds * 1000)
+      const timer = setTimeout(() => { concludeOnly = true; handle.agent.cancel({ kind: 'hook', reason: 'Activity execution timeout' }) }, seconds * 1000)
       try { await handle.agent.whenIdle() } finally { clearTimeout(timer) }
     }
     try {
       shared.tasks.set(run.id, task)
       handle = await activateAgent(ctx.get('agents'), SessionId(run.id), cwd, { agentOptions: { provider: worker.provider, model: worker.model, ...(effort ? { reasoningEffort: effort } : {}) }, setup }, resume)
-      task.handle = handle
       signal.addEventListener('abort', cancel, { once: true }); if (signal.aborted) { cancel(); return }
       store.checkpoint(run.id, { sessionId: run.id })
       cursor = Math.max(cursor, pendingGraphNotice(handle.agent)?.update.cursor ?? 0)
@@ -336,14 +335,14 @@ export async function apply(ctx, options) {
       const limits = activityLimits(config, step,store.project(run.projectId).mode)
       await wait(limits.timeout)
       if(task.failure&&!signal.aborted)throw task.failure
-      if (!finished && !task.committed && !signal.aborted) {
-        task.concludeOnly = concludeOnly = true
+      if (!finished && !signal.aborted) {
+        concludeOnly = true
         prompt(rewriteToolNames(planning ? '结束本轮规划：检查新 Fact、Worker Trace 和 Output，保持未获证据的 Todo 未完成，保存 STATE 并调用 legion_plan_done；不要等待 Worker，不要伪造 Fact。' : reporting ? '已进入超时收尾。只根据已读取的真实证据完成本漏洞报告，缺失内容明确标注未提供或未验证，调用 update_finding_report 保存；不得重新探测或伪造证据。' : run.activity === 'execute'
           ? '已进入超时收尾，必须调用 submit_fact 提交至少一条已有证据支持的汇总结论，再调用 finish_step。题目未解决时保留容器；没有成功成果时只提交有真实测试证据的否定结论，明确对象、方法、范围和观察结果；API、工具或执行故障不是攻击失败，没有证据时不得伪造 Fact，由系统按执行故障结算。'
           : '仅处理已交付证据、保存 STATE 并结束本轮，不再执行外部操作。'))
         await wait(limits.concludeTimeout)
       }
-      if (!finished && !task.committed && !signal.aborted) { const current=store.run(run.id);current.failureCode=concludeOnly?'TIMEOUT':'PROCESS_EXIT';store.saveRun(current);throw new Error(concludeOnly ? 'Activity ended without a structured completion' : 'Agent execution failed') }
+      if (!finished && !signal.aborted) { const current=store.run(run.id);current.failureCode=concludeOnly?'TIMEOUT':'PROCESS_EXIT';store.saveRun(current);throw new Error(concludeOnly ? 'Activity ended without a structured completion' : 'Agent execution failed') }
     } finally {
       signal.removeEventListener('abort', cancel); legionMailbox?.()
       try { if (handle) { cancel(); await handle.agent.whenIdle(); await handle.dispose(); store.checkpoint(run.id, { sessionId: run.id }) } }
