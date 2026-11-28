@@ -71,6 +71,8 @@
 
 48. **Completed — remove inert TaskContext extension declarations.** Delete the unused `ExploreNotice`/`ExploreNoticeResult` types and optional `notifyExplore`/`taskPluginAllowed` fields from Engine `TaskContext`. No production context supplied these hooks, and no repository caller consumed them. Keep the active DSH `PluginManager.taskPluginAllowed()` and `featureAvailable` path. No runtime substitute or compatibility declaration remains.
 
+49. **Completed — measure Finding evidence hydration before adding a batch API.** Real `readNode()` calls with 1/10/100/500 support Facts prepared 4/22/202/1002 SQL statements in the fixture. With valid 256-byte and 4-KiB Evidence descriptions, summary medians were 0.017–0.021 / 0.094–0.114 / 0.834–0.996 / 4.010–5.064 ms; doc plus serialization reached 5.792 ms at 500 Facts. Keep the existing path: no production frequency or dominant caller cost was established, and existing bulk APIs change reference order, deleted-node visibility, missing-node errors, or decoding rules. No cache, parallel decoder, batch interface, or new control was added.
+
 ## Verification ledger
 
 - Baseline Engine type check passed in the primary checkout. In the isolated worktree, the first check could not find `tsc`; after linking the already-installed local dependency directories and DSH build output into the disposable worktree, the unchanged baseline check passed.
@@ -137,6 +139,8 @@
 - Batch 41: Existing Fact-provenance, Reporter-exact-Trace, and Planner-TodoList access tests passed 3/3 before and after the change. Real Store BASELINE/MODIFIED/ROLLBACK stdout matched exactly: General rejects planner/general producer types and allows soldier; Benchmark allows all three; list visibility and missing/cross-Project/cross-Graph 404s are unchanged. Missing/foreign-Graph requests also retained 404 with deliberately malformed Project JSON in the in-memory fixture, proving mode lookup was not moved before those checks. Engine check passed; patch reconstruction and external rollback restored the original hash. Independent source review found no issue. No new permanent test, dependency, control, or Agent context.
 
 - Batch 42: A repository-wide caller scan found only the retired Engine declarations, the historical migration document, and the distinct active DSH method/tests. TypeScript transpilation of baseline, modified, and restored Scheduler produced identical JavaScript; external rollback restored original source bytes and patch reconstruction matched the candidate. The final shared Engine check passed. This removes dead type surface without changing runtime code, scheduling, concurrency, model input, or plugin policy; no runtime suite was needed for erased types. Independent review confirmed the deletion boundary. Repository-external TypeScript code naming these unused hooks must update to the current TaskContext contract.
+
+- Batch 43: Measured the unchanged real Store with graph-scoped Findings, valid Evidence shapes, 41 timed samples after eight warmups, and alternating direct/serialize order. Separate contract review confirmed `node()` scope/kind/version/error behavior, historical duplicate references, archived-producer handling, and the fact that doc hydration expands references without reading artifact bytes. The preliminary fixture used an undeclared Evidence field; its outputs were retained separately and excluded after correcting to the accepted description field. No source change, runtime suite rerun, or end-to-end performance claim.
 
 ## Scope limits
 
