@@ -435,7 +435,7 @@ export class PluginManager {
     if (this.mounted.has(user.id)) return
     try {
       const module = await this.loadModule(user.module)
-      const mounted = this.mount(user.id, module, user.config ?? undefined)
+      const mounted = this.mount(user.id, resolvePluginModule(module), user.config ?? undefined)
       if (awaitSettle) {
         await Promise.race([mounted.settled, delay(SETTLE_TIMEOUT_SECONDS)])
       }
@@ -644,7 +644,7 @@ export class PluginManager {
     } catch (error) {
       throw new PluginError(`模块加载失败:${message(error)}`)
     }
-    if (!isPluginModule(module)) throw new PluginError('模块未导出 Cordis 插件(apply 函数或插件对象)')
+    resolvePluginModule(module)
     let config: Record<string, unknown> | undefined
     if (input.config !== undefined && input.config !== null) {
       if (typeof input.config !== 'object' || Array.isArray(input.config)) throw new PluginError('config 需为 JSON 对象')
@@ -723,16 +723,16 @@ export class PluginManager {
   }
 }
 
-function isPluginModule(module: unknown): boolean {
-  if (typeof module === 'function') return true
+function resolvePluginModule(module: unknown): unknown {
+  if (typeof module === 'function') return module
   const candidate = module as { default?: unknown; apply?: unknown } | null
   if (candidate !== null && typeof candidate === 'object') {
-    if (typeof candidate.apply === 'function') return true
-    if (typeof candidate.default === 'function') return true
+    if (typeof candidate.apply === 'function') return candidate
+    if (typeof candidate.default === 'function') return candidate.default
     const def = candidate.default as { apply?: unknown } | null
-    return def !== null && typeof def === 'object' && typeof def.apply === 'function'
+    if (def !== null && typeof def === 'object' && typeof def.apply === 'function') return def
   }
-  return false
+  throw new PluginError('模块未导出 Cordis 插件(apply 函数或插件对象)')
 }
 
 function message(error: unknown): string {
