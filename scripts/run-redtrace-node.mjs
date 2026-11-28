@@ -11,11 +11,11 @@ const [major, minor, patch] = process.versions.node.split('.').map(Number)
 if (major < 24 || major === 25 || (major === 24 && (minor < 22 || minor === 22 && patch < 3)) || (major === 26 && (minor < 13 || minor === 13 && patch < 1))) throw new Error('Node 24.22.3+ or 26.13.1+ required')
 if (values.help) { console.log('RedTrace Node: --root DIR --host 127.0.0.1 --port 8000 --config SOURCE --copy-config SOURCE --mock [--compat]'); process.exit(0) }
 {
-  await import('./build-native.mjs')
   const root = path.resolve(values.root), managed = path.resolve(process.env.REDTRACE_DATA_ROOT || path.join(root, '.redtrace'))
   const config = new Configuration(root, path.join(managed, 'redtrace.yaml'))
   const runtimeRoot = path.resolve(fileURLToPath(new URL('../', import.meta.url)))
   const sourceRoot = path.resolve(process.env.REDTRACE_SOURCE_ROOT || runtimeRoot), codeRoot = path.resolve(process.env.REDTRACE_DSH_ROOT || runtimeRoot)
+  await import(pathToFileURL(path.join(codeRoot, 'scripts/build-native.mjs')).href)
   const source = values['copy-config'] ?? values.config ?? path.join(root, 'redtrace.yaml')
   await mkdir(managed, { recursive: true }); config.initialize(path.resolve(root, source))
   try { await access(path.join(managed, 'capabilities-imported.json')) }

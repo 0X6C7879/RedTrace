@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
-import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, copyFileSync, symlinkSync, rmSync } from 'node:fs'
+import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, copyFileSync, symlinkSync, rmSync, realpathSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { execFileSync } from 'node:child_process'
 import { runInNewContext } from 'node:vm'
+import { pathToFileURL } from 'node:url'
 import { parse } from 'yaml'
 
 test('platform launchers use the native DSH host without Python', () => {
@@ -30,16 +31,17 @@ test('platform launchers use the native DSH host without Python', () => {
   assert.match(cordis, /sessionRoot: path\.join\(managed, 'sessions'\)/)
 })
 
-test('launcher keeps host and session code in the selected runtime with separate source assets', t => {
+test('launcher keeps native build, host and session code in the selected runtime with separate source assets', t => {
   const root = path.resolve(import.meta.dirname, '../../..')
   const work = mkdtempSync(path.join(os.tmpdir(), 'redtrace-profile-'))
   t.after(() => rmSync(work, { recursive: true, force: true }))
   const launcher = path.join(work, 'launcher'), source = path.join(work, 'source'), code = path.join(work, 'code'), managed = path.join(work, 'data')
-  for (const directory of [path.join(launcher, 'scripts'), path.join(launcher, 'packages/redtrace-engine'), path.join(source, 'profiles/redtrace'), path.join(code, 'vendor/deepseek-harness/packages/boot/app-boot/lib')]) mkdirSync(directory, { recursive: true })
+  for (const directory of [path.join(launcher, 'scripts'), path.join(launcher, 'packages/redtrace-engine'), path.join(source, 'profiles/redtrace'), path.join(code, 'scripts'), path.join(code, 'vendor/deepseek-harness/packages/boot/app-boot/lib')]) mkdirSync(directory, { recursive: true })
   symlinkSync(path.join(root, 'packages/redtrace-engine/src'), path.join(launcher, 'packages/redtrace-engine/src'), 'junction')
   copyFileSync(path.join(root, 'scripts/run-redtrace-node.mjs'), path.join(launcher, 'scripts/run-redtrace-node.mjs'))
   // Native compilation and Cordis boot are separate boundaries; exercise the actual launcher's profile generation.
-  writeFileSync(path.join(launcher, 'scripts/build-native.mjs'), '')
+  writeFileSync(path.join(launcher, 'scripts/build-native.mjs'), "throw new Error('launcher builder selected')")
+  writeFileSync(path.join(code, 'scripts/build-native.mjs'), "console.log('NATIVE ' + import.meta.url)")
   writeFileSync(path.join(code, 'package.json'), '{"type":"module"}')
   writeFileSync(path.join(code, 'vendor/deepseek-harness/packages/boot/app-boot/lib/index.js'), `import { readFile } from 'node:fs/promises';
 export function installFailLoud() {}
@@ -49,6 +51,7 @@ export async function boot(name, profile) { console.log('PROFILE ' + JSON.string
   const stdout = execFileSync(process.execPath, [path.join(launcher, 'scripts/run-redtrace-node.mjs'), '--root', work], {
     env: { ...process.env, REDTRACE_SOURCE_ROOT: source, REDTRACE_DSH_ROOT: code, REDTRACE_DATA_ROOT: managed }, encoding: 'utf8',
   })
+  assert.equal(stdout.split('\n').find(line => line.startsWith('NATIVE ')), 'NATIVE ' + pathToFileURL(realpathSync(path.join(code, 'scripts/build-native.mjs'))).href)
   const emitted = JSON.parse(stdout.split('\n').find(line => line.startsWith('PROFILE '))!.slice(8))
   const entries = parse(emitted, { customTags: [{ tag: 'tag:yaml.org,2002:js', resolve: (value: string) => value }] })
   for (const entry of entries) assert.ok(entry.name.startsWith(code.replaceAll('\\', '/') + '/'), entry.name)
