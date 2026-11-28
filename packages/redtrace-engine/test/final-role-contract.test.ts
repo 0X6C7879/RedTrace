@@ -48,7 +48,7 @@ test('long-task Planner reads SQL-bounded pending/frontier/recent Runs, never fu
  const run=s.claim(p.id,'plan',worker),originalRuns=Store.prototype.runs,originalNodes=Store.prototype.nodes
  Store.prototype.runs=function(id,page){assert(page?.limit||page?.statuses,'unbounded Run read');return originalRuns.call(this,id,page)}
  Store.prototype.nodes=function(this: Store,id,kinds,page){assert(page?.limit,'unbounded node read');return originalNodes.call(this,id,kinds,page) as ReturnType<typeof originalNodes>} as typeof originalNodes
- try{for(const incremental of [false,true]){const payload=launchContext(s,run.id,[],2,incremental) as any;assert.equal(payload.plannerRound.queue.total,65);assert.equal(payload.plannerRound.queue.ids.length,40);assert.equal(payload.plannerRound.totalRuns,65);assert.equal(payload.plannerRound.workers.length,12);if(incremental){assert(payload.plannerRound.frontier);assert(!payload.plannerRound.overview)}}}finally{Store.prototype.runs=originalRuns;Store.prototype.nodes=originalNodes}
+ try{for(const incremental of [false,true]){const payload=launchContext(s,run.id,2,incremental) as any;assert.equal(payload.plannerRound.queue.total,65);assert.equal(payload.plannerRound.queue.ids.length,40);assert.equal(payload.plannerRound.totalRuns,65);assert.equal(payload.plannerRound.workers.length,12);if(incremental){assert(payload.plannerRound.frontier);assert(!payload.plannerRound.overview)}}}finally{Store.prototype.runs=originalRuns;Store.prototype.nodes=originalNodes}
  }finally{store.close()}
 })
 

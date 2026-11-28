@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Store } from '../src/store.ts'
 import { Operations } from '../src/operations.ts'
-import { criticalNotice, graphUpdate, launchContext, livePlan } from '../src/runner.ts'
+import { graphUpdate, launchContext, livePlan } from '../src/runner.ts'
 import { extractOutput } from '../src/result-summary.ts'
 import type { Worker, Fact } from '../src/types.ts'
 const worker: Worker = {name:'fixture',backend:'mock',provider:'mock',model:'',enabled:true,reason:false,explore:true,bootstrap:false,maxRunning:1,priority:0}

@@ -53,7 +53,7 @@ export function executionEvidenceReadGuard(directory, cwd) {
 export { providerProfiles } from '../src/models.ts'
 
 export function mountActivityPrompt(scoped, store, run, step) {
-  scoped.systemPrompt.section({ name: 'redtrace:fgs', order: 0, text: () => activityPrompt(run.activity, step, store.project(run.projectId).mode, !!step && taskTodoOwner(step,store)) })
+  scoped.systemPrompt.section({ name: 'redtrace:fgs', order: 0, text: () => activityPrompt(step, store.project(run.projectId).mode, !!step && taskTodoOwner(step,store)) })
 }
 
 const noticePrefix = '[RedTrace FGS] '
@@ -329,12 +329,12 @@ export async function apply(ctx, options) {
       store.checkpoint(run.id, { sessionId: run.id })
       cursor = Math.max(cursor, pendingGraphNotice(handle.agent)?.update.cursor ?? 0)
       if (reporting) prompt(JSON.stringify({ ...(resume ? { continue: true } : {}), ...reportContext(store, run, step.reportFindingId??step.sourceIds[0]) }))
-      else prompt(resume ? JSON.stringify({continue:true,...(planning ? launchContext(store,run.id,[],context.currentMaxSteps?context.currentMaxSteps():config.maxSteps,true) : step ? taskPlanningContext(store, step) : {})}) : JSON.stringify(launchContext(store, run.id,
-        [], (context.currentMaxSteps ? context.currentMaxSteps() : config.maxSteps))))
+      else prompt(resume ? JSON.stringify({continue:true,...(planning ? launchContext(store,run.id,context.currentMaxSteps?context.currentMaxSteps():config.maxSteps,true) : step ? taskPlanningContext(store, step) : {})}) : JSON.stringify(launchContext(store, run.id,
+        context.currentMaxSteps ? context.currentMaxSteps() : config.maxSteps)))
        if (!reporting && step?.role) legionMailbox = attachLegionMailbox(ctx, engine.legion, { projectId: run.projectId, actor: run.id, sessionId: run.id, agent: handle.agent, message, closing: () => finished || signal.aborted })
       // Changes committed during activation remain in the event log until this scan.
       steer(run.projectId)
-      const limits = activityLimits(config, run.activity, step,store.project(run.projectId).mode)
+      const limits = activityLimits(config, step,store.project(run.projectId).mode)
       await wait(limits.timeout)
       if(task.failure&&!signal.aborted)throw task.failure
       if (!finished && !task.committed && !signal.aborted) {
