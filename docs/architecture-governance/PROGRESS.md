@@ -1,0 +1,26 @@
+# Architecture governance
+
+## Current state
+
+- Baseline: `main` at `2ba24496` (`perf(native): port knowledge and runtime hot paths`). Work is performed on isolated branch `codex/architecture-governance` in a Git worktree.
+- Existing local state preserved: the primary checkout has an untracked `.fast/` directory; it is not part of this worktree or this change.
+- Repository map (initial, not exhaustive): `packages/redtrace-engine` owns the TypeScript host, SQLite/FGS persistence (`src/store.ts`), scheduling (`src/scheduler.ts`), configuration, and HTTP APIs. `packages/redtrace-dsh` owns the DSH/Agent runtime and Cordis tool/plugin integration. `packages/redtrace-engine/compat` composes the host with runtime capabilities. Rust helpers live under `packages/redtrace-engine/src/native`; the UI is served from `static/`; `vendor/` contains upstream runtime code.
+- State ownership: project/graph persistence is centered on Engine `Store`; work admission and dispatch are centered on `Scheduler`; Agent execution remains in DSH. This ownership summary comes from current code and project documentation; runtime/plugin edges still need a complete trace.
+- Build and test map: Engine `check`/`test` scripts are in `packages/redtrace-engine/package.json`; DSH tests and root DSH build/test commands are in `packages/redtrace-dsh/package.json` and root `package.json`. CI currently runs npm-based installs/builds/tests across Node 24/26 and supported OSes. No `.codegraph/` index is present.
+
+## Findings and completed batches
+
+1. **Completed — remove an API type back-edge.** `config-api.ts` imported `ProbeModel` from the `index.ts` composition root, while `index.ts` imports `configRoutes`. The type is now owned and exported by `config-api.ts`; the package root re-exports it, preserving the public type name. No runtime behavior changes.
+2. **Boundary inventory needed.** Engine and DSH contain direct cross-package imports for shared role/tool contracts and runtime integration. Classify those imports before adding enforcement; do not relocate catalogs just to make directories symmetric.
+3. **Source-of-truth review needed.** Role and tool vocabularies appear in TypeScript, the UI, and Rust. Some values may represent UI labels, native capability names, or legacy compatibility; compare semantics and persisted/API contracts before consolidating.
+4. **Toolchain decision needed.** Root `package.json` declares pnpm, while root CI and tracked lockfiles use npm. This is an operational policy choice, not a safe incidental refactor.
+5. **Complexity hotspots to inspect by ownership seam, not file length:** Engine `store.ts`, DSH `plugins.ts`, Engine `operations.ts` and `capability-verbs.ts`.
+
+## Verification ledger
+
+- Baseline Engine type check passed in the primary checkout. In the isolated worktree, the first check could not find `tsc`; after linking the already-installed local dependency directories and DSH build output into the disposable worktree, the unchanged baseline check passed.
+- Batch 1 modified check: `npm run check --prefix packages/redtrace-engine` passed (`tsc --noEmit`). `git diff --check` passed. Runtime tests were not run because this change only relocates a type alias and preserves the public root export.
+
+## Scope limits
+
+The initial scan is a high-level map, not proof of a complete runtime dependency graph. Dynamic imports, managed plugin loading, Rust catalog consumers, UI semantics, persisted data and external API contracts require targeted follow-up before larger migrations.
