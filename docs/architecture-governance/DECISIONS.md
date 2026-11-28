@@ -55,3 +55,17 @@
 - **Context:** `Operations` already exports the terminal task statuses that its waiters and lifecycle routes use, while capability dispatch had copied the same four values to classify completed versus pending results.
 - **Decision:** Keep `Operations.terminalTasks` as the sole status list and have capability dispatch consume it. Keep resource registration, Agent verb/adapter, and backend execution contracts in their existing ownership modules.
 - **Consequences:** Status meaning and ordering do not change; no schema, route, or task lifecycle behavior changes. A future terminal status update now has one source for Operations and capability dispatch.
+
+## ADR 0009 — Defer removing the unused Scheduler callback parameter
+
+- **Status:** pending compatibility decision
+- **Context:** The Engine package root exports `Scheduler`, whose optional fifth constructor callback is currently unused. The production critical-event gate is applied by Cordis when it calls `graphUpdate()`, while Engine construction still passes the callback.
+- **Decision:** Do not remove or repurpose the constructor parameter until it is clear whether external callers rely on the exported signature. Treat the internal pass-through as stale plumbing, but preserve the public surface for now.
+- **Consequences:** A no-op optional parameter remains temporarily; current runtime gating behavior is unchanged. A future removal requires an explicit compatibility/migration decision.
+
+## ADR 0010 — Keep resource registration help aligned with its schema
+
+- **Status:** accepted
+- **Context:** The `resource_register` schema already accepted `host` and `entry` through the canonical `resourceKinds` list, but its user-facing description omitted them.
+- **Decision:** Update only the description and regression coverage; keep the schema and resource ownership unchanged.
+- **Consequences:** Agent-facing help now names every non-server-owned registerable kind without changing validation or persistence behavior.

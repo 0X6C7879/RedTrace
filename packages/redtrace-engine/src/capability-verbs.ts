@@ -390,7 +390,7 @@ export function resourceTools(context: TaskContext, runtime: VerbRuntime): Agent
   const ops = runtime.operations, worker = { actor_type: 'worker', actor: context.worker.name, worker: context.worker.name, intent_id: context.run.stepId }
   const tools = [
     verbTool('resource_register',
-      '注册跨 Step 共享通道/材料：webshell/c2_listener/c2_session/c2_payload/c2_profile/credential_ref/proxy/file。secret 留服务端，c2_session 可能返回 secret_once；优先专用工具，遵循其验证/复用规则。注册≠连通，不批量注册猜测端点/凭据。',
+      '注册跨 Step 共享通道/材料：webshell/c2_listener/c2_session/c2_payload/c2_profile/credential_ref/proxy/host/entry/file。secret 留服务端，c2_session 可能返回 secret_once；优先专用工具，遵循其验证/复用规则。注册≠连通，不批量注册猜测端点/凭据。',
       Type.Object({
         kind: Type.Union(registerableKinds.map(kind => Type.Literal(kind))),
         name: Type.String({ minLength: 1, maxLength: 160 }),

@@ -200,6 +200,9 @@ test('resource tools: agent registration with secrets becomes a visible, dispatc
     assert.equal(allowed.includes('result'), false)
     assert.ok(allowed.includes('credential_ref'))
     assert.ok(allowed.includes('webshell'))
+    assert.ok(allowed.includes('host'))
+    assert.ok(allowed.includes('entry'))
+    assert.match(tools.find(entry => entry.name === 'resource_register')!.description, /host\/entry\/file/)
   } finally {
     await engine.close(); remote.close(); rmSync(root, { recursive: true, force: true })
   }
