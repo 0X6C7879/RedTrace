@@ -9,6 +9,7 @@ import test from 'node:test'
 import { initState, disposeState } from '../lib/state.js'
 import { PluginManager, PluginError, registerPluginRoutes } from '../lib/plugins.js'
 import * as core from '../lib/core.js'
+import { load } from '../lib/loader.js'
 
 function fakeContext() {
   const mounts = []
@@ -352,6 +353,43 @@ test('add validates id, module path, and plugin shape; uninstall removes files',
   assert.deepEqual(JSON.parse(readFileSync(manifestPath, 'utf8')).user, [])
   assert.equal(existsSync(path.join(root, 'plugins', 'good')), false)
   await assert.rejects(() => manager.uninstall('good'), PluginError)
+})
+
+test('user module shapes preserve native Cordis activation, restart and disposal', async t => {
+  const root = scratch('native-shapes'), manifest = path.join(root, 'plugins.json')
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const { Context } = await load('vendor/deepseek-harness/vendor/cordis/lib/index.js')
+  const events = [], apply = id => ctx => { events.push([id, 'start']); ctx.effect(() => () => events.push([id, 'dispose'])) }
+  const modules = new Map([
+    ['object', { default: { apply: apply('object') } }],
+    ['function', { default: apply('function') }],
+    ['mixed', { apply: apply('mixed'), default: 'non-plugin' }],
+    ['direct', apply('direct')],
+  ])
+  const replacements = Object.fromEntries(['redtrace-core', 'redtrace-domain', 'redtrace-scheduler', 'redtrace-attachment'].map(id => [id, { name: id, apply() {} }]))
+  const managerFor = ctx => new PluginManager(ctx, { pluginsManifest: manifest }, root,
+    async relative => modules.get(path.basename(relative, '.js')) ?? { default: { nope: true } }, replacements)
+  let ctx = new Context(), manager = managerFor(ctx)
+  t.after(() => ctx.fiber.dispose())
+  for (const id of modules.keys()) await manager.add({ id, module: `plugins/${id}.js` })
+  await tick()
+  for (const id of modules.keys()) assert.equal(manager.view(id).status, 'running', id)
+  await assert.rejects(manager.add({ id: 'invalid', module: 'plugins/invalid.js' }),
+    error => error instanceof PluginError && error.message === '模块未导出 Cordis 插件(apply 函数或插件对象)')
+  for (const id of modules.keys()) {
+    await manager.stop(id)
+    assert.equal(manager.view(id).status, 'stopped')
+    await manager.start(id)
+  }
+  await tick()
+  for (const id of modules.keys()) assert.equal(manager.view(id).status, 'running', id)
+  await ctx.fiber.dispose()
+  ctx = new Context(); manager = managerFor(ctx)
+  await manager.boot()
+  await tick()
+  for (const id of modules.keys()) assert.equal(manager.view(id).status, 'running', id)
+  await ctx.fiber.dispose()
+  for (const id of modules.keys()) assert.deepEqual(events.filter(([name]) => name === id).map(([, event]) => event), ['start', 'dispose', 'start', 'dispose', 'start', 'dispose'])
 })
 
 test('module paths resolve inside a root with a trailing slash', async (t) => {

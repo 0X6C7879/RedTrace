@@ -133,3 +133,11 @@
 - **Context:** `REDTRACE_CODE_ROOT` was only a launcher-derived alias for `REDTRACE_DSH_ROOT`, while `scripts/dsh-pnpm.mjs` also used `REDTRACE_DSH_ROOT` for its vendor-package working directory. The WSL layout installs Engine dependencies in the runtime code root, but the loader routed them to the source checkout; adapter compilation also resolved Node types from the source checkout.
 - **Decision:** Use `REDTRACE_DSH_ROOT` as the runtime code root throughout runtime loaders, update routes, staged tests, and benchmarks. Rename the package-manager helper override to `REDTRACE_DSH_PACKAGE_ROOT`. Route Engine `node_modules` through the runtime loader root and compile the adapter with Node types from the selected DSH root. Keep `REDTRACE_SOURCE_ROOT` for project assets and user plugins.
 - **Consequences:** Removes the redundant internal root alias and fixes the two verified split-root failures. Existing source-root behavior and same-root deployments remain unchanged. The internal helper override name changes; no documented external contract used it.
+
+
+## ADR 0020 — Resolve user plugin export shapes at one boundary
+
+- **Status:** accepted
+- **Context:** User-module validation accepted default-exported functions and apply objects, but activation forwarded the ESM namespace to Cordis, whose registry accepts only a function or top-level apply object. Named apply modules already had precedence in validation and activation.
+- **Decision:** Replace the boolean predicate with `resolvePluginModule()` and use its result for activation as well as its validation in `add()`. Keep direct function/named apply precedence before supported default exports; reject invalid shapes with the existing PluginError. Do not add another module loader, mount wrapper, fallback, or alternate activation path.
+- **Consequences:** Default-only user plugins activate through the existing mount lifecycle on add/start/boot. Managed plugins, manifest persistence, stop/uninstall behavior, configuration, and failure reporting stay at their existing owners. One real Cordis lifecycle regression in the existing plugin test file prevents validator/activation drift.
