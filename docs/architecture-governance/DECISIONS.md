@@ -248,3 +248,10 @@
 - **Context:** `/projects` loaded each Project, passed only its ID to `legacySummary()`, then read and parsed that same record again. A 20-Project HTTP fixture observed 20 redundant point reads; the native list read none.
 - **Decision:** Pass the canonical Project into the existing summary helper, retain the aggregate count SQL and project only through `legacyProjectInfo()`. Migrate the sole production caller and existing regression. Reject a cache, another summary path and compatibility overloads.
 - **Consequences:** One metadata read/parse per listed Project disappears. The synchronous route has no interleaved mutation between row loading and projection. Response/count semantics and the Store's transaction ownership remain unchanged; no new runtime mechanism or model input.
+
+## ADR 0036 — Query conversation membership without projecting Worker history
+
+- **Status:** accepted
+- **Context:** A single-Run incremental poll hydrated every eligible historical Worker solely to derive mailbox IDs and returned a `workers` field unused by the only bundled consumer. With 1,000 unrelated historical Runs it hydrated 1,001 records. The initial 100-event page also read the same selected Run 102 times, repeatedly parsing its hidden checkpoint.
+- **Decision:** Delete that payload and full-history projection from the conversation route; query only eligible Run IDs within its existing Project/Graph/Run scope. Keep the latest-500 mailbox selection before membership filtering. Capture the selected Run after the existing Graph validation and reuse it for ownership and event filtering. Retain the canonical Worker projection for actual roster/history callers. Reject a cache, response compatibility field, new helper layer and filtering messages before their existing window.
+- **Consequences:** Conversation polling no longer constructs discarded Worker metadata or rereads the selected Run per event. Its consumed fields, validation order, event cursors, mailbox window and the real roster contract remain the acceptance boundary. No new controls, schema, dependencies or model input; local endpoint measurements do not establish remote Agent/Benchmark gains.
