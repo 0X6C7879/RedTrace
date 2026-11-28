@@ -46,32 +46,15 @@ export function register(ctx: ToolContext, definition: Omit<ToolDefinition, 'out
   })
 }
 
-function runtimeValue(name: string): string {
-  const value = process.env[name]?.trim()
-  if (!value) throw new Error(`${name} is required for RedTrace tools`)
-  return value
-}
-
-/** Resolve the live RuntimeTask for a tool execution. Inside the engine host
- * the session's task is read from the shared index; the REDTRACE_* env
- * fallback only covers tool-level checks without a runtime. */
+/** Resolve the Host-owned live task for this Agent. */
 export function taskFor(execution: ToolExecution, expected: TaskType | TaskType[]): RuntimeTask {
   const allowed = Array.isArray(expected) ? expected : [expected]
   const live = execution.agent === undefined
     ? undefined
     : state()?.tasks.get(String(execution.agent.id))
-  if (live !== undefined) {
-    if (!allowed.includes(live.type)) throw new Error(`${expected} tools are not available to ${live.type}`)
-    return live
-  }
-  const type = runtimeValue('REDTRACE_TASK_TYPE') as TaskType
-  if (!allowed.includes(type)) throw new Error(`${expected} tools are not available to ${type}`)
-  return {
-    type,
-    projectId: runtimeValue('REDTRACE_PROJECT_ID'),
-    intentId: process.env.REDTRACE_INTENT_ID,
-    worker: runtimeValue('REDTRACE_WORKER'),
-  }
+  if (live === undefined) throw new Error('RedTrace tool execution has no live task')
+  if (!allowed.includes(live.type)) throw new Error(`${expected} tools are not available to ${live.type}`)
+  return live
 }
 
 export async function request(
@@ -111,7 +94,8 @@ export async function query(
 }
 
 export function serverOf(task: RuntimeTask): string {
-  return task.server ?? runtimeValue('REDTRACE_SERVER')
+  if (task.server === undefined) throw new Error('RedTrace task is missing its Engine server')
+  return task.server
 }
 
 export function registerDomain(ctx:ToolContext, definitions:Omit<ToolDefinition,'output'>[], enabled?:(name:string)=>boolean) {
