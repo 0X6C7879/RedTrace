@@ -53,7 +53,7 @@ export async function createEngine(options: { root: string; database?: string; c
       throw new Error('DSH execution requires the DSH host; no alternate Agent executor is available')
     } finally { operations.releaseRunLeases(context.run.id) }
   }
-  const scheduler = new Scheduler(store,config,runTask,options.selectWorker,()=>!adapterGate || adapterGate('redtrace-critical-events')), router = new Router()
+  const scheduler = new Scheduler(store,config,runTask,options.selectWorker), router = new Router()
   store.stepLimit = () => configuration.resolvedSnapshot().config.maxSteps
   const experience = new LegionExperience(store,configuration.workspaceRoot)
   router.add('GET', '/v2/legion', c => {const id=c.url.searchParams.get('projectId');return id?{...new LegionStore(store,id).board(),transfers:experience.transfers(id)}:{projects:store.projects().map(p=>({id:p.id,title:p.title,mode:p.mode,status:p.status}))}})

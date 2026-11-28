@@ -57,7 +57,7 @@ Do not extract a cross-language sensitive-name helper or merge these environment
 
 `operations.ts` owns the terminal task status set (`terminalTasks`) used by queue waiters and lifecycle routes. Capability dispatch consumes that same set when deciding between a completed result and a pending-task response; it does not define a parallel list. Resource kinds remain owned by `operations.ts`, while Agent verbs/adapters and backend execution stay in their separate capability and execution modules.
 
-`Scheduler` is exported from the Engine package root. Its optional fifth constructor argument `_criticalEnabled` is accepted but unused; the production critical-event gate is applied by Cordis at the `graphUpdate()` call site. Do not remove that argument until its compatibility status for external constructor callers is resolved.
+`Scheduler` is exported from the Engine package root. Its optional fifth constructor argument `_criticalEnabled` is accepted but unused; the production critical-event gate is applied by Cordis at the `graphUpdate()` call site. Engine composition no longer passes an inert gate closure. The unused optional parameter remains to preserve the exported constructor signature for external callers.
 
 ## Not established yet
 

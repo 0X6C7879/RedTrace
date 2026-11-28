@@ -15,7 +15,7 @@
 - [x] Inspect DSH plugin lifecycle/catalog and Engine operation/action contracts for demonstrated duplicate logic and ownership boundaries.
 - [x] Reuse the canonical `Operations.terminalTasks` in capability dispatch instead of maintaining a second status list.
 - [x] Confirm and correct the `resource_register` tool description's omission of `host` and `entry`; the canonical schema already accepts both kinds.
-- [ ] Decide whether the exported `Scheduler` constructor's unused fifth callback is a public compatibility contract before removing the internal pass-through.
+- [x] Remove Engine's inert Scheduler gate pass-through while retaining the optional exported constructor parameter for compatibility.
 - [ ] Consider a built-in plugin-path/build-output consistency check only after catalog display paths are separated from actual host and session mount paths.
 - [ ] Extend architecture maps for logging, auth, UI state, caching, tests and build tooling with source-backed ownership and known contracts.
 - [ ] Reassess import cycles using dynamic loading and generated/native boundaries; the current TypeScript scan is not a complete runtime graph.
