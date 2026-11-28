@@ -160,3 +160,8 @@ The pinned runtime is `dsh-v0.2.3-alpha.3`; `upstream.json` records its release 
 Commander/Worker tool refresh consumes existing state/configuration callbacks, session refresh, step completion and graph notifications; it never replaces definitions in `agent/request` after native capture. Management catalog creation isolates tools, the product root registry and systemPrompt, and mounts tools through an injected child; in-flight host prompt assembly keeps its own sections and declared tools. Audit renders native section-admission blocks verbatim with paragraph separators; native admission projection owns replacement/retirement state. The local API fallback and plugin route registration explicitly select `auth:'anonymous'` under the upstream required-auth default; this preserves the existing local contract and does not decide LAN authentication.
 
 Native file tools use existing `applyPatch:false` at both host/session composition sites; write/edit remain canonical. The product closure stays runtime112, now build122/TS118/bundle116 with the type-only agent-preset-registry seed. All current Node manifests, guards, launch/deploy/build paths and CI minima use `^24.22.3 || >=26.13.1`; third-party engine requirements and historical measured runtime versions remain their own facts.
+
+
+## Installation authority (Batch53)
+
+Root and Engine npm lockfiles own their explicit npm install/ci paths. The root manifest has no package-manager pin: the retired pnpm11.7.0 field had no owning script. DSH's vendor manifest/pnpm lock remain an independent install boundary; `dsh-pnpm.mjs` reads that selected root's pin, currently11.28.5, and no root declaration. Do not add a second root workspace/installer to unify these separate dependency trees.
