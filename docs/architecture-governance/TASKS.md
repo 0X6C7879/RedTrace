@@ -40,3 +40,4 @@
 - [x] Delegate `build-dsh.sh` host compilation to the canonical `build:lib:host` script through the existing `dsh-pnpm.mjs`; keep split DSH roots and the later source-root compile unchanged.
 - [x] Delete the unused `Store` re-export of `conversationAuditEvents`; all callers import the canonical projection module directly.
 - [x] Reuse the already-parsed prior node for `saveNode()` version assignment instead of parsing the same persisted JSON twice.
+- [x] Remove settings' legacy configuration snapshot conversion and `/runtime/config` supplement; use `Configuration.snapshot()` directly while retaining independent editable drafts.

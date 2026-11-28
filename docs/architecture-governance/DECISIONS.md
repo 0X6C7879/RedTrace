@@ -97,3 +97,10 @@
 - **Context:** `src/models.ts` placed six provider retry codes in the DSH `retryPolicy`, while `compat/llm.mjs` repeated the same set when preserving an exhausted pre-content error for DSH's bounded retry. The compatibility layer also has a broader provider-failover policy, and Engine task recovery has separate lifecycle semantics.
 - **Decision:** Own the six common codes once as `RETRYABLE_MODEL_FAILURE_CODES` in `src/models.ts`; use it for the provider retry policy, exhausted-error retention, and as a subset of broad failover eligibility. Keep additional failover codes/status rules and task-level `model-recovery.ts` separate.
 - **Consequences:** The repeated literals are removed without changing routing, retry limits, statuses, payloads, or Agent-visible context. Each provider profile receives its own array copy, so downstream config mutation cannot alter the shared source list.
+
+## ADR 0015 — Consume the current configuration snapshot directly in the bundled UI
+
+- **Status:** accepted
+- **Context:** Engine serves both the bundled UI and `/worker-config` through the same handler. `Configuration.snapshot()` supplies provider/model objects, workers, polling state, current role groups, runtime/task settings, and common-environment entries, while the UI still rebuilt those values through legacy defaults, string-model normalization, and a `/runtime/config` fallback.
+- **Decision:** Assign the canonical snapshot directly and remove the obsolete shape adapter, runtime-config fallback, retired role placeholders, and repeated empty-array/polling fallbacks. Initialize the UI's empty arrays and polling state once. Keep real no-provider choices, dirty edit drafts, and form defaults for optional raw model numbers. Keep `/runtime/config` for its DSH runtime-refresh consumers.
+- **Consequences:** The UI has one configuration contract and no parallel legacy normalization path. Backend APIs, persistence, runtime refresh, Agent context, and execution behavior do not change; using this UI against an older independent host is not a supported compatibility contract.
