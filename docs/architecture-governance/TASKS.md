@@ -22,6 +22,7 @@
 - [ ] Define API authentication expectations for explicit non-loopback binding; do not treat `x-redtrace-worker` provenance as caller authentication.
 - [ ] Reassess import cycles using dynamic loading and generated/native boundaries; the current TypeScript scan is not a complete runtime graph.
 - [x] Review the oneliner-kinds listener lookup with its caller and align it with project resource ownership.
+- [x] Scope Operations audit-event and C2-event deletions to the requested project while preserving `_global` behavior.
 
 ## Completed
 
