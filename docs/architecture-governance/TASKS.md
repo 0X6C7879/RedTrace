@@ -18,8 +18,10 @@
 - [x] Confirm and correct the `resource_register` tool description's omission of `host` and `entry`; the canonical schema already accepts both kinds.
 - [x] Remove Engine's inert Scheduler gate pass-through while retaining the optional exported constructor parameter for compatibility.
 - [ ] Consider a built-in plugin-path/build-output consistency check only after catalog display paths are separated from actual host and session mount paths.
-- [ ] Extend architecture maps for logging, auth, UI state, caching, tests and build tooling with source-backed ownership and known contracts.
+- [x] Extend architecture maps for tests and build tooling with source-backed ownership and known contracts.
+- [ ] Define API authentication expectations for explicit non-loopback binding; do not treat `x-redtrace-worker` provenance as caller authentication.
 - [ ] Reassess import cycles using dynamic loading and generated/native boundaries; the current TypeScript scan is not a complete runtime graph.
+- [ ] Review the unscoped oneliner-kinds listener lookup with its callers before changing its cross-project response contract.
 
 ## Completed
 

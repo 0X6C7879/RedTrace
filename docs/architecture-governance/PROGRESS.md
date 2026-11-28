@@ -25,6 +25,8 @@
 13. **Completed — extend the ownership map for configuration, environment, and recovery.** The map now records `Configuration` as the config authority, the single Worker-shell environment forwarding path, intentionally distinct shell/knowledge/console environment boundaries, and the separation between Engine task recovery and DSH provider-call retry. No speculative shared helper or policy merge was introduced.
 14. **Completed — remove the inert Scheduler adapter-gate pass-through.** Engine initialization no longer passes a closure to Scheduler's unused fifth argument. Critical-event gating remains at Cordis's `graphUpdate()` call site; the optional constructor parameter is retained for compatibility.
 15. **Completed — guard the TypeScript↔Rust Mission role contract.** `native-runtime.test.ts` now feeds each DSH `MODE_ROLES` combination to the real Native Mission entry point and checks retired/invalid combinations are rejected. This retains Rust-side boundary validation while making drift observable; no shared generated catalog was added.
+16. **Completed — map UI/cache, logging, and identity boundaries.** The boundary map now distinguishes durable API state from UI preferences/cursors, route-specific API/cache semantics, Cordis log redaction from child-process environment controls, project-scope checks (including the narrow unscoped oneliner-kinds lookup), worker provenance, distinct listener/session token storage, and deletion confirmations. Non-loopback authentication expectations remain an explicit product/deployment decision; reverse proxies were not audited.
+17. **Completed — map test/build tooling ownership.** The boundary map records package-level test/build entry points, the CI integration gate, native build fingerprint ownership, and the vendored DSH update/check path. Package-manager authority and Node support-range enforcement remain pending decisions; no install or runtime policy was changed.
 
 ## Verification ledger
 
@@ -43,6 +45,7 @@
 - Batch 10 after change: the same focused tests passed (17/17), `npm run check --prefix packages/redtrace-engine` passed, and `git diff --check` passed. Temporary symlinks were removed after validation.
 - Batch 11 baseline: role-system, activity-prompt, and native-runtime tests passed (23/23) before adding the cross-language role-matrix assertion. Temporary links supplied the worktree with ignored dependencies, DSH build output, and native binary.
 - Batch 11 after change: the same three test files passed (24/24), Engine type-check passed, and `git diff --check` passed. Temporary symlinks were removed after verification.
+- Batch 12: ownership-map and decision records only; source review corrected HTTP error-path, resource-scope, and C2 token-storage wording and added test/build tooling ownership. `git diff --check` passed. No runtime code or contract changed, so no build or tests were run.
 
 ## Scope limits
 
