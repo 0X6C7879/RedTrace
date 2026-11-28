@@ -11,7 +11,7 @@
 - [x] Make Worker role choices and timeout sections consume canonical mode roles from `/worker-config`.
 - [x] Trace remaining Rust mission-role strings, tool-domain schema consumers, and historical UI labels; preserve legacy/API semantics before consolidation.
 - [x] Guard DSH `MODE_ROLES` against Rust Native Mission acceptance/rejection behavior without introducing a generated cross-language schema.
-- [ ] Decide whether the repository's package-manager declaration or CI/lockfiles are authoritative before changing installation workflows.
+- [x] Confirm root/Engine npm lockfiles own their installation paths; delete the unused root pnpm declaration and keep the separately pinned DSH pnpm wrapper.
 - [x] Map Store persistence/migration/query seams and extract the pure audit projection without moving persistence invariants.
 - [ ] Revisit Store mutation/query seams only with focused behavior tests and an explicit transaction ownership plan.
 - [x] Measure Finding Fact hydration and preserve the canonical `node()` contract: 1/10/100/500 references measured roughly 0.02/0.1/1/4–5 ms locally; defer batching without evidence that it dominates real callers. Do not duplicate decoding rules, cache full graphs, or silently skip missing/deleted references.
