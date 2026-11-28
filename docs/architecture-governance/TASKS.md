@@ -2,6 +2,8 @@
 
 ## Next
 
+- [ ] Reuse the Project rows already loaded for `/projects` in `legacySummary()` instead of rereading each ID; preserve canonical metadata/count queries and verify populated list responses.
+
 - [x] Delete the unused tool-registration helpers and discarded pre-setup `graphTools()` construction; keep the live registration path and reuse one mode read for descriptions.
 - [x] Inventory direct Engine → DSH TypeScript imports; classify and guard the current two-module source allowlist (`roles.ts`, `tool-domains.ts`).
 - [x] Trace the principal DSH-to-Engine plugin, host lifecycle, native loading and dependency-resolution paths; keep the all-generated/dynamic graph explicitly out of scope until fully traced.
@@ -48,6 +50,8 @@
 - [x] Replace claim's full Run-history scan with the existing Step/status/limit query after measuring its local caller cost; preserve unsettled execution and Graph-scope semantics.
 
 ## Completed
+
+- [x] Return project mutation metadata through `legacyProjectInfo()` and reuse native mutation results; remove discarded full-graph/Run-history projection from title, status and reopen responses.
 
 - [x] Migrate Mission isolation settings to the canonical versioned Step PATCH, select native replacements, disable claimed bootstrap edits, and delete the sole legacy execution-profile route.
 
