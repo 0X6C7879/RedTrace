@@ -190,3 +190,7 @@ The project list likewise passes each authoritative `Store.projects()` row into 
 ## Conversation query ownership (Batch64)
 
 Conversation polling returns audit/events, cursors, usage, planning state and scoped mailbox messages. Its UI reads Worker display data from the existing workbench/history state; the unread conversation `workers` payload is deleted. Mailbox membership needs only eligible Run IDs scoped by Project and optional Graph/Run, followed by filtering the existing latest-500 project message window. Worker labels, assignment/evidence projection and history paging remain owned by `readWorkerInstances()` and the real roster/workbench consumers. A selected Run is read once after Graph validation and reused for ownership and Step-event filtering within the synchronous handler.
+
+## Manual Step creation (Batch65)
+
+Manual HTTP creation uses `POST /v2/projects/:project/steps` and native `sourceIds`/`executionProfile`; Store owns Step creation and Scheduler owns execution claims. The unused legacy `POST /projects/:project/intents` route and its implicit claim/bootstrap creation conventions are deleted. The separately consumed Intent conclude route retains its atomic claim/evidence/finish transaction and legacy representation. Legacy list/detail/export projections also retain actual consumers; deleting creation does not transfer or remove their responsibilities.

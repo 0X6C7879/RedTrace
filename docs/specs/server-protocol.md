@@ -1,8 +1,8 @@
-> 2026-11-13：创建 Project 必须提交 mode=benchmark|general。Benchmark FGS 读写接口须携带 graphId 查询参数，Commander 日志与生命周期须携带 projectId。当前接口详见 [Project Commander 升级说明](../project-commander-20261113/GUIDE.md)，下文旧字段只代表兼容 API，不代表独立 Reason 执行路径。
+> 2026-11-13：创建 Project 必须提交 mode=benchmark|general。Benchmark FGS 读写接口须携带 graphId 查询参数，Commander 日志与生命周期须携带 projectId。当前接口详见 [Project Commander 升级说明](../project-commander-20261113/GUIDE.md)，下文旧字段属于历史协议，不代表现行 API 或独立 Reason 执行路径。
 
 # RedTrace 协作探索协议
 
-> 历史协议：本文的旧 Worker claim / heartbeat / release 生命周期已退役，不能作为当前 API 契约。当前任务由进程内 Scheduler 调度；手动界面保留声明 Step、取消/重试和带 expectedVersion / 引用校验的证据管理。当前架构见 [调度设计](dispatcher-design.md)。
+> 历史协议：本文的旧 Intent 创建与 Worker claim / heartbeat / release 生命周期已退役，不能作为当前 API 契约。当前任务由进程内 Scheduler 调度；手动界面保留声明 Step、取消/重试和带 expectedVersion / 引用校验的证据管理。当前架构见 [调度设计](dispatcher-design.md)。
 
 ---
 
@@ -470,37 +470,11 @@ Body：
 
 ### Intents
 
-#### POST /projects/{project_id}/intents
+#### 旧 POST /projects/{project_id}/intents（已删除）
 
-从某个 Fact 出发声明探索意图，产生一条尚无结论的 Intent。可选择只声明，或声明并同时认领。Intent 属于探索写操作，仅 `active` 项目允许；`stopped` 或 `completed` 返回 403。
+该创建入口已退役，不提供兼容转发；旧 `worker=creator` 隐式认领和 `dispatcher.bootstrap` 特殊创建约定一并移除。
 
-Body：
-
-```json
-{
-  "from": ["f001"],
-  "description": "http 服务探测与目录扫描",
-  "creator": "agent-A",
-  "worker": null
-}
-```
-
-`from` 为数组，至少包含一个 Fact id。`worker` 可为 `null` 或等于 `creator`；`null` 表示只声明不认领，等于 `creator` 表示声明并立即认领。多个 Fact 共同驱动同一次探索时，全部列入 `from`，完整保留因果关系。例如：
-
-`from` 不能包含 `goal`。
-
-服务端不校验 `description` 的业务语义，因此像 `description = "bootstrap"` 这样的保留 intent 也只是普通 Intent。是否把它解释为“项目最初阶段的直接推进尝试”，由消费者自己约定。
-
-```json
-{
-  "from": ["f002", "f004"],
-  "description": "用 f004 获取的凭据登录 f002 发现的后台",
-  "creator": "agent-A",
-  "worker": "agent-A"
-}
-```
-
-响应：新创建的 Intent 对象。
+手动声明任务使用 `POST /v2/projects/{project_id}/steps`，提交 `description`、`sourceIds`（替代 `from`）和可选 `creator`、`executionProfile`（替代 `execution_profile`），返回原生 Step。Benchmark Project 须携带 `graphId`。执行认领由现有 Scheduler 生命周期负责；创建只声明 Step，不会根据 `worker` 字段认领执行。仍有实际调用方的 `/intents/{intent_id}/conclude` 保留其原子完成契约。
 
 ---
 
@@ -760,7 +734,9 @@ intents:
 
 ---
 
-## 消费者典型使用流程
+## 历史消费者典型使用流程（不可执行）
+
+以下旧流程含已删除的 Intent 创建和 Worker 生命周期接口，仅保留设计历史；当前创建入口与字段见上文原生 Step 说明。
 
 ```
 1. 读取结构化项目数据

@@ -5,7 +5,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { Configuration, serveEngine } from '../src/index.ts'
 
-test('HTTP graph compatibility and atomic conclude survive reopening the database', async () => {
+test('native Step creation and atomic conclude survive reopening the database', async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'redtrace-api-'))
   let engine = await serveEngine({ root, port: 0, autoStart: false })
   const request = async (pathname: string, method = 'GET', body?: unknown) => {
@@ -17,7 +17,8 @@ test('HTTP graph compatibility and atomic conclude survive reopening the databas
     assert.equal((await request('/projects', 'POST', {mode:'general', title: '' })).status, 422)
     const created = await request('/projects', 'POST', {mode:'general', title: 'Test', origin: 'Input', goal: 'Verified result' })
     assert.equal(created.status, 201); const id = created.data.project.id, base = `/projects/${id}`
-    const step = await request(`${base}/intents`, 'POST', { from: ['origin'], description: 'Check input', creator: 'human' })
+    assert.equal((await request(`${base}/intents`, 'POST', { from: ['origin'], description: 'Retired creation', creator: 'human' })).status, 404)
+    const step = await request(`/v2${base}/steps`, 'POST', { sourceIds: ['origin'], description: 'Check input', creator: 'human' })
     assert.equal(step.status, 201)
     engine.store.claim(id, 'execute', { name: 'w1', backend: 'dsh' }, step.data.id)
     assert.equal((await request(`${base}/intents/${step.data.id}/conclude`, 'POST', { worker: 'w2', description: 'Invalid owner' })).status, 409)

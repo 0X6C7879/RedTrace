@@ -104,15 +104,6 @@ export function graphRoutes(router: Router, store: Store, planningTodos?: (proje
   router.add('POST', '/v2/projects/:project/findings/:node/report', c => view(c).requestFindingReport(p(c), c.params.node))
   router.add('POST', '/v2/projects/:project/observations', async c => { const b = await body(c.req, Type.Object({ content: text, creator: Type.Optional(text), stepId: Type.Optional(text) })); send(c.res, view(c).addInput(p(c), 'observation', b.content, b.creator, b.stepId), 201) })
   router.add('GET', '/v2/projects/:project/events', c => view(c).events(p(c), queryNumber(c.url, 'after', 0), queryNumber(c.url, 'limit', 100, 1, 500)))
-  router.add('POST', '/projects/:project/intents', async c => {
-    const b = await body(c.req, Type.Object({ from: refs, description: text, creator: text, worker: Type.Optional(Type.Union([text, Type.Null()])), execution_profile: Type.Optional(profile), max_active_intents: Type.Optional(Type.Union([Type.Integer({ minimum: 1 }), Type.Null()])) }))
-    requireActive(p(c))
-    if (b.from.includes('goal')) throw new HttpError(400, 'goal cannot be used in from')
-    if (b.worker && b.worker !== b.creator) throw new HttpError(400, 'worker must be null or equal to creator')
-    const bootstrap = b.creator === 'dispatcher.bootstrap' && b.description === 'bootstrap' && b.from.length === 1 && b.from[0] === 'origin'
-    const result = view(c).transaction(() => { const s = view(c).addStep(p(c), { description: b.description, sourceIds: b.from, creator: b.creator, executionProfile: b.execution_profile, bootstrap }); if (b.worker) view(c).claim(p(c), 'execute', { name: b.worker, backend: 'dsh' }, s.id); return intent(p(c), s.id) })
-    send(c.res, result, 201)
-  })
   router.add('POST', '/projects/:project/intents/:node/conclude', async c => {
     const b = await body(c.req, Type.Object({ worker: text, description: text, complete_description: Type.Optional(Type.Union([text, Type.Null()])) })); requireActive(p(c))
     return view(c).transaction(() => {
