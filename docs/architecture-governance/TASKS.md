@@ -7,7 +7,8 @@
 - [x] Guard the confirmed Engine rule that implementation modules do not import the package composition root.
 - [ ] Revisit broader Engine↔DSH enforcement only after the runtime integration contract is fully mapped.
 - [x] Make Worker role choices and timeout sections consume canonical mode roles from `/worker-config`.
-- [ ] Trace remaining Rust mission-role strings, tool-domain schema consumers, and historical UI labels; preserve legacy/API semantics before consolidation.
+- [x] Trace remaining Rust mission-role strings, tool-domain schema consumers, and historical UI labels; preserve legacy/API semantics before consolidation.
+- [x] Guard DSH `MODE_ROLES` against Rust Native Mission acceptance/rejection behavior without introducing a generated cross-language schema.
 - [ ] Decide whether the repository's package-manager declaration or CI/lockfiles are authoritative before changing installation workflows.
 - [ ] Centralize or mechanically verify Node support range across manifests and launcher checks before changing any runtime guard.
 - [x] Map Store persistence/migration/query seams and extract the pure audit projection without moving persistence invariants.

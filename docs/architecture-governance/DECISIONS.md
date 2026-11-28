@@ -76,3 +76,10 @@
 - **Context:** Configuration writes, Worker-shell environment forwarding, knowledge lookup environment, console redaction, provider-call retry (`models.ts`/LLM polling, `compat/llm.mjs` failover/retention, and DSH's vendored retry), and Engine task recovery have related names but different owners and lifecycle/security semantics.
 - **Decision:** Keep `Configuration`, `applyCommonEnv()`, the distinct Engine environment builders, console redaction, the provider retry/failover layers, and `model-recovery.ts` as separate authorities. Document their seams instead of introducing a cross-language helper or merged retry policy without a demonstrated duplicate behavior.
 - **Consequences:** Existing security and retry semantics remain unchanged; future changes have explicit owners and must preserve the boundary-specific contracts.
+
+## ADR 0012 — Keep Rust role validation and test it against DSH roles
+
+- **Status:** accepted
+- **Context:** DSH TypeScript owns `MODE_ROLES`, while the Rust N-API Mission entry point repeats mode/role acceptance to validate direct native inputs. Historical role strings also remain in persisted-data migration and reporting.
+- **Decision:** Preserve Native boundary validation and historical role semantics. Add a behavior test that feeds the current DSH role matrix to the real Native Mission entry point and verifies both accepted combinations and invalid/retired role rejection.
+- **Consequences:** No generated cross-language schema is added, and existing valid/invalid runtime behavior is unchanged. A DSH role change that is not reflected in Rust now fails a focused contract test.

@@ -2,14 +2,27 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { domainTools, rewriteToolNames, actionParameters } from '../../redtrace-dsh/src/tool-domains.ts'
+import { MODE_ROLES } from '../../redtrace-dsh/src/roles.ts'
 import { providerProfiles } from '../src/models.ts'
 import { Store } from '../src/store.ts'
 import { graphUpdate } from '../src/runner.ts'
 
 const native = createRequire(import.meta.url)('../src/native/redtrace_native.node') as {
+  legionMission: (role: string, mode: string, planning: boolean, platform: string, assets: string[]) => string
   NativeGraphNotice: new (cursor: number, step: string | null, critical: boolean, stopped: boolean, version: number, bound: number, hasStep: boolean, seq: number) => {ingest(events: unknown[]): number; finish(cursor?: number): string}
 }
+const missionAssets = ['sapper-fact-layers','benchmark-commander','general-planner','reporter'].map(name => readFileSync(new URL(`../prompts/${name}.md`, import.meta.url), 'utf8'))
+
+test('native Mission accepts the DSH mode-role contract and rejects legacy roles', () => {
+  for (const [mode, roles] of Object.entries(MODE_ROLES)) {
+    for (const role of roles) assert.ok(native.legionMission(role, mode, true, process.platform, missionAssets))
+    for (const role of ['commander','general','soldier','planner','worker','reporter','scout'].filter(role => !(roles as readonly string[]).includes(role))) {
+      assert.throws(() => native.legionMission(role, mode, true, process.platform, missionAssets), new RegExp(`Invalid ${mode} role`))
+    }
+  }
+})
 
 test('domain schemas keep mutable branches and original action references isolated across registrations', async () => {
   const calls: unknown[] = []
