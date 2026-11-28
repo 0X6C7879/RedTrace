@@ -2,7 +2,8 @@
 
 ## Next
 
-- [ ] Retire the unused legacy Intent creation route; migrate its remaining test fixtures to native Step creation and mark the historical protocol. Preserve the distinct conclude transaction.
+- [ ] Migrate Project creation UI/fixtures to native POST/bootstrap and delete old Project POST plus its create-only snake-case alias; retain separately used reads and lifecycle endpoints.
+- [x] Retire the unused legacy Intent creation route; migrate its remaining test fixtures to native Step creation and mark the historical protocol. Preserve the distinct conclude transaction.
 - [x] Delete unread conversation Worker hydration/payload and reuse the selected Run for event filtering; preserve mailbox scope/window and actual roster/history contracts.
 - [x] Reuse the Project rows already loaded for `/projects` in `legacySummary()` instead of rereading each ID; preserve canonical metadata/count queries and verify populated list responses.
 
