@@ -11,7 +11,6 @@
 - [x] Trace remaining Rust mission-role strings, tool-domain schema consumers, and historical UI labels; preserve legacy/API semantics before consolidation.
 - [x] Guard DSH `MODE_ROLES` against Rust Native Mission acceptance/rejection behavior without introducing a generated cross-language schema.
 - [ ] Decide whether the repository's package-manager declaration or CI/lockfiles are authoritative before changing installation workflows.
-- [ ] Centralize or mechanically verify Node support range across manifests and launcher checks before changing any runtime guard.
 - [x] Map Store persistence/migration/query seams and extract the pure audit projection without moving persistence invariants.
 - [ ] Revisit Store mutation/query seams only with focused behavior tests and an explicit transaction ownership plan.
 - [x] Inspect DSH plugin lifecycle/catalog and Engine operation/action contracts for demonstrated duplicate logic and ownership boundaries.
@@ -30,6 +29,7 @@
 - [x] Cover the audit-delete project boundary and `_global` exception in the existing HTTP contract test.
 - [x] Share provider retryable failure codes across model profiles and compatibility-layer error handling without merging provider failover or task recovery policies.
 - [x] Remove per-queued-candidate SQLite lookups used only to discover active operation resource IDs; preserve the existing same-resource serialization contract.
+- [x] Mechanically verify the Node support range across package manifests, lockfiles, JavaScript guards, and launcher paths before changing runtime checks; Windows CMD rejection cases remain without a dedicated isolated test.
 
 ## Completed
 
