@@ -24,7 +24,7 @@
 
 export type {
   Agent, AgentHandle, CordisFiber, ExecutionProfile, Json, LlmService,
-  MessageFactory, ReasoningPolicy, RuntimeConfig, RuntimeContext, RuntimeOptions, RuntimeSnapshot,
+  ReasoningPolicy, RuntimeConfig, RuntimeContext, RuntimeOptions, RuntimeSnapshot,
   RuntimeTask, ScopedContext, SessionEvent, TaskLimits, TaskType, TaskUsage, WorkerRoute, WorkerSpec,
 } from './types.js'
 export { activateAgent, resolveReasoningEffort } from './agent.js'

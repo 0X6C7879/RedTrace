@@ -179,9 +179,3 @@ export interface SessionEvent {
   type: string
   data?: Record<string, unknown>
 }
-
-/** Message helpers from the DSH llm/session core packages. */
-export interface MessageFactory {
-  createUserMessage(value: Record<string, unknown>): unknown
-  SessionId(value: string): unknown
-}
