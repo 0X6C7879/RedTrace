@@ -79,6 +79,8 @@
 
 52. **Completed — extend runtime paths with finite session expansion and the root matrix.** Confirm the four spill/reverse/webshell/c2 source/generated pairs and distinguish actual TASK_PLUGINS module loads from fixed-role display labels. Document launcher/runtime/source root selection, arbitrary repository-local user modules, and the unverified mixed-root singleton boundary. Correct the obsolete statement that this worktree has no generated DSH lib. This source/build-output inventory adds no runtime guard or deployment configuration.
 
+53. **Completed — delete the retired notification epoch.** Remove `RuntimeTask.notificationEpoch`, its only `executeDsh()` initializer, and the now-unused crypto import. No source reader, persisted field, or whole-task serializer consumes this state. Native inbox message IDs and the existing delivered/pending Graph cursors remain the notification owners; no replacement state or compatibility path was added.
+
 ## Verification ledger
 
 - Baseline Engine type check passed in the primary checkout. In the isolated worktree, the first check could not find `tsc`; after linking the already-installed local dependency directories and DSH build output into the disposable worktree, the unchanged baseline check passed.
@@ -153,6 +155,8 @@
 - Batch 45: Real Cordis + imported temporary ESM modules reproduced default object/function activation failures at BASELINE, normal running add/start/boot at MODIFIED, and the original failures at ROLLBACK. Named apply with a non-plugin default remained running in all states; invalid shapes retained the exact PluginError. Modified activation/disposal effects completed three cycles per module. A focused regression added to the existing plugins test file failed against baseline compiled output and the modified file passed 35/35. DSH baseline/modified/restored external TypeScript compilation, patch reconstruction, source/test rollback hashes, and independent review passed. The first smoke read a pending state too early; its exit-1 assertion was retained and corrected with the existing event-loop settling step before the matched three-state run. Preexisting generated worktree lib stayed byte-identical; no native builder, runtime control, or model call was used.
 
 - Batch 46: Read-only source/build-output checks verified the four finite session pairs and the launcher/loader/PluginManager/state/taskFor consumer chain. Independent review corrected two stale statements about catalog metadata and generated lib, then passed the revised boundary map and diff check. The separate finite text inventory includes 70 unique references and 56 vendor package build declarations; those counts include metadata and are not the complete executable dependency graph. Missing vendor boot output and unexecuted mixed-root sessions remain explicit limits. Documentation-only change; no unrelated suite or build was rerun.
+
+- Batch 47: Existing `step-listener.test.ts` passed 2/2 at BASELINE, MODIFIED and on an external restored copy loaded by the same command. The tests cover transaction coalescing, rollback silence, Project-scoped subscriptions, and indexed incremental Step scans; they do not cover native inbox merging or full Agent activation. DSH `tsc --noEmit`, Cordis syntax, patch reconstruction and restored original hashes passed. Source/caller review confirms the epoch has no reader; no permanent test, runtime mechanism, model input, or measured speedup was introduced.
 
 ## Scope limits
 
