@@ -13,6 +13,7 @@
 - [ ] Decide whether the repository's package-manager declaration or CI/lockfiles are authoritative before changing installation workflows.
 - [x] Map Store persistence/migration/query seams and extract the pure audit projection without moving persistence invariants.
 - [ ] Revisit Store mutation/query seams only with focused behavior tests and an explicit transaction ownership plan.
+- [ ] Revisit Finding Fact and planner-message N+1 reads only with measured caller cost; do not duplicate `node()` decoding rules or add malformed-ID compatibility paths to justify batching.
 - [x] Inspect DSH plugin lifecycle/catalog and Engine operation/action contracts for demonstrated duplicate logic and ownership boundaries.
 - [x] Reuse the canonical `Operations.terminalTasks` in capability dispatch instead of maintaining a second status list.
 - [x] Confirm and correct the `resource_register` tool description's omission of `host` and `entry`; the canonical schema already accepts both kinds.
@@ -38,3 +39,4 @@
 - [x] Reuse one `Configuration.read()` result for Worker probe revision checks and probe construction; remove the redundant read and clone while preserving stale-revision 409 behavior.
 - [x] Delegate `build-dsh.sh` host compilation to the canonical `build:lib:host` script through the existing `dsh-pnpm.mjs`; keep split DSH roots and the later source-root compile unchanged.
 - [x] Delete the unused `Store` re-export of `conversationAuditEvents`; all callers import the canonical projection module directly.
+- [x] Reuse the already-parsed prior node for `saveNode()` version assignment instead of parsing the same persisted JSON twice.
