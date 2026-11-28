@@ -55,6 +55,8 @@
 
 40. **Completed — delete ignored historical Run inputs from project projections.** `legacyProjectInfo()` now accepts only the Project it renders. Remove `legacyProject()`'s unused active-decide scan and `legacySummary()`'s per-Project running-Run query. Keep the detail view's latest-Run mapping for Intent heartbeat fields and retain the existing API response shape. No replacement abstraction, compatibility branch, or runtime control was added.
 
+41. **Completed — remove the LLM adapter's dynamic self-load.** `probeModel()` registers the current module's `name`, `inject`, and `apply` directly through Cordis instead of loading itself again through the source-root loader. This fixes probes when project resources and runtime code live at different roots, and keeps the same isolated child fiber, provider selection, credential generation, and disposal. Vendor plugin mounts remain at their owning loader boundary.
+
 ## Verification ledger
 
 - Baseline Engine type check passed in the primary checkout. In the isolated worktree, the first check could not find `tsc`; after linking the already-installed local dependency directories and DSH build output into the disposable worktree, the unchanged baseline check passed.
@@ -105,6 +107,8 @@
 - Batch 32: The same six existing Engine test files passed 32/32 at BASELINE, MODIFIED and ROLLBACK. Engine type-check passed; Cordis and the migrated autonomy fixture passed `node --check`; repository search found no old `criticalNotice`, decide-only launch branch, empty-channel launch call, or activity-string call. A separate candidate copy was restored from the 13 baseline files, verified against the `64e1a21` tree with `git diff --exit-code`, then passed the same test command 32/32. The first caller-scan wrapper used zsh's read-only `status` variable (exit 1); using `rc` produced `NO_STALE_CALLS`. Removing the verified scratch worktree succeeded, but a subsequent command in its now-deleted cwd returned 128; a separate check from the active worktree confirmed it was removed. No new tests, model context, runtime control, Benchmark, or performance claim.
 
 - Batch 34: Existing `audit-optimization.test.ts` passed 14/14 before and after deleting the unused projection parameter and Run reads; Engine type-check passed. A real Store smoke with five Step states retained identical BASELINE/MODIFIED/ROLLBACK project counts, Intent states, and heartbeat fields; executing rollback on a separate candidate copy restored the original `legacy.ts` SHA-256. An initial external fixture attempted to update the generated `status` column and failed; changing only its persisted JSON input corrected the fixture. No permanent test, LLM input, build, Benchmark, or measured speedup claim.
+
+- Batch 35: With `REDTRACE_SOURCE_ROOT` set to an external resources-only directory and `REDTRACE_DSH_ROOT` set to the existing built runtime, the unchanged `llm-native` and `llm-polling` suites reproduced two missing-self-module failures (8 pass, 2 fail). After direct Cordis registration, the same command and inputs passed 10/10, including all three protocols, selected-endpoint failure, isolation/disposal, and concurrent calls. An external candidate copy was rolled back to the original adapter hash and reproduced the same two failures. Adapter syntax check passed; no permanent test or additional runtime mechanism was introduced. No real provider or Benchmark was used.
 
 ## Scope limits
 

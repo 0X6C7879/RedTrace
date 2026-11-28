@@ -114,11 +114,11 @@ export async function probeModel(ctx, configuration, config, worker, signal) {
   const saved = configuration.read()
   const fiber = ctx.isolate('llm').plugin(async scoped => {
     await mount(scoped, 'vendor/deepseek-harness/packages/llm/llm/lib/index.js')
-    await mount(scoped, 'packages/redtrace-engine/compat/llm.mjs', {
+    await scoped.plugin({ name, inject, apply }, {
       // Connection tests must exercise the selected endpoint, never a healthy sibling.
       providers: { [worker.provider]: providerProfiles(config).providers[worker.provider] },
       credentialSource: { root: configuration.root, filename: configuration.filename, revision: saved.revision },
-    })
+    }).await()
     llm = scoped.get('llm')
   })
   try {
