@@ -85,6 +85,8 @@
 
 55. **Completed — remove the unread native message-helper projection.** Delete Domain's two repeated LLM/Session imports and `shared.messages` assignment, the State field/import/comment, and the unused `MessageFactory` interface/type export. Host and Core already load the same native module URLs and Core owns service registration. Native helpers retain their original owner; no replacement factory or compatibility alias remains. Runtime options, path validation, MCP ownership and HTTP snapshots are unchanged.
 
+56. **Completed — remove unread startup configuration and its obsolete prerequisites.** Delete `RedTraceState.config`, `RuntimeOptions`, unused RuntimeConfig fields and Domain's five required-path checks. Domain accepts only MCP configuration; Host keeps real Engine/server and session/skills path consumers. Migrate all fixtures and correct plugin ownership descriptions. No startup-config alias, compatibility adapter or replacement validation remains.
+
 ## Verification ledger
 
 - Baseline Engine type check passed in the primary checkout. In the isolated worktree, the first check could not find `tsc`; after linking the already-installed local dependency directories and DSH build output into the disposable worktree, the unchanged baseline check passed.
@@ -169,3 +171,5 @@
 ## Scope limits
 
 The runtime map is source-backed but still not proof of a complete runtime dependency graph. Computed plugin paths and supported launcher/source/code root combinations need targeted confirmation before path/build consolidation. UI semantics, persisted data, and external API contracts still require behavior-specific review before larger migrations.
+
+- Batch 50: Existing plugin/MCP tests passed 37/37 before and after; the actual Domain MCP test now supplies only MCP configuration and retains its assertions. The same Host collaboration and same-Session resume tests passed 2/2 after modification and on externally restored source; the accepted preceding same-source result supplies the baseline. A real Cordis boundary smoke with `{mcpConfigs:[]}` changed from `server is required` to a running Domain with empty MCP status, and rollback restored the original error. Engine type-check, external modified/restored DSH compilation, 23-file restored emit identity, syntax, caller scan, patch reconstruction and eight restored source hashes passed. Independent static review confirmed the sessionRoot checks at actual consumers and HTTP RuntimeSnapshot remain intact. No new permanent test, runtime control, model context or measured Agent/Benchmark speedup.

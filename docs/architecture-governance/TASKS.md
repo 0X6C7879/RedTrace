@@ -64,3 +64,5 @@
 - [x] Delete the unread `RuntimeTask.notificationEpoch`, its per-activation UUID and the unused crypto import; keep native inbox IDs and persisted Graph cursors as the active notification state.
 - [x] Remove unused RuntimeTask declarations and lifecycle copies; keep completion/conclude/handle/cancellation at executeDsh local owners, delete the unused Legion task parameter, and migrate all committed fixtures.
 - [x] Delete the unused shared native message factory projection and MessageFactory type/export; keep helpers and service registration at native Core/Host owners.
+
+- [x] Delete unread startup configuration storage, RuntimeOptions, dead RuntimeConfig declarations and Domain prerequisites; keep required paths at real consumers and migrate all fixtures.

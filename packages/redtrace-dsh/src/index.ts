@@ -17,14 +17,14 @@
  *   repeat-reminder / lsp
  *                      session-scoped DSH native capability stacks the
  *                      execution toolchain mounts per Execute agent
- * - redtrace-domain    engine API bridge + hot-reload + MCP
+ * - redtrace-domain    shared runtime state + MCP lifecycle
  * - redtrace-scheduler FGS engine dispatch lifecycle
  * @module redtrace-dsh
  */
 
 export type {
   Agent, AgentHandle, CordisFiber, ExecutionProfile, Json, LlmService,
-  ReasoningPolicy, RuntimeConfig, RuntimeContext, RuntimeOptions, RuntimeSnapshot,
+  ReasoningPolicy, RuntimeConfig, RuntimeContext, RuntimeSnapshot,
   RuntimeTask, ScopedContext, SessionEvent, TaskLimits, TaskType, TaskUsage, WorkerRoute, WorkerSpec,
 } from './types.js'
 export { activateAgent, resolveReasoningEffort } from './agent.js'

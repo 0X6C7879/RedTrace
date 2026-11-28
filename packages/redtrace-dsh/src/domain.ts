@@ -1,10 +1,9 @@
 /**
- * RedTrace Domain plugin: the bridge between the Cordis runtime and the
- * RedTrace Node engine. Owns the shared runtime state and mounts MCP clients.
+ * RedTrace Domain plugin: owns the shared runtime state and mounts MCP clients.
  * @module redtrace-domain
  */
 
-import type { CordisFiber, Json, RuntimeConfig, RuntimeContext, RuntimeOptions } from './types.js'
+import type { CordisFiber, Json, RuntimeContext } from './types.js'
 import { load, mount } from './loader.js'
 import { initState, disposeState } from './state.js'
 
@@ -47,11 +46,8 @@ export function applyCommonEnv(
   env.DSH_FORWARD_ENV = [...names].sort().join(',')
 }
 
-export async function apply(ctx: RuntimeContext, config: RuntimeConfig = {}): Promise<void> {
-  for (const key of ['server', 'root', 'sessionRoot', 'skillsDir', 'workspacesDir'] as const) {
-    if (typeof config[key] !== 'string' || config[key]?.trim() === '') throw new Error(`redtrace runtime: ${key} is required`)
-  }
-  const shared = initState(config as RuntimeOptions)
+export async function apply(ctx: RuntimeContext, config: { mcpConfigs?: Record<string, Json>[] } = {}): Promise<void> {
+  const shared = initState()
   const mcpFibers: CordisFiber[] = []
   let serverNames = (config.mcpConfigs ?? []).map(mcp => String(mcp.serverName))
   const { connectionStatusOf } = await load(MCP_CLIENT)

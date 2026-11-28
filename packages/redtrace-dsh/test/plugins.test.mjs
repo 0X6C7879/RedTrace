@@ -55,11 +55,7 @@ function makeManager(root, manifestPath, loadModule) {
   const ctx = fakeContext()
   const config = {
     runtime: true,
-    server: 'http://127.0.0.1:9',
-    root,
     sessionRoot: root,
-    skillsDir: root,
-    workspacesDir: root,
     pluginsManifest: manifestPath,
   }
   return { ctx, config, manager: new PluginManager(ctx, config, root, loadModule) }
@@ -223,9 +219,7 @@ test('boot honors the manifest: disabled plugins stay unmounted', async (t) => {
     enabled: ['redtrace-shell', 'redtrace-remote-terminal'],
   }))
 
-  initState({
-    server: 'http://127.0.0.1:9', root, sessionRoot: root, skillsDir: root, workspacesDir: root,
-  })
+  initState()
   t.after(() => disposeState())
   const { ctx, manager } = makeManager(root, manifestPath, async () => ({}))
 
@@ -273,7 +267,7 @@ test('stop and start toggle fibers live and persist across restarts', async (t) 
 test('plugin stop waits for running session refresh', async (t) => {
   const root = scratch('session-refresh')
   t.after(() => rmSync(root, { recursive: true, force: true }))
-  initState({ server: 'http://127.0.0.1:9', root, sessionRoot: root, skillsDir: root, workspacesDir: root })
+  initState()
   t.after(() => disposeState())
   const ctx = fakeContext(), config = { sessionRoot: root, pluginsManifest: path.join(root, 'plugins.json') }
   let block = false, release, entered

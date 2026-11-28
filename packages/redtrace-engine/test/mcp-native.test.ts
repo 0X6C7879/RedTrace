@@ -36,7 +36,7 @@ test('console MCP status observes native Fiber state and a real disable unregist
   const {Context}=await load('vendor/deepseek-harness/vendor/cordis/lib/index.js'),ctx=new Context()
   try{
     for(const module of ['vendor/deepseek-harness/packages/session/session-projection/lib/index.js','vendor/deepseek-harness/packages/subprocess/subprocess-local/lib/index.js','packages/redtrace-dsh/lib/core.js'])await mount(ctx,module)
-    const domain=await mount(ctx,'packages/redtrace-dsh/lib/domain.js',{server:'http://127.0.0.1',root,sessionRoot:root+'/sessions',skillsDir:root+'/skills',workspacesDir:root+'/workspaces',mcpConfigs:[{serverName:'console',transport:'stdio',command:process.execPath,args:[file],failOnStartupError:true}]})
+    const domain=await mount(ctx,'packages/redtrace-dsh/lib/domain.js',{mcpConfigs:[{serverName:'console',transport:'stdio',command:process.execPath,args:[file],failOnStartupError:true}]})
     const {state}=await load('packages/redtrace-dsh/lib/state.js')
     assert.equal(state().mcpStatuses()[0].state,'connected');assert.equal(state().mcpStatuses()[0].toolCount,1)
     assert.ok(ctx.get('tools').get('mcp__console__echo'))

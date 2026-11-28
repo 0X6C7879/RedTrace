@@ -29,29 +29,12 @@ export interface TaskLimits {
 
 export interface RuntimeConfig {
   runtime?: boolean
-  server?: string
-  root?: string
   sessionRoot?: string
-  skillsDir?: string
-  workspacesDir?: string
-  interval?: number
-  maxRunningProjects?: number
-  maxProjectWorkers?: number
-  tasks?: Partial<Record<TaskType, TaskLimits>>
   mcpConfigs?: Record<string, Json>[]
   /** Where the plugin manager persists its manifest; defaults next to settings.yaml. */
   pluginsManifest?: string
   /** The FGS engine scheduler handle, passed by the Node compatibility host. */
   engineScheduler?: { start(): void; close(): Promise<void> }
-}
-
-/** A validated launch config: the required paths and server are present. */
-export interface RuntimeOptions extends RuntimeConfig {
-  server: string
-  root: string
-  sessionRoot: string
-  skillsDir: string
-  workspacesDir: string
 }
 
 /** Hot-reloadable runtime config served by the RedTrace server at `/runtime/config`. */
