@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const baseline = process.argv.indexOf('--baseline')
-const revision = baseline < 0 ? undefined : process.argv[baseline + 1] ?? 'HEAD'
+const revision = baseline < 0 ? undefined : process.argv[baseline + 1] ?? '42d6b795'
 if (revision) {
   const sources = new Map(['store.ts', 'run-trace.ts'].map(name => {
     const relative = `packages/redtrace-engine/src/${name}`

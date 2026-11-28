@@ -109,6 +109,8 @@ External or LAN binding authentication remains a deployment/product decision. Th
 
 ## Test and build ownership
 
+- Runtime benchmark `--baseline` selects the frozen `42d6b795` inline-listener fixture by default; explicit revisions must meet that existing source-shape contract. The ordinary no-flag path imports current `recordRunEvent`. Agent/Graph benchmark defaults remain HEAD. This is a historical unit comparison, not a whole historical product checkout or real target acceptance; do not add another modern-handler adapter to the historical path.
+
 - Root `package.json` owns build/test orchestration (`dsh:install`, `dsh:build`, `dsh:test`); `packages/redtrace-engine/package.json` owns Engine type-check/test entry points and runs the native build as the test pre-hook; `packages/redtrace-dsh/package.json` owns the DSH test entry point. Tests and their fixtures are kept with their owning package.
 - `.github/workflows/dsh-mainline.yml` is the integration gate: it installs root and Engine dependencies with npm, installs the vendored DSH workspace through `scripts/dsh-pnpm.mjs`, builds, then runs Engine checks/tests, DSH tests, and launcher smoke checks across Windows/macOS/Linux and Node 24/26.
 - `scripts/build-native.mjs` fingerprints native sources and builds/checks the Engine addon. `scripts/update-dsh.mjs` and `scripts/check-dsh-runtime.mjs` own the vendored DSH update/compatibility workflow.
