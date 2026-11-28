@@ -13,16 +13,18 @@
 1. **Completed — remove an API type back-edge.** `config-api.ts` imported `ProbeModel` from the `index.ts` composition root, while `index.ts` imports `configRoutes`. The type is now owned and exported by `config-api.ts`; the package root re-exports it, preserving the public type name. No runtime behavior changes.
 2. **Completed — prevent composition-root back-edges.** `test/architecture.test.ts` checks static imports, re-exports, and dynamic imports in Engine source modules so the package `index.ts` remains an outward-facing composition root. This guard covers the demonstrated defect, not all package layering.
 3. **Completed — map and constrain direct Engine → DSH source dependencies.** Engine directly imports only the shared roles, tool-domain, and task-plugin modules; an AST test guards this allowlist. DSH-to-Engine host/plugin/native bridges are documented separately but not yet fully traced. See `BOUNDARIES.md`.
-4. **Source-of-truth review needed.** Role and tool vocabularies appear in TypeScript, the UI, and Rust. Some values may represent UI labels, native capability names, or legacy compatibility; compare semantics and persisted/API contracts before consolidating.
-5. **Toolchain decision needed.** Root `package.json` declares pnpm, while root CI and tracked lockfiles use npm. This is an operational policy choice, not a safe incidental refactor.
-6. **Complexity hotspots to inspect by ownership seam, not file length:** Engine `store.ts`, DSH `plugins.ts`, Engine `operations.ts` and `capability-verbs.ts`.
+4. **Completed — remove the Worker-role UI duplicate.** `/worker-config` now returns canonical `role_groups`; worker role choices and timeout sections in `static/index.html` derive their values from this field. Historical Planner/Worker/Reporter reporting remains intentionally distinct.
+5. **Remaining source-of-truth review.** Tool-domain catalog is owned by native `domain-catalog.json` and consumed by TypeScript; Rust mission-role vocabulary and historical UI labels still need semantic/contract review before any consolidation.
+6. **Toolchain decision needed.** Root `package.json` declares pnpm, while root CI and tracked lockfiles use npm. This is an operational policy choice, not a safe incidental refactor.
+7. **Complexity hotspots to inspect by ownership seam, not file length:** Engine `store.ts`, DSH `plugins.ts`, Engine `operations.ts` and `capability-verbs.ts`.
 
 ## Verification ledger
 
 - Baseline Engine type check passed in the primary checkout. In the isolated worktree, the first check could not find `tsc`; after linking the already-installed local dependency directories and DSH build output into the disposable worktree, the unchanged baseline check passed.
-- Batch 1: `npm run check --prefix packages/redtrace-engine` passed (`tsc --noEmit`); `git diff --check` passed. Runtime tests were not run because this change only relocates a type alias and preserves the public root export.
+- Batch 1: `npm run check --prefix packages/redtrace-engine` passed (`tsc --noEmit`); `node --test packages/redtrace-engine/test/config-api.test.ts` passed (2/2). The latter required temporary links to ignored local build outputs and installed dependencies in the worktree; those links were removed. `git diff --check` passed.
 - Batch 2: `npm run check --prefix packages/redtrace-engine` passed (`tsc --noEmit`); `node --test packages/redtrace-engine/test/architecture.test.ts` passed (1/1); `git diff --check` passed. The focused test was run directly rather than invoking the suite's native-build pretest.
 - Batch 3: `npm run check --prefix packages/redtrace-engine` passed (`tsc --noEmit`); `node --test packages/redtrace-engine/test/architecture.test.ts` passed (2/2); `git diff --check` passed. The enforcement covers literal module references in Engine `.ts` source, not dynamic paths stored as plugin data.
+- Batch 4: `npm run check --prefix packages/redtrace-engine` passed; the architecture and config API tests passed (4/4), including the `/worker-config` `role_groups` contract. Playwright at `http://127.0.0.1:63130` (1365×900) passed the LLM → 新增 Worker role-checkbox flow and the 设置 timeout-section flow; all three canonical roles appeared and were checked, with zero page errors. Screenshot: `/tmp/redtrace-worker-role-options.png`. The Engine-only fixture returned one unrelated `404 /__redtrace/plugins` because the DSH plugin host was not mounted; that path is registered by DSH. Browser plugin was unavailable, so Playwright was used. `git diff --check` passed.
 
 ## Scope limits
 

@@ -20,3 +20,10 @@
 - **Context:** Engine imports role semantics, tool-domain behavior, and task-plugin descriptors from DSH source. Those modules are used by both runtime sides and contain the current canonical definitions; copying them into Engine would create competing authorities. DSH also loads several Engine-owned capabilities through host plugin paths and native helpers.
 - **Decision:** Keep the three observed direct DSH source dependencies (`roles.ts`, `tool-domains.ts`, and `task-plugins.ts`) and guard the allowlist. Do not treat this as general permission for Engine to depend on DSH implementation modules. Document runtime path bridges separately and leave them unchanged until their resolution/lifecycle contracts are mapped.
 - **Consequences:** Engine code remains integrated with DSH and is not independently packaged. The guard prevents unreviewed direct-source imports, but does not prove the dynamic/runtime graph has no unwanted coupling.
+
+## ADR 0004 — Serve canonical role groups to worker configuration UI
+
+- **Status:** accepted
+- **Context:** Worker role checkboxes and task timeout sections in `static/index.html` repeated the fixed role list even though DSH `roles.ts` owns the mode groups. The tool-permission UI already receives the groups from `/console/tools`, but worker configuration reads a different endpoint.
+- **Decision:** Add the canonical `MODE_ROLES` as `role_groups` to the existing `/worker-config` snapshot and derive worker-role choices and task-timeout sections from that data. Keep historical role labels and reporting separate.
+- **Consequences:** A new fixed role appears in the worker UI from one source; the `/worker-config` response gains an additive field. No new endpoint or duplicate role list is introduced.

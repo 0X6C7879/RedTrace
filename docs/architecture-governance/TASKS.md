@@ -6,7 +6,8 @@
 - [ ] Trace DSH-to-Engine dynamic plugin paths, host lifecycle, native loading and dependency resolution end to end.
 - [x] Guard the confirmed Engine rule that implementation modules do not import the package composition root.
 - [ ] Revisit broader Engine↔DSH enforcement only after the runtime integration contract is fully mapped.
-- [ ] Trace role/tool vocabularies across TypeScript, `static/`, Rust, schemas, and persisted configuration; record canonical source per concept and preserve legacy/API semantics.
+- [x] Make Worker role choices and timeout sections consume canonical mode roles from `/worker-config`.
+- [ ] Trace remaining Rust mission-role strings, tool-domain schema consumers, and historical UI labels; preserve legacy/API semantics before consolidation.
 - [ ] Decide whether the repository's package-manager declaration or CI/lockfiles are authoritative before changing installation workflows.
 - [ ] Map Store persistence/migration/query seams and identify a cohesive extraction candidate with direct callers and behavior tests before splitting.
 - [ ] Inspect DSH plugin lifecycle/catalog and Engine operation/action contracts for demonstrated duplicate logic and ownership boundaries.

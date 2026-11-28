@@ -25,6 +25,13 @@ DSH resolves several host-owned capabilities through declared paths rather than 
 
 These bridges are real dependencies and currently make the package boundary host-integrated rather than independently publishable. Keep them intact until loader resolution, lifecycle, native build, and all callers are traced; a direct-import allowlist does not police these string-based paths.
 
+## UI state and role configuration
+
+- Persisted project/configuration state is owned by Engine APIs and `Store`/`Configuration`; the Alpine UI holds view selection, filters, selected items, and edit drafts. The confirmed browser-persistent preference is side-panel width (`static/index.html` `loadSidePanelWidth`/`saveSidePanelWidth`).
+- `GET /worker-config` serves `Configuration.snapshot()` and is consumed by `static/index.html` `loadWorkerConfig()` → `applyWorkerSnapshot()`. `GET /console/tools` separately supplies `roleGroups` to the tool-permission UI in `static/console.js`.
+- Worker role choices and task-timeout sections now derive from the configuration snapshot's `role_groups`, sourced from DSH `MODE_ROLES`; older Planner/Worker/Reporter labels remain historical display concepts, not configurable roles.
+- API wrappers in `static/index.html`, `static/capabilities.js`, `static/audit.js`, and `static/operations.js` target different route/error semantics. Do not merge them solely because they all issue HTTP requests.
+
 ## Not established yet
 
 - Whether each plugin path can be expressed through a smaller stable host interface without a new forwarding layer.
