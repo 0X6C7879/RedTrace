@@ -23,6 +23,7 @@
 - [ ] Consider a built-in plugin-path/build-output consistency check only after catalog display paths are separated from actual host and session mount paths.
 - [x] Extend architecture maps for tests and build tooling with source-backed ownership and known contracts.
 - [x] Map UI composition, token owners, scoped styles, and the shared danger-confirmation entry point; defer cascade changes without rendered evidence.
+- [x] Compare the Operations cascade in the browser and delete all overwritten dark/light/contrast token declarations; keep the eight consumed theme aliases as the sole mapping and remove the unused raised-surface alias.
 - [x] Delete the graph-request legacy fallback, old Intent canvas/Replay/timeline and native-to-legacy UI projection; migrate selection and Step actions to the native FGS response while retaining server exports.
 - [x] Remove the separate in-memory CommanderTodos implementation; schema inspection and snapshot tests use the existing SQLite authority.
 - [x] Remove test-only environment task/server fallback; family tools use the Host-owned live Session task index, and fixtures register real state.
