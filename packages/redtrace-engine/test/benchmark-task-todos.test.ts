@@ -130,22 +130,20 @@ test('Commander change event with finite question capacity does not throw Legion
 })
 
 
-test('running Agent registrations gain and lose planning tools as maintenance transfers; reports never mark Todos done', async t => {
+test('running Agent prompt follows planning ownership transfers; reports never mark Todos done', async t => {
   const f = fixture(t), first = f.add('soldier'), second = f.add('soldier')
   const a = f.tools(first), b = f.tools(second)
-  const { refreshTaskPlanningTools, mountActivityPrompt } = await import(new URL('../compat/cordis.mjs', import.meta.url).href)
-  const active = new Map<string, any>(), register = (tool: any) => { active.set(tool.name, tool); return () => active.delete(tool.name) }
-  const refresh = refreshTaskPlanningTools(f.store, second, () => legionTools(f.store, b.run.id, f.p.id, null, () => {}), register)
+  const { mountActivityPrompt } = await import(new URL('../compat/cordis.mjs', import.meta.url).href)
   let prompt!: () => string
   mountActivityPrompt({ systemPrompt: { section(section: any) { prompt = section.text } } }, f.store, b.run, second)
-  refresh(); assert(!active.has('TodoWrite')); assert.match(prompt(), /仅指定 Planner 维护 Todo/)
+  assert.match(prompt(), /仅指定 Planner 维护 Todo/)
   await a.tools.find(t => t.name === 'TodoWrite')!.execute('progress', { todos: progress })
   f.store.addFact(f.p.id, 'confirmed assigned result', { runId: a.run.id }); f.store.finishRun(a.run.id, 'succeeded')
-  refresh(); assert(active.has('TodoWrite')); assert.match(prompt(), /仅任务 Planner/)
+  assert.match(prompt(), /仅任务 Planner/)
   assert.deepEqual(f.todos(), progress, 'Step completion and reports never auto-complete Todo items')
-  const general = f.add('general'); refresh(); assert(!active.has('TodoWrite')); assert.match(prompt(), /仅指定 Planner 维护 Todo/)
+  const general = f.add('general'); assert.match(prompt(), /仅指定 Planner 维护 Todo/)
   assert.equal(launchContext(f.store, b.run.id).taskPlanner?.stepId, general.id)
-  f.store.savePlanner({...f.store.projectGraph(f.p.id,f.graph.id).planner!,status:'cancelled'}); refresh(); assert(!active.has('TodoWrite')); assert.deepEqual(f.todos(), progress)
+  f.store.savePlanner({...f.store.projectGraph(f.p.id,f.graph.id).planner!,status:'cancelled'}); assert.deepEqual(f.todos(), progress)
 })
 
 

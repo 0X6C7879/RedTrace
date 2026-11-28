@@ -2,7 +2,7 @@
 
 ## Next
 
-- [ ] Delete the unused tool-registration helpers and discarded pre-setup `graphTools()` construction; keep the live registration path and reuse one mode read for descriptions.
+- [x] Delete the unused tool-registration helpers and discarded pre-setup `graphTools()` construction; keep the live registration path and reuse one mode read for descriptions.
 - [ ] Delete Independent Reason's unreachable launch-context branches and unused string notice; retain current Planner contexts, Hint scoping, native graph notices, and historical Run records.
 - [x] Inventory direct Engine → DSH TypeScript imports; classify and guard the current two-module source allowlist (`roles.ts`, `tool-domains.ts`).
 - [x] Trace the principal DSH-to-Engine plugin, host lifecycle, native loading and dependency-resolution paths; keep the all-generated/dynamic graph explicitly out of scope until fully traced.

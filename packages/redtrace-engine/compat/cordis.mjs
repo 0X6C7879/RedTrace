@@ -15,7 +15,7 @@ import { mkdir, realpath } from 'node:fs/promises'
 import { watch, realpathSync } from 'node:fs'
 import { createEngine } from '../src/index.ts'
 import { createPlanGuard } from '../src/plan-guard.ts'
-import { TASK_PLANNING_TOOLS, taskTodoOwner, taskTodoPlanner } from '../src/legion-todos.ts'
+import { taskTodoOwner, taskTodoPlanner } from '../src/legion-todos.ts'
 import { legionTools } from '../src/legion-tools.ts'
 import { taskPlanningContext, efficiencyToolAvailable, graphTools, activityPrompt, activityLimits, graphUpdate, livePlan, launchContext, reportContext, runMock } from '../src/runner.ts'
 import { verbTools, verbToolAvailable, resourceTools } from '../src/capability-verbs.ts'
@@ -54,28 +54,6 @@ export { providerProfiles } from '../src/models.ts'
 
 export function mountActivityPrompt(scoped, store, run, step) {
   scoped.systemPrompt.section({ name: 'redtrace:fgs', order: 0, text: () => activityPrompt(run.activity, step, store.project(run.projectId).mode, !!step && taskTodoOwner(step,store)) })
-}
-
-export function refreshToolRegistrations(tools, enabled, register) {
-  const active = new Map()
-  return () => {
-    for (const t of tools) {
-      const live = enabled(t)
-      if (live && !active.has(t.name)) active.set(t.name, register(t))
-      if (!live && active.has(t.name)) { active.get(t.name)(); active.delete(t.name) }
-    }
-  }
-}
-
-export function refreshTaskPlanningTools(store, step, tools, register) {
-  let planningOwner, registrations = []
-  return () => {
-    const owner = taskTodoOwner(step, store)
-    if (owner === planningOwner) return
-    for (const dispose of registrations) dispose()
-    registrations = owner ? tools().filter(t => TASK_PLANNING_TOOLS.has(t.name)).map(register) : []
-    planningOwner = owner
-  }
 }
 
 const noticePrefix = '[RedTrace FGS] '
@@ -252,7 +230,6 @@ export async function apply(ctx, options) {
         if (pending) handle.agent.inbox.remove(pending.message.id)
       }
     }
-    const tools = graphTools(context, finishActivity)
     const model = config.providers[worker.provider].models.find(m => m.id === worker.model)
     const effort = await resolveReasoningEffort(ctx.get('llm'), { provider: worker.provider, model: worker.model, reasoning: model.reasoning ?? 'auto_max' })
     const checkpoint = store.run(run.id).checkpoint, resume = !!checkpoint?.sessionId
