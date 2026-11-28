@@ -12,30 +12,27 @@ export interface Todo {
 }
 
 export class CommanderTodos {
-  private readonly items = new Map<string, Todo[]>()
-  private readonly store?: Store
-  private readonly projectId?: string
-  constructor(store?: Store, projectId?: string) { this.store=store; this.projectId=projectId }
+  private readonly store: Store
+  private readonly projectId: string
+  constructor(store: Store, projectId: string) { this.store=store; this.projectId=projectId }
 
   list(graphId: string): Todo[] {
-    const row = this.store?.db.prepare('SELECT data FROM commander_todos WHERE project_id=? AND graph_id=?').get(this.projectId!, graphId)
-    return (row ? JSON.parse(String(row.data)) as Todo[] : this.items.get(graphId) ?? []).map(item => structuredClone(item))
+    const row = this.store.db.prepare('SELECT data FROM commander_todos WHERE project_id=? AND graph_id=?').get(this.projectId, graphId)
+    return row ? JSON.parse(String(row.data)) as Todo[] : []
   }
 
   initialize(graphId: string, content: string) {
     const todos: Todo[] = [{ content, status: 'pending' }]
-    if (this.store) this.store.db.prepare('INSERT OR IGNORE INTO commander_todos VALUES (?,?,?)').run(this.projectId!, graphId, JSON.stringify(todos))
-    else if (!this.items.has(graphId)) this.items.set(graphId, todos)
+    this.store.db.prepare('INSERT OR IGNORE INTO commander_todos VALUES (?,?,?)').run(this.projectId, graphId, JSON.stringify(todos))
   }
 
   replace(graphId: string, todos: Todo[], verify?: (fact: Fact) => void) {
     for (const item of todos) {
       if (item.status === 'completed' && (!item.acceptance?.trim() || !item.factIds?.length)) throw new HttpError(422, 'Completed Todo requires acceptance criteria and evidence-backed Fact IDs')
-      if (!this.store) continue
-      const scoped = this.store.forGraph(this.projectId!, graphId)
-      for (const id of item.stepIds ?? []) if(scoped.readNode(this.projectId!,id).kind!=='step')throw new HttpError(422,'Todo Step reference is not a Step')
+      const scoped = this.store.forGraph(this.projectId, graphId)
+      for (const id of item.stepIds ?? []) if(scoped.readNode(this.projectId,id).kind!=='step')throw new HttpError(422,'Todo Step reference is not a Step')
       for (const id of item.factIds ?? []) {
-        const fact = scoped.node<Fact>(this.projectId!, id, 'fact')
+        const fact = scoped.node<Fact>(this.projectId, id, 'fact')
         if (isScopeId(id) || !fact.evidence.length) throw new HttpError(422, 'Todo requires actual target evidence, not Scope or a Worker claim')
         if (item.status === 'completed') {
           if (!fact.evidence.some(e => e.artifactId || e.runId && e.toolCallId)) throw new HttpError(422, 'Todo Fact '+id+' must reference retained evidence or a real tool result. Description-only evidence cannot complete a Todo. Keep it pending or publish a linked correction Fact with an existing evidence.path or runId+toolCallId; do not repeat the unchanged completion.')
@@ -43,9 +40,7 @@ export class CommanderTodos {
         }
       }
     }
-    const snapshot = structuredClone(todos)
-    if (this.store) this.store.db.prepare('INSERT INTO commander_todos VALUES (?,?,?) ON CONFLICT(project_id,graph_id) DO UPDATE SET data=excluded.data').run(this.projectId!, graphId, JSON.stringify(snapshot))
-    else this.items.set(graphId, snapshot)
+    this.store.db.prepare('INSERT INTO commander_todos VALUES (?,?,?) ON CONFLICT(project_id,graph_id) DO UPDATE SET data=excluded.data').run(this.projectId, graphId, JSON.stringify(todos))
   }
 }
 

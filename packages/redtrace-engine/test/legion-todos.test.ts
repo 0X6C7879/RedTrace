@@ -47,11 +47,11 @@ test('Benchmark Generals own separate durable task Graph TodoLists',async t=>{
   assert.deepEqual(legion.planningTodos(p.id).list(graphs[0].id),[])
 })
 
-test('TodoStore owns snapshots rather than caller arrays',()=>{
-  const todos=new CommanderTodos(),input=structuredClone(plan)
-  todos.replace('graph',input);input[0].content='mutated input'
-  const snapshot=todos.list('graph');snapshot[0].content='mutated output';snapshot.pop()
-  assert.deepEqual(todos.list('graph'),plan)
+test('TodoStore owns snapshots rather than caller arrays',t=>{
+  const {store,p,graphs}=fixture(t),todos=new CommanderTodos(store,p.id),input=structuredClone(plan)
+  todos.replace(graphs[0].id,input);input[0].content='mutated input'
+  const snapshot=todos.list(graphs[0].id);snapshot[0].content='mutated output';snapshot.pop()
+  assert.deepEqual(todos.list(graphs[0].id),plan)
 })
 
 test('Benchmark TodoWrite accepts only items and binds writes to the assigned Graph',async t=>{
