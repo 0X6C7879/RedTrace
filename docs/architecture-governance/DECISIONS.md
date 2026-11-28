@@ -213,3 +213,10 @@
 - **Context:** The sole product page loads `operations.css` before `redtrace-theme.css`. Nineteen dark/light/contrast token declarations in the view stylesheet are overwritten by the theme's scoped aliases; one alias has no consumer.
 - **Decision:** Delete the old declarations, their duplicate shell background/text rules and the unused raised-surface alias. Keep the eight consumed aliases at the theme owner and all existing view references. Do not merge Tailwind utility colors or rewrite unrelated layout, hover, focus and accessibility rules.
 - **Consequences:** Operations has one palette mapping with no standalone historical palette fallback. Browser comparisons cover the eight Operations pages under normal, high-contrast and reduced-motion conditions using the actual product HTML/CSS. This CSS fixture does not validate live Engine APIs or establish runtime/Token gains; no production control, dependency or test is added.
+
+## ADR 0031 — Freeze the historical Runtime benchmark default
+
+- **Status:** accepted
+- **Context:** The documented Runtime historical mode extracts the original inline Run listener, but its bare `--baseline` default followed HEAD. HEAD now delegates to the canonical `recordRunEvent`, so this mode failed its source-shape assertion before running the fixture. The documented fixed historical revision still completes the workload.
+- **Decision:** Default only Runtime's bare historical flag to the existing `42d6b795` baseline and explain its boundary in the performance document. Keep explicit revisions and the existing shape assertion. Reject a second modern-handler adapter, automatic revision detection and removal of a functioning documented comparison. Current execution already imports the canonical handler directly.
+- **Consequences:** The bare flag runs the intended historical fixture; ordinary execution and Agent/Graph defaults remain unchanged. Existing benchmark assertions provide direct verification, without another test file or runtime mechanism. The historical mode substitutes selected old units into the current fixture, and is not a complete historical product or remote-target benchmark.

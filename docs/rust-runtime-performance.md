@@ -130,7 +130,7 @@ npm run bench:graph
 npm run bench:graph -- --baseline 42d6b795
 ```
 
-`--baseline` 不指定 revision 时使用 HEAD。基准通过 Node load hook 读取 Git 中的旧源码，不覆盖工作区或创建源码备份；Run 事件旧版基准对应本报告的原始 inline listener。生成数据位于系统临时目录并清理，不访问现有项目数据。最终六组 JSON 在本 Session 的 `/tmp/redtrace-runtime-perf.JvYHTDNI/{runtime,agent,graph}-results.json`，临时目录不是长期归档。
+`bench:runtime -- --baseline` 不指定 revision 时固定使用本报告的历史基线 `42d6b795`；Run 事件旧版基准对应该版本的原始 inline listener，当前 HEAD 已使用独立的 `recordRunEvent`，不适用这一历史提取路径。`bench:agent` 和 `bench:graph` 的 `--baseline` 不指定 revision 时仍使用 HEAD。基准通过 Node load hook 读取 Git 中的旧源码，不覆盖工作区或创建源码备份。生成数据位于系统临时目录并清理，不访问现有项目数据。最终六组 JSON 在本 Session 的 `/tmp/redtrace-runtime-perf.JvYHTDNI/{runtime,agent,graph}-results.json`，临时目录不是长期归档。
 
 `--original-output` 固定读取 Git `42d6b795` 中的行折叠实现，不会随未来 HEAD 改变而误用新实现。纯压缩基准同时校验两实现输出，完整 Loop 检查成功 Run、工具数、模型请求数和模型可见的折叠文本。
 

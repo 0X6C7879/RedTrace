@@ -22,6 +22,7 @@
 - [x] Remove Engine's inert Scheduler gate pass-through and unused constructor parameter; no repository caller used the compatibility surface.
 - [ ] Consider a built-in plugin-path/build-output consistency check only after catalog display paths are separated from actual host and session mount paths.
 - [x] Extend architecture maps for tests and build tooling with source-backed ownership and known contracts.
+- [x] Fix the Runtime benchmark's bare `--baseline` default to its supported frozen historical revision; retain the single historical extraction path and verify current standalone execution separately.
 - [x] Map UI composition, token owners, scoped styles, and the shared danger-confirmation entry point; defer cascade changes without rendered evidence.
 - [x] Compare the Operations cascade in the browser and delete all overwritten dark/light/contrast token declarations; keep the eight consumed theme aliases as the sole mapping and remove the unused raised-surface alias.
 - [x] Delete the graph-request legacy fallback, old Intent canvas/Replay/timeline and native-to-legacy UI projection; migrate selection and Step actions to the native FGS response while retaining server exports.
