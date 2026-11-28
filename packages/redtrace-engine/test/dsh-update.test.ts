@@ -29,33 +29,30 @@ test('runtime source copying preserves portable relative symlinks', async () => 
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 
-test('runtime preparation retains Vite required by upstream host build configurations', async () => {
-  const { prepareRuntime } = await import(pathToFileURL(path.resolve(import.meta.dirname, '../../../scripts/update-dsh.mjs')).href)
-  const root = await mkdtemp(path.join(os.tmpdir(), 'redtrace-dsh-build-deps-'))
-  const source = path.join(root, 'source'), destination = path.join(root, 'destination')
-  try {
-    for (const name of ['packages/bundle/web-app', 'vendor', 'native', 'patches', 'scripts/types', 'apps/cli/config']) await mkdir(path.join(source, name), { recursive: true })
-    for (const name of ['scripts/client-build-environment.ts', 'scripts/experimental-package-policy.ts', 'scripts/bundle-input-isolation.ts', 'scripts/typert-faces.ts', 'scripts/workspace-package-globs.ts', 'LICENSE', 'THIRD_PARTY_NOTICES.md', '.gitignore', '.gitattributes', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.base.json', 'tsconfig.base.client.json', 'tsconfig.json', 'tsconfig.client.json', 'tsdown.config.ts']) await writeFile(path.join(source, name), '')
-    // Stop after writing the staged package, before local patches and dependency installation.
-    await writeFile(path.join(source, 'pnpm-workspace.yaml'), 'patchedDependencies:\n  app-builder-lib@26.17.0: patches/desktop.patch\n  node-pty@1.2.0-beta.15: patches/pty.patch\n')
-    await writeFile(path.join(source, 'tsconfig.host.json'), '{')
-    await writeFile(path.join(source, 'apps/cli/package.json'), '{}')
-    await writeFile(path.join(source, 'packages/bundle/web-app/package.json'), JSON.stringify({ dependencies: { '@deepseek-ai/dsh-web-frontend': 'workspace:*' } }))
-    await writeFile(path.join(source, 'package.json'), JSON.stringify({ workspaces: ['packages/*/*', 'website'], devDependencies: { '@types/react': '~18.3.1', '@types/react-dom': '~18.3.0', vite: '8.0.16', tsdown: '^0.22.2', typescript: '^6.0.3', vitest: '^4.0.0' } }))
-    await assert.rejects(prepareRuntime(source, destination), /Invalid upstream tsconfig.host.json/)
-    const staged = JSON.parse(await readFile(path.join(destination, 'package.json'), 'utf8'))
-    assert.equal(staged.devDependencies['@types/react'], '~18.3.1')
-    assert.equal(staged.devDependencies['@types/react-dom'], '~18.3.0')
-    assert.equal(staged.devDependencies.vite, '8.0.16')
-    assert.equal(staged.devDependencies.tsdown, '^0.22.2')
-    assert.equal(staged.devDependencies.vitest, undefined)
-    assert.deepEqual(staged.workspaces, ['packages/*/*'])
-    const workspace = await readFile(path.join(destination, 'pnpm-workspace.yaml'), 'utf8')
-    assert.doesNotMatch(workspace, /app-builder-lib/)
-    assert.match(workspace, /node-pty/)
-    assert.equal(await readFile(path.join(destination, 'scripts/typert-faces.ts'), 'utf8'), '')
-    assert.equal(await readFile(path.join(destination, 'scripts/workspace-package-globs.ts'), 'utf8'), '')
-  } finally { await rm(root, { recursive: true, force: true }) }
+test('runtime workspace matches the product closure and keeps native and package build dependencies', async () => {
+  const repository = path.resolve(import.meta.dirname, '../../..')
+  const { planDshRuntime } = await import(pathToFileURL(path.join(repository, 'scripts/dsh-runtime.mjs')).href)
+  const plan = planDshRuntime()
+  const { createRequire } = await import('node:module')
+  const require = createRequire(path.join(repository, 'packages/redtrace-engine/package.json'))
+  const yaml = require('yaml'), ts = require('typescript')
+  const workspace = yaml.parse(await readFile(path.join(plan.vendorRoot, 'pnpm-workspace.yaml'), 'utf8'))
+  assert.deepEqual(workspace.packages, plan.buildPackages)
+  const selected = new Set(plan.buildPackages.map((directory: string) => path.resolve(plan.vendorRoot, directory)))
+  for (const config of plan.tsconfigPaths) {
+    const filename = path.join(plan.vendorRoot, config)
+    const parsed = ts.readConfigFile(filename, ts.sys.readFile)
+    assert.equal(parsed.error, undefined)
+    for (const reference of parsed.config.references ?? []) {
+      const target = path.resolve(path.dirname(filename), reference.path).replace(/[\\/]tsconfig(?:\.[^/\\]+)?\.json$/, '')
+      assert.ok(selected.has(target), config + ' -> ' + reference.path)
+    }
+  }
+  const root = JSON.parse(await readFile(path.join(plan.vendorRoot, 'package.json'), 'utf8'))
+  assert.deepEqual(Object.keys(root.devDependencies).sort(), ['@types/node', 'tsdown', 'tsx', 'typescript'])
+  const pty = JSON.parse(await readFile(path.join(plan.vendorRoot, 'packages/subprocess/subprocess-local/package.json'), 'utf8'))
+  assert.ok(pty.scripts.postinstall)
+  assert.ok(workspace.patchedDependencies['node-pty@1.2.0-beta.15'])
 })
 
 test('DSH update API protects active runs, rejects cross-origin calls and keeps scheduling paused until restart', async () => {

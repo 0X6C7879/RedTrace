@@ -8,29 +8,13 @@
   "engines": {
     "node": ">=24.9.0"
   },
-  "workspaces": [
-    "vendor/*",
-    "packages/*/*",
-    "native/system",
-    "native/system/packages/*",
-    "apps/*"
-  ],
   "scripts": {
-    "build:native-system": "tsx native/system/scripts/build.ts --host-addon-only",
-    "build:lib": "pnpm run build:lib:host && pnpm run build:lib:client",
-    "build:lib:host": "node --max-old-space-size=4096 ./node_modules/typescript/bin/tsc -b tsconfig.host.json && tsdown --env.DSH_BUILD_FACE host",
-    "build:lib:client": "tsc -b tsconfig.client.json && tsdown --env.DSH_BUILD_FACE client"
+    "build:native-system": "tsx native/system/scripts/build.ts --host-addon-only"
   },
   "devDependencies": {
-    "@types/js-yaml": "^4.0.9",
     "@types/node": "^22.20.1",
-    "@types/react": "~18.3.1",
-    "@types/react-dom": "~18.3.0",
-    "lightningcss": "^1.33.0",
-    "smol-toml": "^1.9.0",
     "tsdown": "^0.22.2",
     "tsx": "^4.23.13",
-    "typescript": "^6.0.3",
-    "vite": "8.2.2"
+    "typescript": "^6.0.3"
   }
 }

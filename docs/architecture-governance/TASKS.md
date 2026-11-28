@@ -66,3 +66,6 @@
 - [x] Delete the unused shared native message factory projection and MessageFactory type/export; keep helpers and service registration at native Core/Host owners.
 
 - [x] Delete unread startup configuration storage, RuntimeOptions, dead RuntimeConfig declarations and Domain prerequisites; keep required paths at real consumers and migrate all fixtures.
+
+- [x] Make DSH installation, type checking and bundling consume one explicit RedTrace dependency closure; migrate shell/npm/update entry points and delete excluded workspace development edges/unused patches.
+- [ ] Upgrade DSH to the latest published release and migrate tool-registry API callers directly; retain narrowed installation/build and remove replaced API usage rather than add a compatibility facade.
