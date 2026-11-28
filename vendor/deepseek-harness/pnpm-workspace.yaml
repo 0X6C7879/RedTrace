@@ -1,15 +1,125 @@
 packages:
-  - vendor/*
-  - packages/*/*
-  # The Landlock launcher is developed with its harness consumers but keeps
-  # its native build and publication scripts under native/system.
   - native/system
-  - native/system/packages/*
-  # Product assemblies over the package tier; apps/cli owns the `dsh` bin.
-  - apps/*
-  # Private package owning repository-level benchmark dependencies.
-  # Deploy root of the single-exe build: a pure dependency manifest whose
-  # closure is what the exe bundles and what the Python runtime distributes.
+  - native/system/packages/darwin-arm64
+  - native/system/packages/darwin-x64
+  - native/system/packages/entry
+  - native/system/packages/linux-arm64
+  - native/system/packages/linux-x64
+  - packages/attachment/attachment
+  - packages/attachment/attachment-local
+  - packages/boot/app-boot
+  - packages/boot/cmdline
+  - packages/boot/config-editor
+  - packages/boot/hmr
+  - packages/compaction/compaction
+  - packages/compaction/compaction-basic
+  - packages/compaction/compaction-image-offload
+  - packages/compaction/compaction-tool-result-pruner
+  - packages/context/file-reference
+  - packages/context/file-reference-local
+  - packages/core/agent
+  - packages/core/agent-loop
+  - packages/core/scope
+  - packages/core/session
+  - packages/core/system-prompt
+  - packages/core/tool-executor-native
+  - packages/core/tool-executor-ptc
+  - packages/core/tools
+  - packages/credentials/authorization
+  - packages/credentials/credentials
+  - packages/credentials/credentials-local
+  - packages/experimental/tool-terminal
+  - packages/fs/fs
+  - packages/fs/fs-local
+  - packages/fs/fs-observation-policy
+  - packages/fs/fs-patch
+  - packages/fs/fs-sandbox
+  - packages/fs/tool-fs
+  - packages/fs/tool-fs-search
+  - packages/guard/timeout-policy
+  - packages/host/webserver
+  - packages/interaction/commands
+  - packages/interaction/user-approval
+  - packages/jobs/jobs
+  - packages/jobs/jobs-local
+  - packages/jobs/tool-jobs
+  - packages/llm/llm
+  - packages/llm/llm-pi-ai
+  - packages/llm/llm-retry
+  - packages/llm/token-meter
+  - packages/lsp/lsp
+  - packages/lsp/lsp-stdio
+  - packages/lsp/tool-lsp
+  - packages/mcp/mcp-client
+  - packages/mcp/mcp-resources
+  - packages/ptc-runtime/ptc-runtime
+  - packages/sandbox/sandbox
+  - packages/sandbox/sandbox-local
+  - packages/sandbox/sandbox-policy
+  - packages/sandbox/sandbox-windows-acl
+  - packages/session/session-checkpoint-policy
+  - packages/session/session-format
+  - packages/session/session-format-catalog
+  - packages/session/session-format-v0-to-v1
+  - packages/session/session-format-v1-to-v2
+  - packages/session/session-format-v2-to-v3
+  - packages/session/session-format-v3-to-v4
+  - packages/session/session-persistence
+  - packages/session/session-persistence-jsonl
+  - packages/session/session-projection
+  - packages/session/working-directory
+  - packages/settings/settings
+  - packages/shell/bash-local
+  - packages/shell/bash-sandbox
+  - packages/shell/pwsh-local
+  - packages/shell/pwsh-sandbox
+  - packages/shell/shell
+  - packages/shell/shell-env
+  - packages/shell/tool-bash
+  - packages/shell/tool-pwsh
+  - packages/skill/skill
+  - packages/skill/skill-filesystem
+  - packages/skill/tool-skill
+  - packages/spill/spill
+  - packages/spill/spill-local
+  - packages/spill/spill-policy
+  - packages/storage/storage
+  - packages/storage/storage-domain
+  - packages/subprocess/subprocess
+  - packages/subprocess/subprocess-local
+  - packages/subprocess/win32-process
+  - packages/terminal/terminal
+  - packages/terminal/terminal-bash
+  - packages/typert/generator
+  - packages/typert/protocol
+  - packages/util/atomic-write
+  - packages/util/brand
+  - packages/util/code-language
+  - packages/util/crypto
+  - packages/util/error
+  - packages/util/home-paths
+  - packages/util/http-proxy
+  - packages/util/launch-environment
+  - packages/util/lazy-require
+  - packages/util/native-command
+  - packages/util/official-bundles
+  - packages/util/output-retention
+  - packages/util/package-manifest
+  - packages/util/ripgrep
+  - packages/util/time
+  - packages/util/timeout
+  - packages/util/values
+  - packages/web/tool-web
+  - packages/web/web
+  - packages/web/web-fetch-http
+  - packages/workspace/workspace
+  - vendor/cordis
+  - vendor/cosmokit
+  - vendor/group
+  - vendor/include
+  - vendor/loader
+  - vendor/schemastery
+  - vendor/timer
 
 overrides:
   'extract-zip>yauzl': '3.4.0'
@@ -106,12 +216,5 @@ minimumReleaseAgeExclude:
   # Stagehand 4.4.0 carries the reviewed zod 4.6.6 pin; install it without the release-age wait.
   - '@browserbasehq/stagehand@4.4.0'
 patchedDependencies:
-  '@botiverse/oar@0.67.0': patches/@botiverse__oar@0.67.0.patch
   '@earendil-works/pi-ai@1.3.0': patches/@earendil-works__pi-ai@1.3.0.patch
-  '@fortune-sheet/core@1.0.4': patches/@fortune-sheet__core@1.0.4.patch
-  '@fortune-sheet/react@1.0.4': patches/@fortune-sheet__react@1.0.4.patch
-  exceljs@4.4.0: patches/exceljs@4.4.0.patch
-  lexical@0.49.0: patches/lexical@0.49.0.patch
-  mdast-util-gfm-autolink-literal@2.0.1: patches/mdast-util-gfm-autolink-literal@2.0.1.patch
-  micromark-extension-gfm-autolink-literal@2.1.0: patches/micromark-extension-gfm-autolink-literal@2.1.0.patch
   node-pty@1.2.0-beta.15: patches/node-pty@1.2.0-beta.15.patch

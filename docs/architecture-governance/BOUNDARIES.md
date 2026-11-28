@@ -143,3 +143,11 @@ Project-scoped audit-event deletion and C2 audit cleanup filter on the route's p
 - Whether each plugin path can be expressed through a smaller stable host interface without a new forwarding layer.
 - Full comparison of every literal/computed plugin path against built artifacts, and the supported source/code/runtime root combinations.
 - Whether any of these runtime bridges are redundant or part of an external/plugin contract.
+
+## Product DSH install/build boundary (Batch51)
+
+`profiles/redtrace/dsh-packages.json` owns explicit runtime plugin seeds and build/type-only seeds. `planDshRuntime()` closes dependencies/peerDependencies/optionalDependencies; development dependencies do not expand product selection. `prepareDshRuntime()` projects the upstream pnpm workspace and Host TS solution, removes out-of-product workspace dev edges and unused patch files/declarations, and retains four root build tools. The YAML is the only workspace membership authority (root package.json workspaces removed).
+
+`dsh-pnpm.mjs` remains the sole pinned pnpm runner; no new installer, filters or script-skipping path is introduced. Shell/npm/staged update builds call `dsh-runtime.mjs build`: existing native host addon build, exact Host tsc solution, then tsdown API workspace include before package-local config loading. Package-local worker/runner/dual-format outputs remain owned upstream. Source trees outside the product closure remain for provenance/update review but are not installed or compiled; the old full Host/client build scripts are removed from the projected package root.
+
+The configuration-contract test replaces the obsolete full-workspace Vite retention assertion. It checks exact membership and TS-reference closure, four tools, native subprocess lifecycle and the retained PTY patch. Clean external installation/build and real launcher/Host fixtures provide behavior evidence; static membership is not an end-to-end Agent or cross-platform proof.

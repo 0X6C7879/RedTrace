@@ -4,8 +4,8 @@ import { cp, mkdir, mkdtemp, readFile, readlink, readdir, rename, rm, symlink, w
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { createRequire } from 'node:module'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
+import { prepareDshRuntime } from './dsh-runtime.mjs'
 
 const repository = fileURLToPath(new URL('../', import.meta.url))
 const ignored = new Set(['node_modules', 'lib', '.git', 'dist', 'bin'])
@@ -44,17 +44,6 @@ function run(command, args, cwd, env = {}) {
   })
 }
 
-// The vendored TypeScript parses the staged tsconfigs; a checkout that has not
-// run `dsh:install` yet (the engine suite is checked before it in CI) falls back
-// to the engine's own TypeScript, which parses the same config files.
-function upstreamTypeScript() {
-  const require = createRequire(import.meta.url)
-  for (const candidate of [path.join(repository, 'vendor/deepseek-harness/node_modules/typescript'), path.join(repository, 'packages/redtrace-engine/node_modules/typescript')]) {
-    if (existsSync(candidate)) return require(candidate)
-  }
-  try { return require('typescript') } catch { throw new Error('TypeScript runtime not found; run npm ci --prefix packages/redtrace-engine or npm run dsh:install') }
-}
-
 export async function prepareRuntime(source, destination) {
   await mkdir(destination, { recursive: true })
   for (const name of ['packages', 'vendor', 'native', 'patches']) await cp(path.join(source, name), path.join(destination, name), { recursive: true, verbatimSymlinks: true, filter: filename => !['tests', 'test', 'docs', '.agents', '.claude', 'lib', 'node_modules'].includes(path.basename(filename)) && !/^README(?:\.|$)/.test(path.basename(filename)) && !filename.endsWith('.tsbuildinfo') })
@@ -64,46 +53,8 @@ export async function prepareRuntime(source, destination) {
   }
   await mkdir(path.join(destination, 'apps/cli'), { recursive: true })
   for (const name of ['package.json', 'config']) await cp(path.join(source, 'apps/cli', name), path.join(destination, 'apps/cli', name), { recursive: true })
-  for (const name of ['LICENSE', 'THIRD_PARTY_NOTICES.md', '.gitignore', '.gitattributes', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.base.json', 'tsconfig.base.client.json', 'tsconfig.json', 'tsconfig.host.json', 'tsconfig.client.json', 'tsdown.config.ts']) await cp(path.join(source, name), path.join(destination, name))
-  const pkg = await json(path.join(source, 'package.json'))
-  pkg.workspaces = pkg.workspaces.filter(value => value !== 'website')
-  pkg.scripts = {
-    'build:native-system': 'tsx native/system/scripts/build.ts --host-addon-only',
-    'build:lib': 'pnpm run build:lib:host && pnpm run build:lib:client',
-    'build:lib:host': 'node --max-old-space-size=4096 ./node_modules/typescript/bin/tsc -b tsconfig.host.json && tsdown --env.DSH_BUILD_FACE host',
-    'build:lib:client': 'tsc -b tsconfig.client.json && tsdown --env.DSH_BUILD_FACE client',
-  }
-  // Inspector's host build also compiles its DevTools assets with upstream's Vite.
-  pkg.devDependencies = Object.fromEntries(['@types/js-yaml', '@types/node', '@types/react', '@types/react-dom', 'lightningcss', 'smol-toml', 'tsdown', 'tsx', 'typescript', 'vite'].map(name => [name, pkg.devDependencies[name]]))
-  await save(path.join(destination, 'package.json'), pkg)
-  // RedTrace serves its own UI; the upstream Web frontend is not part of this runtime.
-  const webApp = path.join(destination, 'packages/bundle/web-app/package.json')
-  const webPackage = await json(webApp)
-  delete webPackage.dependencies['@deepseek-ai/dsh-web-frontend']
-  await save(webApp, webPackage)
-  const workspace = path.join(destination, 'pnpm-workspace.yaml')
-  await writeFile(workspace, (await readFile(workspace, 'utf8')).replace(/^  - (benchmarks|website|python\/sdk-runtime)\r?\n/gm, '').replace(/^  lefthook: true\r?\n/gm, '').replace(/^  ['"]?(?:@(electron\/osx-sign|yao-pkg\/pkg)|app-builder-lib)@[^\n]+\r?\n/gm, ''))
-  for (const name of ['tsconfig.host.json', 'tsconfig.client.json']) {
-    const ts = upstreamTypeScript()
-    // TypeScript 5.x throws its own "Debug Failure" path assertion on Windows
-    // instead of reporting a diagnostic, so any throw means the config did not parse.
-    let parsed
-    try { parsed = ts.readConfigFile(path.join(destination, name), filename => readFileSync(filename, 'utf8')) }
-    catch (error) { throw new Error(`Invalid upstream ${name}: ${error.message}`) }
-    if (parsed.error) throw new Error(`Invalid upstream ${name}`)
-    const config = parsed.config
-    config.references = config.references.filter(ref => !ref.path.startsWith('./apps/'))
-    if (name === 'tsconfig.host.json') {
-      for (const entry of await readdir(path.join(destination, 'packages/client'), { withFileTypes: true })) {
-        const project = `./packages/client/${entry.name}/tsconfig.host.json`
-        if (entry.isDirectory() && existsSync(path.join(destination, project)) && !config.references.some(ref => ref.path === project)) config.references.push({ path: project })
-      }
-    }
-    config.include = []; config.files = []
-    await save(path.join(destination, name), config)
-  }
-  const bundler = path.join(destination, 'tsdown.config.ts')
-  await writeFile(bundler, (await readFile(bundler, 'utf8')).replace(/,? ?'apps\/[^']+'/g, ''))
+  for (const name of ['package.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md', '.gitignore', '.gitattributes', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.base.json', 'tsconfig.base.client.json', 'tsconfig.json', 'tsconfig.host.json', 'tsconfig.client.json', 'tsdown.config.ts']) await cp(path.join(source, name), path.join(destination, name))
+  prepareDshRuntime(destination)
   await run('git', ['apply', '--check', path.join(repository, 'scripts/dsh-local.patch')], destination)
   await run('git', ['apply', path.join(repository, 'scripts/dsh-local.patch')], destination)
 }
@@ -143,8 +94,7 @@ export async function updateDsh({ root = repository, source, release = undefined
     console.log('Installing dependencies')
     await pnpm(['install', '--no-frozen-lockfile'])
     console.log('Building DSH and RedTrace')
-    await pnpm(['run', 'build:native-system'])
-    await pnpm(['run', 'build:lib:host'])
+    await run(process.execPath, [path.join(root, 'scripts/dsh-runtime.mjs'), 'build'], candidate, { REDTRACE_DSH_PACKAGE_ROOT: candidate })
     await run(process.execPath, [path.join(candidate, 'node_modules/typescript/bin/tsc'), '-p', path.join(stage, 'packages/redtrace-dsh/tsconfig.json')], stage)
     console.log('Checking runtime compatibility')
     await run(process.execPath, ['--test', ...((await readdir(path.join(stage, 'packages/redtrace-dsh/test'))).filter(name => name.endsWith('.test.mjs')).map(name => path.join(stage, 'packages/redtrace-dsh/test', name)))], root, { REDTRACE_SOURCE_ROOT: root, REDTRACE_DSH_ROOT: stage })

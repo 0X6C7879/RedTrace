@@ -1,974 +1,357 @@
 {
   "extends": "./tsconfig.base.json",
-  "compilerOptions": {
-    "noEmit": true,
-    "rewriteRelativeImportExtensions": false
-  },
-  "include": [],
-  "exclude": [
-    "apps/desktop/tests/keyboard.spec.ts",
-    "packages/client/*/src/**",
-    "benchmarks/**/*.client.ts",
-    "benchmarks/**/*.client.tsx",
-    "packages/*/*/tests/**/*.client.ts",
-    "packages/*/*/tests/**/*.client.tsx",
-    "packages/*/*/tests/**/*.client.spec.ts",
-    "packages/*/*/tests/**/*.client.spec.tsx",
-    "packages/client/tsdown.client.ts",
-    "scripts/*.client.spec.ts",
-    "scripts/client-bundle-css.spec.ts",
-    "packages/typert/generator/tests/fixtures/**",
-    "scripts/client-bundle-purity.spec.ts"
-  ],
+  "files": [],
   "references": [
     {
-      "path": "./packages/experimental/action-cards"
+      "path": "./native/system/tsconfig.json"
     },
     {
-      "path": "./packages/experimental/creation-recommendations"
+      "path": "./native/system/packages/entry/tsconfig.json"
     },
     {
-      "path": "./packages/experimental/plugin-recommendations"
+      "path": "./packages/attachment/attachment/tsconfig.json"
     },
     {
-      "path": "./packages/experimental/personalized-recommendations"
+      "path": "./packages/attachment/attachment-local/tsconfig.json"
     },
     {
-      "path": "./packages/experimental/client-ui-cot-translation/tsconfig.host.json"
+      "path": "./packages/boot/app-boot/tsconfig.json"
     },
     {
-      "path": "./packages/experimental/cot-translation-bundle"
+      "path": "./packages/boot/cmdline/tsconfig.json"
     },
     {
-      "path": "./packages/experimental/session-search"
+      "path": "./packages/boot/config-editor/tsconfig.json"
     },
     {
-      "path": "./packages/experimental/ralph-bundle"
+      "path": "./packages/boot/hmr/tsconfig.json"
     },
     {
-      "path": "./packages/experimental/terminal-bundle"
+      "path": "./packages/compaction/compaction/tsconfig.json"
     },
     {
-      "path": "./packages/experimental/badge-skill-bundle"
+      "path": "./packages/compaction/compaction-basic/tsconfig.json"
     },
     {
-      "path": "./packages/experimental/session-titles-bundle"
+      "path": "./packages/compaction/compaction-image-offload/tsconfig.json"
     },
     {
-      "path": "./packages/experimental/translator"
+      "path": "./packages/compaction/compaction-tool-result-pruner/tsconfig.json"
     },
     {
-      "path": "./packages/client/product-analytics/tsconfig.host.json"
+      "path": "./packages/context/file-reference/tsconfig.json"
     },
     {
-      "path": "./packages/telemetry/otel"
+      "path": "./packages/context/file-reference-local/tsconfig.json"
     },
     {
-      "path": "./packages/experimental/speech-to-text"
+      "path": "./packages/core/agent/tsconfig.json"
     },
     {
-      "path": "./packages/experimental/speech-to-text-sensevoice"
+      "path": "./packages/core/agent-loop/tsconfig.json"
     },
     {
-      "path": "./packages/experimental/api-speech-to-text"
+      "path": "./packages/core/scope/tsconfig.json"
     },
     {
-      "path": "./packages/experimental/voice-input-bundle"
+      "path": "./packages/core/session/tsconfig.json"
     },
     {
-      "path": "./packages/experimental/plugin-market-bundle"
+      "path": "./packages/core/system-prompt/tsconfig.json"
     },
     {
-      "path": "./packages/client/locale/tsconfig.host.json"
+      "path": "./packages/core/tool-executor-native/tsconfig.json"
     },
     {
-      "path": "./packages/client/ui-theme/tsconfig.host.json"
+      "path": "./packages/core/tool-executor-ptc/tsconfig.json"
     },
     {
-      "path": "./packages/client/ui-chat/tsconfig.host.json"
+      "path": "./packages/core/tools/tsconfig.json"
     },
     {
-      "path": "./packages/client/ui-conversation/tsconfig.host.json"
+      "path": "./packages/credentials/authorization/tsconfig.json"
     },
     {
-      "path": "./packages/client/ui-settings/tsconfig.host.json"
+      "path": "./packages/credentials/credentials/tsconfig.json"
     },
     {
-      "path": "./packages/client/ui-settings-general/tsconfig.host.json"
+      "path": "./packages/credentials/credentials-local/tsconfig.json"
     },
     {
-      "path": "./packages/host/product-telemetry-otel"
+      "path": "./packages/experimental/tool-terminal/tsconfig.json"
     },
     {
-      "path": "./packages/boot/config-editor"
+      "path": "./packages/fs/fs/tsconfig.json"
     },
     {
-      "path": "./packages/client/connection/tsconfig.host.json"
+      "path": "./packages/fs/fs-local/tsconfig.json"
     },
     {
-      "path": "./packages/skill/skill-office"
+      "path": "./packages/fs/fs-observation-policy/tsconfig.json"
     },
     {
-      "path": "./packages/skill/tool-workspace-dependencies"
+      "path": "./packages/fs/fs-patch/tsconfig.json"
     },
     {
-      "path": "./packages/browser-use/browser-use"
+      "path": "./packages/fs/fs-sandbox/tsconfig.json"
     },
     {
-      "path": "./packages/experimental/browser-use-runtime"
+      "path": "./packages/fs/tool-fs/tsconfig.json"
     },
     {
-      "path": "./packages/experimental/browser-use-playwright-mcp"
+      "path": "./packages/fs/tool-fs-search/tsconfig.json"
     },
     {
-      "path": "./packages/experimental/browser-use-chrome-devtools-mcp"
+      "path": "./packages/guard/timeout-policy/tsconfig.json"
     },
     {
-      "path": "./packages/experimental/browser-use-stagehand-native"
+      "path": "./packages/host/webserver/tsconfig.json"
     },
     {
-      "path": "./packages/api/terminal-controller/tsconfig.host.json"
+      "path": "./packages/interaction/commands/tsconfig.json"
     },
     {
-      "path": "./packages/computer-use/computer-use"
+      "path": "./packages/interaction/user-approval/tsconfig.json"
     },
     {
-      "path": "./packages/experimental/computer-use-cua-driver-mcp"
+      "path": "./packages/jobs/jobs/tsconfig.json"
     },
     {
-      "path": "./packages/experimental/computer-use-cua-driver-native"
+      "path": "./packages/jobs/jobs-local/tsconfig.json"
     },
     {
-      "path": "./packages/experimental/cua/tsconfig.host.json"
+      "path": "./packages/jobs/tool-jobs/tsconfig.json"
     },
     {
-      "path": "./packages/experimental/cua-bundle"
+      "path": "./packages/llm/llm/tsconfig.json"
     },
     {
-      "path": "./packages/experimental/cua-macos"
+      "path": "./packages/llm/llm-pi-ai/tsconfig.json"
     },
     {
-      "path": "./packages/client/ui-sidebar-documentpreview/tsconfig.host.json"
+      "path": "./packages/llm/llm-retry/tsconfig.json"
     },
     {
-      "path": "./packages/client/ui-sidebar-browser/tsconfig.host.json"
+      "path": "./packages/llm/token-meter/tsconfig.json"
     },
     {
-      "path": "./packages/client/ui-settings-general/tsconfig.host.json"
+      "path": "./packages/lsp/lsp/tsconfig.json"
     },
     {
-      "path": "./packages/document/office-kit"
+      "path": "./packages/lsp/lsp-stdio/tsconfig.json"
     },
     {
-      "path": "./packages/document/tool-office"
+      "path": "./packages/lsp/tool-lsp/tsconfig.json"
     },
     {
-      "path": "./packages/credentials/deepseek-account"
+      "path": "./packages/mcp/mcp-client/tsconfig.json"
     },
     {
-      "path": "./packages/client/ui-deliverables/tsconfig.host.json"
+      "path": "./packages/mcp/mcp-resources/tsconfig.json"
     },
     {
-      "path": "./vendor/cosmokit"
+      "path": "./packages/ptc-runtime/ptc-runtime/tsconfig.json"
     },
     {
-      "path": "./vendor/schemastery"
+      "path": "./packages/sandbox/sandbox/tsconfig.json"
     },
     {
-      "path": "./vendor/cordis"
+      "path": "./packages/sandbox/sandbox-local/tsconfig.json"
     },
     {
-      "path": "./vendor/loader"
+      "path": "./packages/sandbox/sandbox-policy/tsconfig.json"
     },
     {
-      "path": "./vendor/include"
+      "path": "./packages/sandbox/sandbox-windows-acl/tsconfig.json"
     },
     {
-      "path": "./vendor/group"
+      "path": "./packages/session/session-checkpoint-policy/tsconfig.json"
     },
     {
-      "path": "./vendor/timer"
+      "path": "./packages/session/session-format/tsconfig.json"
     },
     {
-      "path": "./vendor/hmr"
+      "path": "./packages/session/session-format-catalog/tsconfig.json"
     },
     {
-      "path": "./packages/boot/hmr"
+      "path": "./packages/session/session-format-v0-to-v1/tsconfig.json"
     },
     {
-      "path": "./vendor/logger-console"
+      "path": "./packages/session/session-format-v1-to-v2/tsconfig.json"
     },
     {
-      "path": "./packages/util/brand"
+      "path": "./packages/session/session-format-v2-to-v3/tsconfig.json"
     },
     {
-      "path": "./packages/util/error"
+      "path": "./packages/session/session-format-v3-to-v4/tsconfig.json"
     },
     {
-      "path": "./packages/util/package-manifest"
+      "path": "./packages/session/session-persistence/tsconfig.json"
     },
     {
-      "path": "./packages/util/plugin-detail"
+      "path": "./packages/session/session-persistence-jsonl/tsconfig.json"
     },
     {
-      "path": "./packages/util/plugin-market-index"
+      "path": "./packages/session/session-projection/tsconfig.json"
     },
     {
-      "path": "./packages/util/http-proxy"
+      "path": "./packages/session/working-directory/tsconfig.json"
     },
     {
-      "path": "./packages/util/launch-environment"
+      "path": "./packages/settings/settings/tsconfig.json"
     },
     {
-      "path": "./packages/util/lazy-require"
+      "path": "./packages/shell/bash-local/tsconfig.json"
     },
     {
-      "path": "./packages/util/native-command"
+      "path": "./packages/shell/bash-sandbox/tsconfig.json"
     },
     {
-      "path": "./packages/util/ripgrep"
+      "path": "./packages/shell/pwsh-local/tsconfig.json"
     },
     {
-      "path": "./packages/util/home-paths"
+      "path": "./packages/shell/pwsh-sandbox/tsconfig.json"
     },
     {
-      "path": "./packages/client/ui-plugin-manager/tsconfig.host.json"
+      "path": "./packages/shell/shell/tsconfig.json"
     },
     {
-      "path": "./packages/client/ui-trajectory/tsconfig.host.json"
+      "path": "./packages/shell/shell-env/tsconfig.json"
     },
     {
-      "path": "./packages/util/time"
+      "path": "./packages/shell/tool-bash/tsconfig.json"
     },
     {
-      "path": "./packages/util/timeout"
+      "path": "./packages/shell/tool-pwsh/tsconfig.json"
     },
     {
-      "path": "./packages/util/crypto"
+      "path": "./packages/skill/skill/tsconfig.json"
     },
     {
-      "path": "./packages/util/deque"
+      "path": "./packages/skill/skill-filesystem/tsconfig.json"
     },
     {
-      "path": "./packages/util/chunked-list"
+      "path": "./packages/skill/tool-skill/tsconfig.json"
     },
     {
-      "path": "./packages/util/values"
+      "path": "./packages/spill/spill/tsconfig.json"
     },
     {
-      "path": "./packages/util/workspace-path"
+      "path": "./packages/spill/spill-local/tsconfig.json"
     },
     {
-      "path": "./packages/util/file-drag"
+      "path": "./packages/spill/spill-policy/tsconfig.json"
     },
     {
-      "path": "./packages/util/code-language"
+      "path": "./packages/storage/storage/tsconfig.json"
     },
     {
-      "path": "./packages/util/output-retention"
+      "path": "./packages/storage/storage-domain/tsconfig.json"
     },
     {
-      "path": "./packages/util/atomic-write"
+      "path": "./packages/subprocess/subprocess/tsconfig.json"
     },
     {
-      "path": "./packages/attachment/attachment"
+      "path": "./packages/subprocess/subprocess-local/tsconfig.json"
     },
     {
-      "path": "./packages/attachment/attachment-local"
+      "path": "./packages/subprocess/win32-process/tsconfig.json"
     },
     {
-      "path": "./packages/client/file-upload/tsconfig.host.json"
+      "path": "./packages/terminal/terminal/tsconfig.json"
     },
     {
-      "path": "./packages/llm/llm"
+      "path": "./packages/terminal/terminal-bash/tsconfig.json"
     },
     {
-      "path": "./packages/llm/deepseek-llm-api-extensions"
+      "path": "./packages/typert/generator/tsconfig.json"
     },
     {
-      "path": "./packages/llm/token-meter"
+      "path": "./packages/typert/protocol/tsconfig.json"
     },
     {
-      "path": "./packages/core/session"
+      "path": "./packages/util/atomic-write/tsconfig.json"
     },
     {
-      "path": "./packages/core/scope"
+      "path": "./packages/util/brand/tsconfig.json"
     },
     {
-      "path": "./packages/typert/protocol"
+      "path": "./packages/util/code-language/tsconfig.json"
     },
     {
-      "path": "./packages/typert/registry"
+      "path": "./packages/util/crypto/tsconfig.json"
     },
     {
-      "path": "./packages/api/gateway/tsconfig.host.json"
+      "path": "./packages/util/error/tsconfig.json"
     },
     {
-      "path": "./packages/api/remotes/tsconfig.host.json"
+      "path": "./packages/util/home-paths/tsconfig.json"
     },
     {
-      "path": "./packages/api/job-controller/tsconfig.host.json"
+      "path": "./packages/util/http-proxy/tsconfig.json"
     },
     {
-      "path": "./packages/api/session-controller/tsconfig.host.json"
+      "path": "./packages/util/launch-environment/tsconfig.json"
     },
     {
-      "path": "./packages/api/workspace-files/tsconfig.host.json"
+      "path": "./packages/util/lazy-require/tsconfig.json"
     },
     {
-      "path": "./packages/api/settings-controller"
+      "path": "./packages/util/native-command/tsconfig.json"
     },
     {
-      "path": "./packages/api/remote-access/tsconfig.host.json"
+      "path": "./packages/util/official-bundles/tsconfig.json"
     },
     {
-      "path": "./packages/api/workspace-controller/tsconfig.host.json"
+      "path": "./packages/util/output-retention/tsconfig.json"
     },
     {
-      "path": "./packages/typert/loader"
+      "path": "./packages/util/package-manifest/tsconfig.json"
     },
     {
-      "path": "./packages/session/session-persistence"
+      "path": "./packages/util/ripgrep/tsconfig.json"
     },
     {
-      "path": "./packages/session/session-format"
+      "path": "./packages/util/time/tsconfig.json"
     },
     {
-      "path": "./packages/session/session-format-v0-to-v1"
+      "path": "./packages/util/timeout/tsconfig.json"
     },
     {
-      "path": "./packages/session/session-format-v1-to-v2"
+      "path": "./packages/util/values/tsconfig.json"
     },
     {
-      "path": "./packages/session/session-format-v2-to-v3"
+      "path": "./packages/web/tool-web/tsconfig.json"
     },
     {
-      "path": "./packages/session/session-format-v3-to-v4"
+      "path": "./packages/web/web/tsconfig.json"
     },
     {
-      "path": "./packages/session/session-format-catalog"
+      "path": "./packages/web/web-fetch-http/tsconfig.json"
     },
     {
-      "path": "./packages/session/session-checkpoint-policy"
+      "path": "./packages/workspace/workspace/tsconfig.json"
     },
     {
-      "path": "./packages/session/session-log-deepseek"
+      "path": "./vendor/cordis/tsconfig.json"
     },
     {
-      "path": "./packages/session/session-persistence-jsonl"
+      "path": "./vendor/cosmokit/tsconfig.json"
     },
     {
-      "path": "./packages/session/session-projection"
+      "path": "./vendor/group/tsconfig.json"
     },
     {
-      "path": "./packages/session/session-projection-cache"
+      "path": "./vendor/include/tsconfig.json"
     },
     {
-      "path": "./packages/session/session-stats"
+      "path": "./vendor/loader/tsconfig.json"
     },
     {
-      "path": "./packages/session-query/session-query"
+      "path": "./vendor/schemastery/tsconfig.json"
     },
     {
-      "path": "./packages/session-query/session-query-sqlite"
-    },
-    {
-      "path": "./packages/experimental/deepseek-chat-import/tsconfig.host.json"
-    },
-    {
-      "path": "./packages/session-query/session-log-export/tsconfig.host.json"
-    },
-    {
-      "path": "./packages/settings/settings"
-    },
-    {
-      "path": "./packages/credentials/credentials"
-    },
-    {
-      "path": "./packages/credentials/credentials-local"
-    },
-    {
-      "path": "./packages/credentials/authorization"
-    },
-    {
-      "path": "./packages/experimental/tool-session-query"
-    },
-    {
-      "path": "./packages/storage/storage"
-    },
-    {
-      "path": "./packages/storage/storage-json"
-    },
-    {
-      "path": "./packages/storage/storage-sqlite"
-    },
-    {
-      "path": "./packages/storage/storage-domain"
-    },
-    {
-      "path": "./packages/feedback/message-feedback"
-    },
-    {
-      "path": "./packages/workspace/workspace"
-    },
-    {
-      "path": "./packages/session/session-title"
-    },
-    {
-      "path": "./packages/session/working-directory"
-    },
-    {
-      "path": "./packages/experimental/worktree"
-    },
-    {
-      "path": "./packages/experimental/tool-worktree"
-    },
-    {
-      "path": "./packages/experimental/forge"
-    },
-    {
-      "path": "./packages/experimental/forge-github"
-    },
-    {
-      "path": "./packages/experimental/forge-session"
-    },
-    {
-      "path": "./packages/experimental/forge-bundle"
-    },
-    {
-      "path": "./packages/experimental/client-ui-forge/tsconfig.host.json"
-    },
-    {
-      "path": "./packages/session/tool-working-directory"
-    },
-    {
-      "path": "./packages/session/session-title-llm"
-    },
-    {
-      "path": "./packages/session/session-title-first-prompt-llm"
-    },
-    {
-      "path": "./packages/experimental/session-title-all-prompts-llm"
-    },
-    {
-      "path": "./packages/session/session-turn-outline"
-    },
-    {
-      "path": "./packages/session/session-telemetry"
-    },
-    {
-      "path": "./packages/identity/anonymous-user-id"
-    },
-    {
-      "path": "./packages/session/session-telemetry-otel"
-    },
-    {
-      "path": "./packages/core/system-prompt"
-    },
-    {
-      "path": "./packages/core/agent"
-    },
-    {
-      "path": "./packages/core/agent-default-model"
-    },
-    {
-      "path": "./packages/interaction/commands"
-    },
-    {
-      "path": "./packages/goal/goal"
-    },
-    {
-      "path": "./packages/goal/tool-goal"
-    },
-    {
-      "path": "./packages/goal/goal-round-driver"
-    },
-    {
-      "path": "./packages/goal/command-goal"
-    },
-    {
-      "path": "./packages/feedback/command-feedback"
-    },
-    {
-      "path": "./packages/schedule/schedule"
-    },
-    {
-      "path": "./packages/schedule/tool-schedule"
-    },
-    {
-      "path": "./packages/context/time-context"
-    },
-    {
-      "path": "./packages/context/file-reference"
-    },
-    {
-      "path": "./packages/context/file-reference-local"
-    },
-    {
-      "path": "./packages/context/tmux-context"
-    },
-    {
-      "path": "./packages/context/session-reference"
-    },
-    {
-      "path": "./packages/context/harness-dev-context"
-    },
-    {
-      "path": "./packages/interaction/user-questions"
-    },
-    {
-      "path": "./packages/interaction/user-approval"
-    },
-    {
-      "path": "./packages/interaction/permission-presets"
-    },
-    {
-      "path": "./packages/experimental/auto-review"
-    },
-    {
-      "path": "./packages/experimental/claude-code-mods"
-    },
-    {
-      "path": "./packages/core/tools"
-    },
-    {
-      "path": "./packages/core/tool-executor-native"
-    },
-    {
-      "path": "./packages/core/tool-executor-ptc"
-    },
-    {
-      "path": "./packages/core/agent-tool-presentation"
-    },
-    {
-      "path": "./packages/skill/skill"
-    },
-    {
-      "path": "./packages/experimental/skill-badge"
-    },
-    {
-      "path": "./packages/skill/skill-filesystem"
-    },
-    {
-      "path": "./packages/skill/tool-skill"
-    },
-    {
-      "path": "./packages/interaction/tool-ask-user"
-    },
-    {
-      "path": "./packages/context/agent-instructions"
-    },
-    {
-      "path": "./packages/core/agent-loop"
-    },
-    {
-      "path": "./packages/llm/llm-retry"
-    },
-    {
-      "path": "./packages/subprocess/subprocess"
-    },
-    {
-      "path": "./packages/subprocess/subprocess-local"
-    },
-    {
-      "path": "./packages/ssh/ssh"
-    },
-    {
-      "path": "./packages/ssh/ssh-helper-runtime"
-    },
-    {
-      "path": "./packages/ssh/fs-ssh"
-    },
-    {
-      "path": "./packages/ssh/subprocess-ssh"
-    },
-    {
-      "path": "./packages/ssh/sandbox-ssh"
-    },
-    {
-      "path": "./packages/subprocess/win32-process"
-    },
-    {
-      "path": "./packages/shell/shell"
-    },
-    {
-      "path": "./packages/terminal/terminal"
-    },
-    {
-      "path": "./packages/terminal/terminal-bash"
-    },
-    {
-      "path": "./packages/shell/tool-bash-persistent"
-    },
-    {
-      "path": "./packages/shell/tool-pwsh-persistent"
-    },
-    {
-      "path": "./packages/experimental/tool-terminal"
-    },
-    {
-      "path": "./packages/experimental/terminal-panel"
-    },
-    {
-      "path": "./packages/ptc-runtime/ptc-runtime"
-    },
-    {
-      "path": "./packages/experimental/ptc-runtime-python"
-    },
-    {
-      "path": "./packages/ptc-runtime/ptc-runtime-node"
-    },
-    {
-      "path": "./packages/llm/llm-deepseek"
-    },
-    {
-      "path": "./packages/llm/llm-deepseek-api-key"
-    },
-    {
-      "path": "./packages/llm/llm-deepseek-account"
-    },
-    {
-      "path": "./packages/llm/llm-pi-ai"
-    },
-    {
-      "path": "./packages/shell/bash-local"
-    },
-    {
-      "path": "./packages/shell/shell-env"
-    },
-    {
-      "path": "./packages/shell/pwsh-local"
-    },
-    {
-      "path": "./packages/shell/pwsh-sandbox"
-    },
-    {
-      "path": "./packages/shell/tool-pwsh"
-    },
-    {
-      "path": "./native/system/packages/entry"
-    },
-    {
-      "path": "./packages/sandbox/sandbox"
-    },
-    {
-      "path": "./packages/sandbox/sandbox-local"
-    },
-    {
-      "path": "./packages/sandbox/sandbox-policy"
-    },
-    {
-      "path": "./packages/sandbox/sandbox-windows-acl"
-    },
-    {
-      "path": "./packages/shell/bash-sandbox"
-    },
-    {
-      "path": "./packages/shell/tool-bash"
-    },
-    {
-      "path": "./packages/deliverables/deliverable-file-references"
-    },
-    {
-      "path": "./packages/deliverables/tool-present"
-    },
-    {
-      "path": "./packages/deliverables/workspace-changes"
-    },
-    {
-      "path": "./packages/fs/fs"
-    },
-    {
-      "path": "./packages/fs/fs-local"
-    },
-    {
-      "path": "./packages/fs/fs-patch"
-    },
-    {
-      "path": "./packages/fs/fs-observation-policy"
-    },
-    {
-      "path": "./packages/fs/fs-sandbox"
-    },
-    {
-      "path": "./packages/fs/tool-fs"
-    },
-    {
-      "path": "./packages/fs/tool-fs-search"
-    },
-    {
-      "path": "./packages/fs/tool-str-replace-editor"
-    },
-    {
-      "path": "./packages/compaction/compaction"
-    },
-    {
-      "path": "./packages/compaction/compaction-basic"
-    },
-    {
-      "path": "./packages/compaction/command-compact"
-    },
-    {
-      "path": "./packages/compaction/compaction-tool-result-pruner"
-    },
-    {
-      "path": "./packages/compaction/compaction-image-offload"
-    },
-    {
-      "path": "./packages/web/web"
-    },
-    {
-      "path": "./packages/web/web-search-deepseek"
-    },
-    {
-      "path": "./packages/web/web-deepseek-api"
-    },
-    {
-      "path": "./packages/web/web-fetch-http"
-    },
-    {
-      "path": "./packages/web/tool-web"
-    },
-    {
-      "path": "./packages/spill/spill"
-    },
-    {
-      "path": "./packages/spill/spill-local"
-    },
-    {
-      "path": "./packages/spill/spill-policy"
-    },
-    {
-      "path": "./packages/guard/timeout-policy"
-    },
-    {
-      "path": "./packages/test-support/agent-loop-testkit"
-    },
-    {
-      "path": "./packages/test-support/tool-testkit"
-    },
-    {
-      "path": "./packages/acp/acp"
-    },
-    {
-      "path": "./packages/bundle/acp-app"
-    },
-    {
-      "path": "./packages/bundle/base"
-    },
-    {
-      "path": "./packages/bundle/headless"
-    },
-    {
-      "path": "./packages/bundle/sdk-app"
-    },
-    {
-      "path": "./packages/bundle/sdk-minimal"
-    },
-    {
-      "path": "./packages/bundle/web-app"
-    },
-    {
-      "path": "./packages/util/official-bundles"
-    },
-    {
-      "path": "./packages/boot/app-boot"
-    },
-    {
-      "path": "./packages/boot/cmdline"
-    },
-    {
-      "path": "./packages/sdk/server"
-    },
-    {
-      "path": "./packages/test-support/llm-replay"
-    },
-    {
-      "path": "./packages/typert/generator"
-    },
-    {
-      "path": "./packages/test-support/session-snapshot"
-    },
-    {
-      "path": "./packages/test-support/loader-smoke"
-    },
-    {
-      "path": "./packages/test-support/llm-mock-server"
-    },
-    {
-      "path": "./packages/experimental/webworker-packer"
-    },
-    {
-      "path": "./packages/experimental/inspector/tsconfig.host.json"
-    },
-    {
-      "path": "./packages/subagent/subagent"
-    },
-    {
-      "path": "./packages/subagent/tool-subagent"
-    },
-    {
-      "path": "./packages/subagent/tool-subagent-control"
-    },
-    {
-      "path": "./packages/subagent/subagent-spawn-in-process"
-    },
-    {
-      "path": "./packages/subagent/subagent-fork-in-process"
-    },
-    {
-      "path": "./packages/subagent/subagent-acp"
-    },
-    {
-      "path": "./packages/subagent/subagent-claude-code"
-    },
-    {
-      "path": "./packages/subagent/subagent-codex"
-    },
-    {
-      "path": "./packages/experimental/subagent-oar"
-    },
-    {
-      "path": "./packages/experimental/tool-subagent-oar"
-    },
-    {
-      "path": "./packages/subagent/subagent-dsh-sdk"
-    },
-    {
-      "path": "./packages/jobs/jobs"
-    },
-    {
-      "path": "./packages/jobs/jobs-local"
-    },
-    {
-      "path": "./packages/jobs/tool-jobs"
-    },
-    {
-      "path": "./packages/team/agent-team"
-    },
-    {
-      "path": "./packages/experimental/inspector-profile"
-    },
-    {
-      "path": "./packages/experimental/liveshare-protocol/tsconfig.host.json"
-    },
-    {
-      "path": "./packages/team/tool-agent-team"
-    },
-    {
-      "path": "./packages/experimental/liveshare/tsconfig.host.json"
-    },
-    {
-      "path": "./packages/workflow/workflow"
-    },
-    {
-      "path": "./packages/workflow/workflow-ptc"
-    },
-    {
-      "path": "./packages/workflow/tool-workflow"
-    },
-    {
-      "path": "./packages/experimental/tool-ralph"
-    },
-    {
-      "path": "./packages/experimental/webhook"
-    },
-    {
-      "path": "./packages/experimental/webhook-github"
-    },
-    {
-      "path": "./packages/todo/tool-todo"
-    },
-    {
-      "path": "./packages/plan/plan-mode"
-    },
-    {
-      "path": "./packages/preset/agent-preset-registry"
-    },
-    {
-      "path": "./packages/preset/agent-preset"
-    },
-    {
-      "path": "./packages/preset/persona"
-    },
-    {
-      "path": "./packages/guard/repeat-tool-reminder"
-    },
-    {
-      "path": "./packages/extensions/cordis-host-runner"
-    },
-    {
-      "path": "./packages/extensions/tool-cordis"
-    },
-    {
-      "path": "./packages/experimental/hook-protocol"
-    },
-    {
-      "path": "./packages/experimental/hooks-claude-code"
-    },
-    {
-      "path": "./packages/experimental/hooks-codex"
-    },
-    {
-      "path": "./packages/mcp/mcp-client"
-    },
-    {
-      "path": "./packages/mcp/mcp-manager"
-    },
-    {
-      "path": "./packages/mcp/mcp-resources"
-    },
-    {
-      "path": "./packages/host/directory-picker"
-    },
-    {
-      "path": "./packages/host/directory-picker-auto"
-    },
-    {
-      "path": "./packages/host/directory-picker-browse"
-    },
-    {
-      "path": "./packages/host/directory-picker-native"
-    },
-    {
-      "path": "./packages/host/frontend-static"
-    },
-    {
-      "path": "./packages/host/open-in-app"
-    },
-    {
-      "path": "./packages/host/plugin-inventory"
-    },
-    {
-      "path": "./packages/boot/plugin-manager"
-    },
-    {
-      "path": "./packages/boot/plugin-market"
-    },
-    {
-      "path": "./packages/llm/plugin-package-inventory-deepseek"
-    },
-    {
-      "path": "./packages/host/webserver"
-    },
-    {
-      "path": "./packages/sdk/client"
-    },
-    {
-      "path": "./packages/sdk/protocol"
-    },
-    {
-      "path": "./packages/lsp/lsp"
-    },
-    {
-      "path": "./packages/lsp/lsp-stdio"
-    },
-    {
-      "path": "./packages/lsp/tool-lsp"
-    },
-    {
-      "path": "./packages/client/shortcuts/tsconfig.host.json"
+      "path": "./vendor/timer/tsconfig.json"
     }
-  ],
-  "files": []
+  ]
 }
