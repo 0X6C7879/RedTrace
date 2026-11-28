@@ -55,3 +55,4 @@
 - [x] Delete unreachable Independent Reason launch-context branches and unused string notice; retain active Planner/Worker contexts, scoped Hints, native graph notices, and historical Run records.
 - [x] Delete the ignored historical Run parameter from project-info projection and remove the dead detail scan and per-Project summary query feeding it.
 - [x] Fix the native parallel-Planner fixture to select the current Step by its execution contract ID rather than matching all message text.
+- [x] Reuse the validated Run and Graph Store view from `launchContext()` in private execution context; delete the duplicate reads without changing public context or isolation.

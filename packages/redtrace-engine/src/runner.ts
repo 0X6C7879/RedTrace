@@ -177,15 +177,13 @@ export function livePlan(store: Store, runId: string) {
 export function launchContext(store: Store, runId: string, maxSteps: number | null = null, incremental = false): ReturnType<typeof executionContext> | ReturnType<typeof plannerContext> {
   const run = store.run(runId)
   if(run.graphId)store=store.forGraph(run.projectId,run.graphId)
-  return run.activity==='plan'?plannerContext(store,run,maxSteps,incremental):executionContext(store,runId,maxSteps)
+  return run.activity==='plan'?plannerContext(store,run,maxSteps,incremental):executionContext(store,run,maxSteps)
 }
 export function reportContext(store: Store, run: Run, findingId: string) {
   if (run.graphId) store = store.forGraph(run.projectId, run.graphId)
   return { reportTrigger: { tool: 'submit_finding', finding_id: findingId, finding: store.readNode(run.projectId, findingId) } }
 }
-function executionContext(store:Store,runId:string,maxSteps:number|null) {
-  const run=store.run(runId)
-  if(run.graphId)store=store.forGraph(run.projectId,run.graphId)
+function executionContext(store:Store,run:Run,maxSteps:number|null) {
   const origin = store.node<Fact>(run.projectId, 'origin', 'fact')
   const step = store.assignment(run)
   const includeHints = !!run.stepId
