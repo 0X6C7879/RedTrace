@@ -46,7 +46,7 @@ export async function inspectToolCatalog(ctx, engine, manager, runtime) {
       } })
     for (const mode of ['general', 'benchmark']) {
       const project = store.createProject({ mode, title: 'Schema inspection', origin: 'tsecbench Schema inspection', goal: 'Inspect definitions', bootstrap: false }).project
-      add(legionTools(store, 'commander', project.id, config.maxSteps, () => {}, config, new CommanderTodos()), coordinatorRole(mode))
+      add(legionTools(store, 'commander', project.id, config.maxSteps, () => {}, config, new CommanderTodos(store, project.id)), coordinatorRole(mode))
       for (const role of MODE_ROLES[mode].slice(1)) {
         const graph = mode === 'benchmark' ? store.createGraph(project.id, { taskKey: role, title: role, origin: 'Schema inspection', goal: 'Inspect definitions' }) : store.projectGraphs(project.id)[0]
         const step = role==='general'?store.addPlanner(project.id,graph.id,{description:'Inspect definitions',sourceIds:[graph.originId]}):store.forGraph(project.id, graph.id).addStep(project.id, { role, taskKey: role, description: 'Inspect definitions', sourceIds: [graph.originId], goalId: graph.goalId })

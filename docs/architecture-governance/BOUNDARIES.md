@@ -73,6 +73,12 @@ The default layout `L=S=C` and intended WSL layout `L=C≠S` remain unchanged. B
 
 The runtime graph is materially mapped but not complete. The finite built-in path inventory above is checked against the Batch52 candidate, including its 480,421-byte `app-boot/lib/index.js`; the accepted runtime smoke also booted that candidate. The worktree's ignored DSH `lib/` is older and preserved rather than used as evidence for current source. Arbitrary user modules, all dynamic cycles and platform/root combinations remain outside this inventory. Local generated files or dependencies in another checkout are build evidence, not a tracked/deployment guarantee.
 
+## Task planning memory
+
+`src/legion-todos.ts` owns Todo shape, completion/evidence validation and persistence in SQLite `commander_todos`, keyed by Project and Graph. `CommanderTodos` requires the owning `Store` and Project ID; no independent in-memory Todo store remains. Reading JSON produces a detached snapshot, and writing JSON isolates caller arrays without an additional clone. Runtime task planners, chat inspection, graph/workbench views, schema inspection and tests use that same implementation. TodoList stays outside FGS and does not create or schedule Steps.
+
+`LegionStore.planningTodos()` caches wrappers over the same database; its Map contains no Todo data. Existing tool injection remains a reference to that same authority. Deleting those wrappers/parameters would expand caller changes without removing another business implementation, so this batch retains them.
+
 ## UI state and role configuration
 
 - Persisted project/configuration state is owned by Engine APIs and `Store`/`Configuration`; the Alpine UI holds view selection, filters, selected items, and edit drafts. Small browser-persistent preferences/selections are listed below; they do not replace server-owned domain state.

@@ -24,6 +24,7 @@
 - [x] Extend architecture maps for tests and build tooling with source-backed ownership and known contracts.
 - [x] Map UI composition, token owners, scoped styles, and the shared danger-confirmation entry point; defer cascade changes without rendered evidence.
 - [x] Delete the graph-request legacy fallback, old Intent canvas/Replay/timeline and native-to-legacy UI projection; migrate selection and Step actions to the native FGS response while retaining server exports.
+- [x] Remove the separate in-memory CommanderTodos implementation; schema inspection and snapshot tests use the existing SQLite authority.
 - [ ] Define API authentication expectations for explicit non-loopback binding; do not treat `x-redtrace-worker` provenance as caller authentication.
 - [x] Scan the resolvable Engine/compat/DSH source import graph, including literal dynamic imports and `require()` calls; no cycle was found.
 - [ ] Complete the runtime dependency graph for computed plugin loading, generated JavaScript, and native/vendor resolution before declaring cycle analysis complete.
