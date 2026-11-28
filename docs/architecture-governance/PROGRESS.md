@@ -17,6 +17,7 @@
 5. **Remaining source-of-truth review.** Tool-domain catalog is owned by native `domain-catalog.json` and consumed by TypeScript; Rust mission-role vocabulary and historical UI labels still need semantic/contract review before any consolidation.
 6. **Toolchain decision needed.** Root `package.json` declares pnpm, while root CI and tracked lockfiles use npm. This is an operational policy choice, not a safe incidental refactor.
 7. **Complexity hotspots to inspect by ownership seam, not file length:** Engine `store.ts`, DSH `plugins.ts`, Engine `operations.ts` and `capability-verbs.ts`.
+8. **Completed — extract the pure Store audit projection.** `conversationAuditEvents` and its event-kind allowlist now live in `audit-projection.ts`; Store keeps the compatibility re-export and all persistence/mutation responsibilities.
 
 ## Verification ledger
 
@@ -25,6 +26,7 @@
 - Batch 2: `npm run check --prefix packages/redtrace-engine` passed (`tsc --noEmit`); `node --test packages/redtrace-engine/test/architecture.test.ts` passed (1/1); `git diff --check` passed. The focused test was run directly rather than invoking the suite's native-build pretest.
 - Batch 3: `npm run check --prefix packages/redtrace-engine` passed (`tsc --noEmit`); `node --test packages/redtrace-engine/test/architecture.test.ts` passed (2/2); `git diff --check` passed. The enforcement covers literal module references in Engine `.ts` source, not dynamic paths stored as plugin data.
 - Batch 4: `npm run check --prefix packages/redtrace-engine` passed; the architecture and config API tests passed (4/4), including the `/worker-config` `role_groups` contract. Playwright at `http://127.0.0.1:63130` (1365×900) passed the LLM → 新增 Worker role-checkbox flow and the 设置 timeout-section flow; all three canonical roles appeared and were checked, with zero page errors. Screenshot: `/tmp/redtrace-worker-role-options.png`. The Engine-only fixture returned one unrelated `404 /__redtrace/plugins` because the DSH plugin host was not mounted; that path is registered by DSH. Browser plugin was unavailable, so Playwright was used. `git diff --check` passed.
+- Batch 5: `npm run check --prefix packages/redtrace-engine` passed; targeted architecture, audit, and workbench tests passed (24/24); `git diff --check` passed. The temporary links to ignored dependencies/native/DSH build outputs were removed after verification.
 
 ## Scope limits
 

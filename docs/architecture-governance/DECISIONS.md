@@ -27,3 +27,10 @@
 - **Context:** Worker role checkboxes and task timeout sections in `static/index.html` repeated the fixed role list even though DSH `roles.ts` owns the mode groups. The tool-permission UI already receives the groups from `/console/tools`, but worker configuration reads a different endpoint.
 - **Decision:** Add the canonical `MODE_ROLES` as `role_groups` to the existing `/worker-config` snapshot and derive worker-role choices and task-timeout sections from that data. Keep historical role labels and reporting separate.
 - **Consequences:** A new fixed role appears in the worker UI from one source; the `/worker-config` response gains an additive field. No new endpoint or duplicate role list is introduced.
+
+## ADR 0005 — Extract only the pure audit conversation projection from Store
+
+- **Status:** accepted
+- **Context:** `Store` is a transaction/persistence boundary with widespread direct callers. Splitting its mutation methods would leak invariants. `conversationAuditEvents` is a pure event projection used by Store, audit API, and workbench.
+- **Decision:** Keep Store persistence and lifecycle code together. Move the pure projection and its kind allowlist to `audit-projection.ts`; re-export it from Store for existing consumers while direct internal consumers import the canonical module.
+- **Consequences:** The projection has a clear owner and Store loses unrelated formatting logic without changing SQL, transaction behavior, or public import compatibility. Larger Store decomposition remains deferred.

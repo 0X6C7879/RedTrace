@@ -32,6 +32,10 @@ These bridges are real dependencies and currently make the package boundary host
 - Worker role choices and task-timeout sections now derive from the configuration snapshot's `role_groups`, sourced from DSH `MODE_ROLES`; older Planner/Worker/Reporter labels remain historical display concepts, not configurable roles.
 - API wrappers in `static/index.html`, `static/capabilities.js`, `static/audit.js`, and `static/operations.js` target different route/error semantics. Do not merge them solely because they all issue HTTP requests.
 
+## Store extraction seam
+
+`Store` remains the authority for SQLite schema, transactions, graph/run mutations, and lifecycle invariants. Its pure `conversationAuditEvents` projection now lives in `src/audit-projection.ts`; `Store` re-exports that symbol for compatibility while `audit-api.ts`, `workbench.ts`, and `Store` use the canonical projection module directly. No database or transaction code moved.
+
 ## Not established yet
 
 - Whether each plugin path can be expressed through a smaller stable host interface without a new forwarding layer.

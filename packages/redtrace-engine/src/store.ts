@@ -11,6 +11,8 @@ import { EventEmitter } from 'node:events'
 import { CONTEXT_FACT_SQL, factTitle, nodeContent } from './graph-content.ts'
 import { activeEvidence, HttpError, integer, now, requiredText, isScopeId } from './types.ts'
 import type { Activity, Evidence, Fact, Finding, Goal, Graph, GraphEvent, GraphNode, Input, Json, LegionAssignment, Project, ProjectGraph, Run, Step, Worker, GraphPlanner, TaskAssignment } from './types.ts'
+import { conversationAuditEvents } from './audit-projection.ts'
+export { conversationAuditEvents } from './audit-projection.ts'
 
 export const ACTIVE_NODE_SQL = "COALESCE(json_extract(data,'$.deleted'),0)=0"
 const toolAliases=new Map<string,[string,string]>([...Object.entries(TOOL_DOMAINS).flatMap(([name,actions])=>Object.entries(actions).map(([action,original])=>[original,[name,action]] as [string,[string,string]])),['http_batch',['http_session','batch']],['http_replay',['http_session','replay']]])
@@ -32,40 +34,6 @@ function graphEventPayload(payload: unknown): Record<string, Json> {
   }
   return result
 }
-
-const AUDIT_CONVERSATION_KINDS = new Set([
-  'system.prompt', 'user.message', 'assistant.message', 'assistant.delta',
-  'thinking.message', 'thinking.delta', 'tool.started', 'tool.completed',
-  'command.started', 'command.completed', 'skill.started', 'skill.completed',
-  'file.changed', 'run.completed', 'error', 'stderr',
-])
-
-export function conversationAuditEvents(event: Record<string, Json>): Record<string, Json>[] {
-  const data = event.data && typeof event.data === 'object' && !Array.isArray(event.data)
-    ? event.data as Record<string, Json> : {}
-  const message = data.message && typeof data.message === 'object' && !Array.isArray(data.message)
-    ? data.message as Record<string, Json> : undefined
-  if (data.type === 'message_end' && message) {
-    const blocks = Array.isArray(message.content)
-      ? message.content.filter((item): item is Record<string, Json> => !!item && typeof item === 'object' && !Array.isArray(item)) : []
-    const text = blocks.filter(item => item.type === 'text').map(item => String(item.text ?? '')).join('')
-    const thinking = blocks.filter(item => item.type === 'thinking' || item.type === 'reasoning')
-      .map(item => String(item.thinking ?? item.text ?? '')).join('')
-    const uid = String(event.event_uid ?? event.id ?? randomUUID())
-    if (message.role === 'user') return text ? [{ ...event, event_uid: `${uid}-user`, kind: 'user.message', role: 'user', content: text }] : []
-    if (message.role === 'assistant') return [
-      ...(thinking ? [{ ...event, event_uid: `${uid}-thinking`, kind: 'thinking.message', content: thinking }] : []),
-      ...(text ? [{ ...event, event_uid: `${uid}-text`, kind: 'assistant.message', role: 'assistant', content: text }] : []),
-    ]
-    return []
-  }
-  const kind = String(event.kind ?? '')
-  if (!AUDIT_CONVERSATION_KINDS.has(kind)) return []
-  const content = event.content ?? data.content
-  if (['system.prompt', 'user.message', 'assistant.message', 'assistant.delta', 'thinking.message', 'thinking.delta'].includes(kind) && !content) return []
-  return content === event.content ? [event] : [{ ...event, content }]
-}
-
 
 export class Store {
   readonly db: DatabaseSync
