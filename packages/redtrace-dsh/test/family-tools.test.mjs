@@ -4,6 +4,7 @@ import test from 'node:test'
 
 import { apply as webshellApply } from '../lib/webshell.js'
 import { apply as c2Apply } from '../lib/c2.js'
+import { initState, disposeState } from '../lib/state.js'
 
 test('every domain action round-trips and returned mappings remain independent', () => {
   for (const [domain, actions] of Object.entries(TOOL_DOMAINS)) for (const [action, original] of Object.entries(actions)) {
@@ -21,10 +22,11 @@ function collector() {
   return { tools, ctx: { tools: { register(tool) { tools.push(tool) } } } }
 }
 
-function withEnv(probe) {
-  const previous = {}
-  const env = { REDTRACE_TASK_TYPE: 'explore', REDTRACE_PROJECT_ID: 'proj/1', REDTRACE_WORKER: 'explorer', REDTRACE_SERVER: 'http://redtrace.test', REDTRACE_INTENT_ID: 'i001' }
-  for (const [name, value] of Object.entries(env)) { previous[name] = process.env[name]; process.env[name] = value }
+function withTask(probe) {
+  const shared = initState()
+  const execution = { agent: { id: 'family-fixture' } }
+  const task = { type: 'soldier', projectId: 'proj/1', worker: 'explorer', server: 'http://redtrace.test', intentId: 'i001' }
+  shared.tasks.set(execution.agent.id, task)
   const observed = []
   const previousFetch = globalThis.fetch
   globalThis.fetch = async (url, init) => {
@@ -32,9 +34,9 @@ function withEnv(probe) {
     return { ok: true, status: 201, async json() { return probe(observed.length) } }
   }
   return {
-    observed,
+    observed, execution, task,
     done() {
-      for (const [name, value] of Object.entries(previous)) { if (value === undefined) delete process.env[name]; else process.env[name] = value }
+      disposeState()
       globalThis.fetch = previousFetch
     },
   }
@@ -44,7 +46,7 @@ function actionTool(tools,name){const {domain,action}=domainAction(name),tool=to
 
 test('webshell plugin registers structured registration and the connectivity probe', async () => {
   const { tools, ctx } = collector()
-  await webshellApply(ctx, { types: ['explore'] })
+  await webshellApply(ctx)
   assert.deepEqual(tools.map(tool => tool.name), ['webshell_manage'])
   for (const tool of tools) {
     assert.equal(tool.parameters.type, 'object')
@@ -56,13 +58,13 @@ test('webshell plugin registers structured registration and the connectivity pro
 
 test('webshell_register posts the full connection form with its secret', async () => {
   const { tools, ctx } = collector()
-  await webshellApply(ctx, { types: ['explore'] })
+  await webshellApply(ctx)
   const register = actionTool(tools,'webshell_register')
-  const harness = withEnv(() => ({ resource: { id: 'ws_1' } }))
+  const harness = withTask(() => ({ resource: { id: 'ws_1' } }))
   try {
     const value = await register.execute(
       { target: 'http://target.test/shell.php', password: 's3cret', shell_type: 'php', protocol: 'raw', command_param: 'cmd' },
-      { concludeTurn() {} },
+      harness.execution,
     )
     assert.deepEqual(value, { resource: { id: 'ws_1' } })
     assert.equal(harness.observed.length, 1)
@@ -96,7 +98,7 @@ test('webshell_register posts the full connection form with its secret', async (
 
 test('c2 plugin registers listener, session, credential, profile, payload and session tools', async () => {
   const { tools, ctx } = collector()
-  await c2Apply(ctx, { types: ['explore'] })
+  await c2Apply(ctx)
   assert.deepEqual(tools.map(tool => tool.name), ['c2_manage','c2_payload'])
   for (const tool of tools) {
     assert.equal(tool.parameters.type, 'object')
@@ -110,13 +112,13 @@ test('c2 plugin registers listener, session, credential, profile, payload and se
 
 test('c2 listener creation posts the resource contract with worker provenance', async () => {
   const { tools, ctx } = collector()
-  await c2Apply(ctx, { types: ['explore'] })
+  await c2Apply(ctx)
   const create = actionTool(tools,'c2_listener_create')
-  const harness = withEnv(() => ({ resource: { id: 'lis_1' } }))
+  const harness = withTask(() => ({ resource: { id: 'lis_1' } }))
   try {
     const value = await create.execute(
       { listener_type: 'tcp_reverse', name: 'pivot', bind_port: 4444, callback_host: '10.0.0.5', profile_id: 'prf_1' },
-      { concludeTurn() {} },
+      harness.execution,
     )
     assert.deepEqual(value, { resource: { id: 'lis_1' } })
     assert.equal(harness.observed.length, 1)
@@ -140,13 +142,13 @@ test('c2 listener creation posts the resource contract with worker provenance', 
 
 test('c2 session creation carries the connection material into the secret', async () => {
   const { tools, ctx } = collector()
-  await c2Apply(ctx, { types: ['explore'] })
+  await c2Apply(ctx)
   const create = actionTool(tools,'c2_session_create')
-  const harness = withEnv(() => ({ resource: { id: 'ses_1' } }))
+  const harness = withTask(() => ({ resource: { id: 'ses_1' } }))
   try {
     await create.execute(
       { shell_type: 'ssh', target: '10.0.0.8', username: 'root', secret_type: 'password', secret: 'toor', port: 2222 },
-      { concludeTurn() {} },
+      harness.execution,
     )
     assert.equal(harness.observed.length, 1)
     assert.deepEqual(harness.observed[0].body, {
@@ -168,7 +170,29 @@ test('c2 session creation carries the connection material into the secret', asyn
 })
 
 test('every family action is reachable and missing/wrong action fields fail before HTTP',async()=>{
- const {tools,ctx}=collector();webshellApply(ctx,{types:['explore']});c2Apply(ctx,{types:['explore']});const harness=withEnv(()=>({ok:true,resource:{id:'fixture'}}))
+ const {tools,ctx}=collector();webshellApply(ctx);c2Apply(ctx);const harness=withTask(()=>({ok:true,resource:{id:'fixture'}}))
  const inputs={webshell_manage:{test:{target:'http://target.test/shell'},register:{target:'http://target.test/shell'}},c2_manage:{listener:{listener_type:'tcp_reverse',name:'local'},session:{shell_type:'ssh',target:'127.0.0.1'},credential:{name:'known',secret:'fixture'},profile:{name:'local'},kinds:{listener_id:'fixture'}},c2_payload:{oneliner:{listener_id:'fixture',kind:'bash'},build:{listener_id:'fixture',os:'linux',arch:'amd64'},external:{listener_id:'fixture'}}}
- try{for(const tool of tools)for(const [action,args]of Object.entries(inputs[tool.name]))await tool.execute({action,...args},{});assert.equal(harness.observed.length,10);const before=harness.observed.length;for(const args of [{action:'session',target:'local'},{action:'session',target:3,shell_type:'ssh'},{action:'missing'},{action:'profile',name:'x',secret:'wrong-action'}])await assert.rejects(async()=>tools.find(t=>t.name==='c2_manage').execute(args,{}));assert.equal(harness.observed.length,before)}finally{harness.done()}
+ try{for(const tool of tools)for(const [action,args]of Object.entries(inputs[tool.name]))await tool.execute({action,...args},harness.execution);assert.equal(harness.observed.length,10);const before=harness.observed.length;for(const args of [{action:'session',target:'local'},{action:'session',target:3,shell_type:'ssh'},{action:'missing'},{action:'profile',name:'x',secret:'wrong-action'}])await assert.rejects(async()=>tools.find(t=>t.name==='c2_manage').execute(args,harness.execution));assert.equal(harness.observed.length,before)}finally{harness.done()}
+})
+
+test('family tools require the live Agent task and its Engine server even with ambient identity', async () => {
+  const { tools, ctx } = collector(); webshellApply(ctx)
+  const harness = withTask(() => ({ ok: true }))
+  const tool = tools[0], args = { action: 'test', target: 'http://target.test/shell' }
+  const env = { REDTRACE_TASK_TYPE: 'soldier', REDTRACE_PROJECT_ID: 'ambient', REDTRACE_WORKER: 'ambient', REDTRACE_SERVER: 'http://ambient.test', REDTRACE_INTENT_ID: 'ambient' }
+  const previous = Object.fromEntries(Object.keys(env).map(name => [name, process.env[name]]))
+  Object.assign(process.env, env)
+  try {
+    for (const execution of [{}, { agent: { id: 'unknown' } }]) await assert.rejects(tool.execute(args, execution), /no live task/)
+    harness.task.type = 'general'
+    await assert.rejects(tool.execute(args, harness.execution), /soldier tools are not available to general/)
+    harness.task.type = 'soldier'; delete harness.task.server
+    await assert.rejects(tool.execute(args, harness.execution), /missing its Engine server/)
+    disposeState()
+    await assert.rejects(tool.execute(args, harness.execution), /no live task/)
+    assert.equal(harness.observed.length, 0)
+  } finally {
+    for (const [name, value] of Object.entries(previous)) { if (value === undefined) delete process.env[name]; else process.env[name] = value }
+    harness.done()
+  }
 })
