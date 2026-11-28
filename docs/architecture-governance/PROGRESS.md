@@ -20,9 +20,10 @@
 8. **Completed — extract the pure Store audit projection.** `conversationAuditEvents` and its event-kind allowlist now live in `audit-projection.ts`; Store keeps the compatibility re-export and all persistence/mutation responsibilities.
 9. **Pending decisions recorded.** Root package-manager migration and Node support-range centralization are documented as explicit follow-ups; no lockfile, CI, or runtime policy was changed.
 10. **Completed — remove duplicate operation terminal status list.** `capability-verbs.ts` now consumes `terminalTasks` exported by `operations.ts` rather than copying the four terminal values. Agent verbs/adapters and backend execution remain separate because they have distinct contracts. No task lifecycle, storage, or API behavior was changed.
-11. **Completed — trace the principal DSH-to-Engine runtime bridge.** The map now distinguishes host-plane `module` mounts from catalog/UI `modulePath` values, records Cordis/Engine scheduler lifecycle, per-Execute tool mounting, feature-gate consumers, loader roots, Web Search package resolution, and the shared Rust binary/catalog path. It explicitly does not claim a complete dynamic/generated dependency graph. The exported `Scheduler` constructor also retains an unused optional callback pending compatibility review.
+11. **Completed — trace the principal DSH-to-Engine runtime bridge.** The map now distinguishes host-plane `module` mounts from catalog/UI `modulePath` values, records Cordis/Engine scheduler lifecycle, per-Execute tool mounting, feature-gate consumers, loader roots, Web Search package resolution, and the shared Rust binary/catalog path. It explicitly does not claim a complete dynamic/generated dependency graph.
 12. **Completed — align resource registration help with its schema.** The `resource_register` description now names `host` and `entry`, which were already accepted by the canonical `resourceKinds` schema. Focused capability tests assert both kinds and the description marker; no validation or persistence behavior changed.
 13. **Completed — extend the ownership map for configuration, environment, and recovery.** The map now records `Configuration` as the config authority, the single Worker-shell environment forwarding path, intentionally distinct shell/knowledge/console environment boundaries, and the separation between Engine task recovery and DSH provider-call retry. No speculative shared helper or policy merge was introduced.
+14. **Completed — remove the inert Scheduler adapter-gate pass-through.** Engine initialization no longer passes a closure to Scheduler's unused fifth argument. Critical-event gating remains at Cordis's `graphUpdate()` call site; the optional constructor parameter is retained for compatibility.
 
 ## Verification ledger
 
@@ -37,6 +38,8 @@
 - Batch 7: architecture-map update only; `git diff --check` passed. No runtime code or contract changed, so no build or tests were run.
 - Batch 8: baseline capability tests were 3/3 before the description change. After the change, the same focused capability/operations tests passed 3/3; Engine type-check passed with the existing temporary DSH build link; `git diff --check` passed. Temporary links were removed after verification.
 - Batch 9: ownership-map documentation only; `git diff --check` passed. No runtime code or contract changed, so no build or tests were run.
+- Batch 10 baseline: focused critical-event/native runtime tests passed (17/17) and Engine type-check passed after temporarily linking existing dependencies, DSH build output, and the native binary into the worktree. An initial test attempt before linking the native binary failed to resolve `redtrace_native.node`; rerunning with the link succeeded. No tracked files were changed during baseline.
+- Batch 10 after change: the same focused tests passed (17/17), `npm run check --prefix packages/redtrace-engine` passed, and `git diff --check` passed. Temporary symlinks were removed after validation.
 
 ## Scope limits
 

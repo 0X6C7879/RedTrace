@@ -56,12 +56,12 @@
 - **Decision:** Keep `Operations.terminalTasks` as the sole status list and have capability dispatch consume it. Keep resource registration, Agent verb/adapter, and backend execution contracts in their existing ownership modules.
 - **Consequences:** Status meaning and ordering do not change; no schema, route, or task lifecycle behavior changes. A future terminal status update now has one source for Operations and capability dispatch.
 
-## ADR 0009 — Defer removing the unused Scheduler callback parameter
+## ADR 0009 — Remove the inert Scheduler gate pass-through
 
-- **Status:** pending compatibility decision
-- **Context:** The Engine package root exports `Scheduler`, whose optional fifth constructor callback is currently unused. The production critical-event gate is applied by Cordis when it calls `graphUpdate()`, while Engine construction still passes the callback.
-- **Decision:** Do not remove or repurpose the constructor parameter until it is clear whether external callers rely on the exported signature. Treat the internal pass-through as stale plumbing, but preserve the public surface for now.
-- **Consequences:** A no-op optional parameter remains temporarily; current runtime gating behavior is unchanged. A future removal requires an explicit compatibility/migration decision.
+- **Status:** accepted
+- **Context:** The Engine package root exports `Scheduler`, whose optional fifth constructor callback is unused. The production critical-event gate is applied by Cordis when it calls `graphUpdate()`, while Engine construction passed an inert callback that captured the same adapter gate.
+- **Decision:** Remove the unused internal pass-through, but keep the optional constructor parameter to preserve the exported signature for external callers.
+- **Consequences:** No scheduling or critical-notice behavior changes. One no-op closure is deleted; the unused optional public parameter remains until a separate compatibility decision justifies removing it.
 
 ## ADR 0010 — Keep resource registration help aligned with its schema
 
