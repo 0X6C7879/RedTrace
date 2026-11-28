@@ -6,3 +6,10 @@
 - **Context:** Engine `config-api.ts` depended on the package composition root (`index.ts`) only to consume the `ProbeModel` callback type. The root already imports `config-api.ts` to assemble the service, creating an unnecessary reverse type dependency. Engine and DSH also share runtime contracts whose ownership has not yet been fully classified.
 - **Decision:** Keep Agent execution in DSH and persistence/scheduling in Engine. Put the probe callback contract in the module that consumes it (`config-api.ts`) and re-export it from the package root. Defer moves of shared role/tool catalogs until their real consumers and compatibility semantics are documented.
 - **Consequences:** The `config-api.ts` → `index.ts` type-only edge is removed without changing the public `ProbeModel` type path or runtime behavior. This does not claim that the broader Engine/DSH integration boundary is fully decoupled.
+
+## ADR 0002 — Engine implementation modules do not import the package root
+
+- **Status:** accepted
+- **Context:** The package root assembles implementation modules. An implementation-to-root dependency reverses that direction and can create cycles or hide ownership behind the public barrel.
+- **Decision:** Engine source modules other than `index.ts` must not import, re-export from, dynamically import, or `require` that root. Public consumers may continue to use the root export.
+- **Consequences:** A focused AST test guards this boundary. It prevents this specific dependency inversion only; it does not enforce all Engine/DSH or Engine-internal layering rules.

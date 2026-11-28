@@ -11,15 +11,17 @@
 ## Findings and completed batches
 
 1. **Completed — remove an API type back-edge.** `config-api.ts` imported `ProbeModel` from the `index.ts` composition root, while `index.ts` imports `configRoutes`. The type is now owned and exported by `config-api.ts`; the package root re-exports it, preserving the public type name. No runtime behavior changes.
-2. **Boundary inventory needed.** Engine and DSH contain direct cross-package imports for shared role/tool contracts and runtime integration. Classify those imports before adding enforcement; do not relocate catalogs just to make directories symmetric.
-3. **Source-of-truth review needed.** Role and tool vocabularies appear in TypeScript, the UI, and Rust. Some values may represent UI labels, native capability names, or legacy compatibility; compare semantics and persisted/API contracts before consolidating.
-4. **Toolchain decision needed.** Root `package.json` declares pnpm, while root CI and tracked lockfiles use npm. This is an operational policy choice, not a safe incidental refactor.
-5. **Complexity hotspots to inspect by ownership seam, not file length:** Engine `store.ts`, DSH `plugins.ts`, Engine `operations.ts` and `capability-verbs.ts`.
+2. **Completed — prevent composition-root back-edges.** `test/architecture.test.ts` checks static imports, re-exports, and dynamic imports in Engine source modules so the package `index.ts` remains an outward-facing composition root. This guard covers the demonstrated defect, not all package layering.
+3. **Boundary inventory needed.** Engine and DSH contain direct cross-package imports for shared role/tool contracts and runtime integration. Classify those imports before adding broader enforcement; do not relocate catalogs just to make directories symmetric.
+4. **Source-of-truth review needed.** Role and tool vocabularies appear in TypeScript, the UI, and Rust. Some values may represent UI labels, native capability names, or legacy compatibility; compare semantics and persisted/API contracts before consolidating.
+5. **Toolchain decision needed.** Root `package.json` declares pnpm, while root CI and tracked lockfiles use npm. This is an operational policy choice, not a safe incidental refactor.
+6. **Complexity hotspots to inspect by ownership seam, not file length:** Engine `store.ts`, DSH `plugins.ts`, Engine `operations.ts` and `capability-verbs.ts`.
 
 ## Verification ledger
 
 - Baseline Engine type check passed in the primary checkout. In the isolated worktree, the first check could not find `tsc`; after linking the already-installed local dependency directories and DSH build output into the disposable worktree, the unchanged baseline check passed.
-- Batch 1 modified check: `npm run check --prefix packages/redtrace-engine` passed (`tsc --noEmit`). `git diff --check` passed. Runtime tests were not run because this change only relocates a type alias and preserves the public root export.
+- Batch 1: `npm run check --prefix packages/redtrace-engine` passed (`tsc --noEmit`); `git diff --check` passed. Runtime tests were not run because this change only relocates a type alias and preserves the public root export.
+- Batch 2: `npm run check --prefix packages/redtrace-engine` passed (`tsc --noEmit`); `node --test packages/redtrace-engine/test/architecture.test.ts` passed (1/1); `git diff --check` passed. The focused test was run directly rather than invoking the suite's native-build pretest.
 
 ## Scope limits
 
