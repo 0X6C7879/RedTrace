@@ -29,7 +29,7 @@ test('Planner wake keeps active frontier and changed nodes instead of repeating 
  const p=store.createProject({mode:'benchmark',title:'fixture',origin:'scope',goal:'goal',bootstrap:false}).project,g=store.createGraph(p.id,{taskKey:'task',title:'task',origin:'scope',goal:'goal'}),s=store.forGraph(p.id,g.id)
  store.addPlanner(p.id,g.id,{description:'plan',sourceIds:[g.originId]});const run=s.claim(p.id,'plan',worker),first=launchContext(store,run.id) as any
  assert(first.plannerRound.overview);store.completePlanning(run.id,first.plannerRound.triggers.cursor,'confirmed state');store.finishRun(run.id,'succeeded')
- const fact=s.addFact(p.id,'new verified result',{evidence:[{description:'reference'}]});await new Promise(r=>setTimeout(r,850));const next=s.claim(p.id,'plan',worker),wake=launchContext(store,next.id,[],null,true) as any
+ const fact=s.addFact(p.id,'new verified result',{evidence:[{description:'reference'}]});await new Promise(r=>setTimeout(r,850));const next=s.claim(p.id,'plan',worker),wake=launchContext(store,next.id,null,true) as any
  assert(!wake.plannerRound.overview);assert(wake.plannerRound.frontier.changedNodes.some((n:any)=>n.id===fact.id));assert(wake.plannerRound.frontier.goals.length);assert.equal(wake.plannerRound.state,'confirmed state')
  }finally{store.close()}
 })

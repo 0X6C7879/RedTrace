@@ -63,7 +63,7 @@ try{
  scheduler=new Scheduler(store,configuration.resolvedSnapshot().config,async context=>{
   const step=store.assignment(context.run);let handle,finished=false
   const tools=graphTools(context,()=>{finished=true}),setup=async scoped=>{
-   scoped.tools.restrict({allow:[]});scoped.systemPrompt.section({name:'fixture-role',order:0,text:()=>activityPrompt(context.run.activity,step,'benchmark',taskTodoOwner(step,store))})
+   scoped.tools.restrict({allow:[]});scoped.systemPrompt.section({name:'fixture-role',order:0,text:()=>activityPrompt(step,'benchmark',taskTodoOwner(step,store))})
    const accepting=new Set();scoped.on('session/event',(_s,e)=>{if(e.type==='tool/call'){store.toolStarted(context.run.id,String(e.data.callId),e.data,false);if(e.data.name==='legion_accept')accepting.add(String(e.data.callId))}if(e.type==='tool/result'&&e.data.message?.source?.callId){store.toolEnded(context.run.id,String(e.data.message.source.callId),e.data);if(accepting.has(String(e.data.message.source.callId))){assert(!e.data.error&&!e.data.isError&&!e.data.message.isError,'acceptance result must not be aborted');acceptanceSettled=true}}})
    for(const tool of tools)scoped.tools.register({name:tool.name,description:tool.description,parameters:JSON.parse(JSON.stringify(tool.parameters)),output:{schema:{type:'object',additionalProperties:true},render:(_a,v)=>v.content},async execute(args,execution){const output=await tool.execute(execution.callId,args,execution.signal);if(output.terminate)execution.concludeTurn();return output}})
   }

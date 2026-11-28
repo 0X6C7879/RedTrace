@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module'
-import { executorRole, coordinatorRole, executionRole, isReportStep } from '../../redtrace-dsh/src/roles.ts'
+import { executorRole, executionRole, isReportStep } from '../../redtrace-dsh/src/roles.ts'
 import { Type } from 'typebox'
 import type { TSchema, Static } from 'typebox'
 import type { AgentTool, AgentToolResult } from './tool-types.ts'
@@ -9,7 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { Store } from './store.ts'
 import type { TaskContext } from './scheduler.ts'
-import type { EngineConfig, Fact, Json, Step, Project, Run, Goal, Input, TaskAssignment, GraphPlanner } from './types.ts'
+import type { EngineConfig, Fact, Json, Step, Run, Goal, Input, TaskAssignment, GraphPlanner } from './types.ts'
 import { ProjectEvidence } from './project-evidence.ts'
 import { LegionStore } from './legion-store.ts'
 import { legionTools } from './legion-tools.ts'
@@ -134,7 +134,7 @@ export function graphTools(context: TaskContext, finish: () => void): AgentTool[
   } }))
 }
 
-export const activityPrompt = (_activity: 'decide' | 'execute' | 'plan', step?: TaskAssignment, mode: 'benchmark' | 'general' = 'benchmark', planner = true) => missionPrompt(isReportStep(step) ? executorRole(mode) : executionRole(mode, step?.role), mode, planner, step ? { projectId: String(step.projectId), graphId: String(step.graphId), taskKey: String(step.taskKey), ...('specialist' in step && step.specialist ? {specialist: JSON.stringify(step.specialist)} : {}), bootstrap: !!('bootstrap' in step && step.bootstrap), reporting: isReportStep(step) } : undefined)
+export const activityPrompt = (step?: TaskAssignment, mode: 'benchmark' | 'general' = 'benchmark', planner = true) => missionPrompt(isReportStep(step) ? executorRole(mode) : executionRole(mode, step?.role), mode, planner, step ? { projectId: String(step.projectId), graphId: String(step.graphId), taskKey: String(step.taskKey), ...('specialist' in step && step.specialist ? {specialist: JSON.stringify(step.specialist)} : {}), bootstrap: !!('bootstrap' in step && step.bootstrap), reporting: isReportStep(step) } : undefined)
 
 export function taskPlanningContext(store: Store, step: TaskAssignment): { coordinator: { receiver: string }; taskPlanner?: { stepId: string; role: Step['role']; receiver?: string; sessionId?: string } | null; planningTodos?: Todo[] } {
   if (store.project(step.projectId).mode === 'general') {
@@ -146,8 +146,8 @@ export function taskPlanningContext(store: Store, step: TaskAssignment): { coord
     ...(planner?.id === step.id ? { planningTodos: new CommanderTodos(store, step.projectId).list(step.graphId!) } : {}) }
 }
 
-export function activityLimits(config: EngineConfig, activity: 'decide' | 'execute' | 'plan', step?: TaskAssignment, mode: 'benchmark'|'general' = 'benchmark') {
-  return config.taskLimits?.[activity==='decide'?coordinatorRole(mode):isReportStep(step)?executorRole(mode):step?.role??executorRole(mode)] ?? {timeout:config.executeTimeout,concludeTimeout:config.concludeTimeout}
+export function activityLimits(config: EngineConfig, step?: TaskAssignment, mode: 'benchmark'|'general' = 'benchmark') {
+  return config.taskLimits?.[isReportStep(step)?executorRole(mode):step?.role??executorRole(mode)] ?? {timeout:config.executeTimeout,concludeTimeout:config.concludeTimeout}
 }
 
 const livePlans = new WeakMap<Store, Map<string, { revision: number; bound: number; text: string }>>()
@@ -174,46 +174,34 @@ export function livePlan(store: Store, runId: string) {
   return text
 }
 
-export function launchContext(store: Store, runId: string, channels?: unknown[], maxSteps?: number | null, incremental?: boolean): ReturnType<typeof executionContext> | ReturnType<typeof plannerContext>
-export function launchContext(store: Store, runId: string, channels: unknown[] = [], maxSteps: number | null = null, incremental = false) {
+export function launchContext(store: Store, runId: string, maxSteps: number | null = null, incremental = false): ReturnType<typeof executionContext> | ReturnType<typeof plannerContext> {
   const run = store.run(runId)
   if(run.graphId)store=store.forGraph(run.projectId,run.graphId)
-  return run.activity==='plan'?plannerContext(store,run,maxSteps,incremental):executionContext(store,runId,channels,maxSteps)
+  return run.activity==='plan'?plannerContext(store,run,maxSteps,incremental):executionContext(store,runId,maxSteps)
 }
 export function reportContext(store: Store, run: Run, findingId: string) {
   if (run.graphId) store = store.forGraph(run.projectId, run.graphId)
   return { reportTrigger: { tool: 'submit_finding', finding_id: findingId, finding: store.readNode(run.projectId, findingId) } }
 }
-function executionContext(store:Store,runId:string,channels:unknown[],maxSteps:number|null) {
+function executionContext(store:Store,runId:string,maxSteps:number|null) {
   const run=store.run(runId)
   if(run.graphId)store=store.forGraph(run.projectId,run.graphId)
   const origin = store.node<Fact>(run.projectId, 'origin', 'fact')
   const step = store.assignment(run)
   const includeHints = !!run.stepId
-  const acknowledgedHintSeq = run.activity === 'decide' ? store.project(run.projectId).acknowledgedHintSeq ?? 0 : 0
   const hints = includeHints ? store.db.prepare(`SELECT n.data FROM nodes n JOIN events e
     ON e.project_id=n.project_id AND e.node_id=n.id AND e.type='hint.added'
     WHERE n.project_id=? AND (? IS NULL OR n.graph_id=?) AND n.kind='hint' AND COALESCE(json_extract(n.data,'$.deleted'),0)=0
-    AND COALESCE(json_extract(e.data,'$.hintSeq'),1)>?
-    AND (?=1 OR json_extract(n.data,'$.stepId') IS NULL OR json_extract(n.data,'$.stepId')=?) ORDER BY (json_extract(n.data,'$.stepId')=?) DESC, n.rowid LIMIT 9`)
-    .all(run.projectId,run.graphId??null,run.graphId??null, acknowledgedHintSeq, run.activity === 'decide' ? 1 : 0, run.stepId,run.stepId).map(row => JSON.parse(String(row.data)) as Input) : []
-  const goal = run.activity === 'decide' ? store.node<Goal>(run.projectId, 'goal', 'goal') : undefined
+    AND COALESCE(json_extract(e.data,'$.hintSeq'),1)>0
+    AND (json_extract(n.data,'$.stepId') IS NULL OR json_extract(n.data,'$.stepId')=?) ORDER BY (json_extract(n.data,'$.stepId')=?) DESC, n.rowid LIMIT 9`)
+    .all(run.projectId,run.graphId??null,run.graphId??null,run.stepId,run.stepId).map(row => JSON.parse(String(row.data)) as Input) : []
   return { projectId: run.projectId, graphId:run.graphId, ...(run.handoff ? {handoff:{confirmedState:run.handoff,predecessorRunId:run.predecessorRunId}} : {}),
     ...(!step || taskTodoOwner(step, store) ? { planningCapacity: store.planningCapacity(run.projectId, maxSteps) } : {}),
     ...(!step || taskTodoOwner(step, store) ? { acknowledgementBoundary: store.acknowledgementBoundary(run.id) } : {}), scope: { id: origin.id, description: origin.description },
     ...(step ? {dependencies:step.sourceIds.filter(id=>id!==origin.id).map(id=>store.readNode(run.projectId,id))} : {}),
     ...(step ? taskPlanningContext(store, step) : {}),
-    ...(goal ? { goal: { id: goal.id, description: goal.description, status: goal.status },
-      evidenceSeq: run.planningEvidenceSeq ?? 0, hintSeq: run.planningHintSeq ?? 0, criticalSeq: run.planningCriticalSeq ?? 0, graphCursor: run.deliveredGraphCursor ?? 0,
-      } : {}),
     ...(hints.length ? { hints: { unverified: true, items: hints.slice(0, 8).map(h => ({ id: h.id, content: h.content })), hasMore: hints.length > 8,
-      ...(hints.length > 8 ? { read: { tool: 'read_graph', kinds: ['hint'], offset: 0, limit: 100 }, filter: { ...(run.activity === 'decide' ? { allSteps: true } : { stepId: run.stepId }), includeProjectHints: true } } : {}) } } : {}),
-    ...(channels.length ? { channels } : {}) }
-}
-
-export function criticalNotice(project: Project, run: Run, notifiedSeq: number, enabled = true) {
-  return enabled && run.activity === 'decide' && project.status === 'active' && (project.criticalSeq ?? 0) > Math.max(run.planningCriticalSeq ?? 0, notifiedSeq)
-    ? `运行时已验证新的关键状态变化（可能包含能力失效）；criticalSeq=${project.criticalSeq}。读取 FGS，将其与当前计划合并，只重排仍有效的 Step。` : undefined
+      ...(hints.length > 8 ? { read: { tool: 'read_graph', kinds: ['hint'], offset: 0, limit: 100 }, filter: { stepId: run.stepId, includeProjectHints: true } } : {}) } } : {}) }
 }
 
 export function graphUpdate(store: Store, projectId: string, cursor: number, stepId: string | null, runId?: string, criticalEnabled = true) {
