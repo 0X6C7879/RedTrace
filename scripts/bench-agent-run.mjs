@@ -76,7 +76,7 @@ try {
     const file = 'packages/redtrace-dsh/lib/spill.js'
     const source = execFileSync('git', ['show', '42d6b795:packages/redtrace-dsh/src/spill.ts'], { cwd: repository, encoding: 'utf8' })
     sources.push([new URL(file, new URL('../', import.meta.url)).href, source])
-    const codeRoot = process.env.REDTRACE_DSH_ROOT ?? process.env.REDTRACE_CODE_ROOT
+    const codeRoot = process.env.REDTRACE_DSH_ROOT
     if (codeRoot) sources.push([new URL(file, pathToFileURL(realpathSync(codeRoot) + path.sep)).href, source])
   }
   writeFileSync(hook, `import {registerHooks} from 'node:module';

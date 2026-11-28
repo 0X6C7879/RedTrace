@@ -80,7 +80,7 @@ try {
     raw.tasks = { commander: { timeout: 45, conclude_timeout: 5 }, general: { timeout: 30, conclude_timeout: 5 }, soldier: { timeout: 30, conclude_timeout: 5 }, scout: { timeout: 20, conclude_timeout: 5 } }
   })
   const reservation = createServer(); await new Promise(resolve => reservation.listen(0,'127.0.0.1',resolve)); const port=reservation.address().port; await new Promise(resolve => reservation.close(resolve)); api = 'http://127.0.0.1:' + port
-  child = spawn(process.execPath, [root + '/scripts/run-redtrace-node.mjs','--root',work,'--host','127.0.0.1','--port',String(port)], { cwd: root, env: { ...process.env, DSH_HOME: work + '/.dsh', REDTRACE_SOURCE_ROOT: root, REDTRACE_CODE_ROOT: dependencyRoot, REDTRACE_DSH_ROOT: dependencyRoot, REDTRACE_DATA_ROOT: work + '/.redtrace' }, stdio: ['ignore','pipe','pipe'] })
+  child = spawn(process.execPath, [root + '/scripts/run-redtrace-node.mjs','--root',work,'--host','127.0.0.1','--port',String(port)], { cwd: root, env: { ...process.env, DSH_HOME: work + '/.dsh', REDTRACE_SOURCE_ROOT: root, REDTRACE_DSH_ROOT: dependencyRoot, REDTRACE_DATA_ROOT: work + '/.redtrace' }, stdio: ['ignore','pipe','pipe'] })
   const closed = new Promise(resolve => child.once('close', () => { ended = true; resolve() }))
   for (const stream of [child.stdout,child.stderr]) stream.on('data', b => { logs = (logs + b).slice(-80000) })
   const deadline = Date.now()+20000

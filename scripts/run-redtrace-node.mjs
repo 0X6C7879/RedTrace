@@ -23,7 +23,7 @@ if (values.help) { console.log('RedTrace Node: --root DIR --host 127.0.0.1 --por
   if (process.env.BRAVE_API_KEY) config.commit(config.read().revision, raw => { raw.common_env = { ...raw.common_env, BRAVE_API_KEY: process.env.BRAVE_API_KEY } })
   if (values.mock) config.commit(config.read().revision, raw => { raw.workers = [{ name: 'mock', provider: 'mock', max_running: 4 }] })
   process.env.REDTRACE_DSH_WEB_HOST = values.host; process.env.REDTRACE_DSH_WEB_PORT = values.port
-  process.env.REDTRACE_CODE_ROOT = codeRoot; process.env.REDTRACE_SOURCE_ROOT = sourceRoot
+  process.env.REDTRACE_DSH_ROOT = codeRoot; process.env.REDTRACE_SOURCE_ROOT = sourceRoot
   process.env.DSH_SESSION_ROOT = path.join(managed, 'sessions')
   process.env.REDTRACE_NODE_OPTIONS = JSON.stringify({ root, database: path.join(managed, 'engine.db'), configuration: config.filename, server: `http://${values.host}:${values.port}` })
   const { boot, installFailLoud } = await import(pathToFileURL(path.join(codeRoot, 'vendor/deepseek-harness/packages/boot/app-boot/lib/index.js')).href)
