@@ -179,8 +179,12 @@ test('worker settings load the canonical snapshot and keep defaults and editable
 
 test('workspace Mission detail preserves Park and paused distinction instead of displaying stale Worker activity',()=>{
   const app=page()
-  assert.equal(app.intentStatusLabel({state:'parked',status:'parked',worker:'old'}),'已搁置 · Park')
-  assert.equal(app.intentStatusLabel({state:'open',status:'paused',worker:null}),'执行暂停（非 Park）')
+  assert.equal(app.legionStatus('parked'),'已搁置 · Park')
+  assert.equal(app.legionStatus('paused'),'执行暂停（非 Park）')
+  const step={id:'paused-step',status:'paused',worker:'old',executionProfile:'direct'}
+  app.fgs={project:{status:'active'},steps:[step]};app.project=app.fgs;app.fgsSelection={type:'step',id:step.id}
+  assert.equal(app.selectedEditableStepRecord(),step)
+  step.status='parked';assert.equal(app.selectedEditableStepRecord(),null)
   assert.equal(app.legionTaskFinished({steps:[{taskKey:'a',status:'done'}]},'a'),true)
   assert.equal(app.legionTaskFinished({steps:[]},'a'),false)
 })

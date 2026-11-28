@@ -44,7 +44,7 @@ test('FGS exposes cancellation only, never evidence or Hint deletion', () => {
   const html = source('static/index.html')
   assert.doesNotMatch(html, /releaseSelectedFact|deleteHint|deleteSelectedIntent|evidence\/manage/)
   const page = app()
-  assert.equal(typeof page.cancelSelectedIntent, 'function')
+  assert.equal(typeof page.setFgsStatus, 'function')
   const {store} = fixture()
   try {
     const router = routes(); graphRoutes(router, store)
@@ -57,15 +57,15 @@ test('front-end cancellation changes status without deleting the Mission or its 
   const {store,project}=fixture()
   try {
     const step=store.addStep(project.id,{description:'Retained Mission',sourceIds:['origin']})
-    const page=app();page.project=page.nativeProject(store.graph(project.id));page.selectedProjectId=project.id
-    page.selectedNode={type:'intent',id:step.id};page.selectedIntentRecord=()=>page.project.intents.find((s:any)=>s.id===step.id)
-    page.requestDangerConfirm=async()=>true;page.clearSelection=()=>{};page.loadProject=async()=>{};page.updateGraph=()=>{};page.showToast=()=>{}
+    const page=app();page.fgs=store.graph(project.id);page.project=page.fgs;page.selectedProjectId=project.id
+    page.fgsSelection={type:'step',id:step.id}
+    page.requestDangerConfirm=async()=>true;page.loadProject=async()=>{};page.updateGraph=()=>{};page.selectFgsNode=()=>{};page.showToast=()=>{}
     const router=routes();graphRoutes(router,store)
     page.api=async(method:string,url:string,value:any)=>{
       assert.equal(method,'PATCH');assert.equal(value.status,'cancelled');assert.equal(value.expectedVersion,step.version)
       return router.handlers.get('PATCH /v2/projects/:project/steps/:node')!({req:body(value),params:{project:project.id,node:step.id}})
     }
-    await page.cancelSelectedIntent()
+    await page.setFgsStatus('cancelled')
     assert.equal(store.node(project.id,step.id,'step').status,'cancelled')
     assert.deepEqual(store.node(project.id,step.id,'step').sourceIds,['origin'])
   } finally {store.close()}
@@ -168,11 +168,11 @@ test('legacy project matches latest Runs with one history pass', () => {
   } finally { store.close() }
 })
 
-test('FGS refresh reads one graph and omits retired Reason; legacy fallback is lazy', async () => {
+test('FGS refresh uses one native graph and reports failures without switching implementations', async () => {
   const { store, project } = fixture()
   try {
     const router = routes(); graphRoutes(router, store)
-    const page = app(); page.selectedProjectId = project.id; page.showToast = () => {}
+    const page = app(); page.selectedProjectId = project.id; const errors: string[] = []; page.showToast = (message: string) => errors.push(message)
     const urls: string[] = [], nativeGraph = store.graph.bind(store)
     let reads = 0
     store.graph = (...args: any[]) => { reads++; return nativeGraph(...args) }
@@ -181,14 +181,22 @@ test('FGS refresh reads one graph and omits retired Reason; legacy fallback is l
       if (new URL(url,'http://fixture').pathname.endsWith('/usage')) return { total: 0 }
       return router.handlers.get(url.startsWith('/v2/') ? 'GET /v2/projects/:project/graph' : 'GET /projects/:project')!({ params: { project: project.id }, url: new URL(url, 'http://fixture') })
     }
-    await page.loadProject(project.id)
+    assert.equal(await page.loadProject(project.id), true)
     assert.equal(reads, 1); assert.equal(urls.length, 2)
     assert.equal(page.project.project.reason, undefined)
+    assert.equal(page.project, page.fgs)
+    const current = page.fgs
     urls.length = 0
     const api = page.api
     page.api = async (method: string, url: string) => { if (url.startsWith('/v2/')) { urls.push(url); throw new Error('FGS unavailable') }; return api(method, url) }
-    await page.loadProject(project.id)
-    assert.equal(urls.length, 3); assert.equal(page.project.project.reason, undefined)
+    assert.equal(await page.loadProject(project.id), false)
+    assert.equal(urls.length, 2); assert.equal(page.fgs, current); assert.equal(page.project, current)
+    assert.deepEqual(errors, ['FGS unavailable'])
+    let finish: (value: unknown) => void = () => {}
+    page.api = async (_method: string, url: string) => url.startsWith('/v2/') ? new Promise(resolve => { finish = resolve }) : { total: 7 }
+    const pending = page.loadProject(project.id)
+    page.selectedGraphId = 'another-graph'; finish({ project: { id: 'obsolete' } })
+    assert.equal(await pending, false); assert.equal(page.fgs, current); assert.equal(page.project, current)
   } finally { store.close() }
 })
 
@@ -240,4 +248,20 @@ test('unused bindings are removed without dropping Run validation or project/ada
   } finally { store.close() }
 })
 
-test('FGS compatibility view distinguishes Park from pause and labels the Soldier initial Mission',async()=>{const page=app(),{store}=fixture();try{const p=store.createProject({title:'Initial',origin:'local',goal:'verify',bootstrap:true}).project;store.addStep(p.id,{description:'assigned',sourceIds:['origin'],role:'soldier',taskKey:'initial',bootstrap:true});let intent=page.nativeProject(store.graph(p.id)).intents[0];assert.equal(intent.role,'soldier');assert.equal(page.openIntentNodeLabel(intent),'Soldier · 初始');const{LegionStore}=await import('../src/legion-store.ts');new LegionStore(store).park(p.id,'initial','blocked','new evidence');intent=page.nativeProject(store.graph(p.id)).intents[0];assert.equal(intent.state,'parked');assert.equal(page.openIntentNodeType(intent),'parked');assert.equal(page.openIntentNodeLabel(intent),'Park')}finally{store.close()}})
+test('native Step actions read the selected record, persist isolation and conclusion, and keep Park closed', async () => {
+  const page=app(),{store,project}=fixture()
+  try {
+    const step=store.addStep(project.id,{description:'assigned',sourceIds:['origin'],role:'soldier',taskKey:'initial',bootstrap:true})
+    page.selectedProjectId=project.id;page.fgsSelection={type:'step',id:step.id}
+    page.loadProject=async()=>{page.fgs=store.graph(project.id);page.project=page.fgs};page.updateGraph=()=>{};page.showToast=()=>{}
+    await page.loadProject();assert.equal(page.selectedOpenStepRecord(),page.fgs.steps[0]);assert.equal(page.selectedEditableStepRecord(),page.fgs.steps[0])
+    const router=routes();graphRoutes(router,store)
+    page.api=async(method:string,url:string,value:any)=>router.handlers.get(`${method} /projects/:project/intents/:node/${url.endsWith('/conclude')?'conclude':'execution-profile'}`)!({req:body(value),params:{project:project.id,node:step.id}})
+    await page.toggleSelectedStepExecutionProfile();assert.equal(store.node(project.id,step.id,'step').executionProfile,'isolated')
+    page.openConcludeStep(page.selectedOpenStepRecord());page.concludeForm.description='Verified native Step output'
+    await page.concludeStep();assert.equal(store.node(project.id,step.id,'step').status,'done');assert.equal(store.graph(project.id).facts.at(-1)!.description,'Verified native Step output')
+    const parked=store.addStep(project.id,{description:'blocked',sourceIds:['origin'],role:'soldier',taskKey:'parked'})
+    const{LegionStore}=await import('../src/legion-store.ts');new LegionStore(store).park(project.id,'parked','blocked','new evidence')
+    page.fgsSelection={type:'step',id:parked.id};await page.loadProject();assert.equal(page.fgsSelectionRecord().status,'parked');assert.equal(page.selectedOpenStepRecord(),null)
+  } finally {store.close()}
+})
