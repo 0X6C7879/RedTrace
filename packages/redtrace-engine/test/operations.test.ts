@@ -42,6 +42,8 @@ test('local resource ownership and Unicode downloads', async t => {
 
 test('resource operations use real HTTP, keep global provenance and enforce existing ownership contracts', async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'redtrace-operations-')), wire: string[] = []
+  let releaseSerialCommand!: () => void, serialCommandStarted!: () => void
+  const serialGate = new Promise<void>(resolve => { releaseSerialCommand = resolve }), serialStarted = new Promise<void>(resolve => { serialCommandStarted = resolve })
   const remote = createServer(async (req, res) => {
     const chunks = []; for await (const c of req) chunks.push(c)
     if (req.url?.startsWith('/sessions')) { res.setHeader('Content-Type', 'application/json'); return res.end(JSON.stringify({ sessions: [{ id: 'ext-1', hostname: 'external-host' }] })) }
@@ -49,6 +51,7 @@ test('resource operations use real HTTP, keep global provenance and enforce exis
     if (req.url === '/execute') { res.setHeader('Content-Type', 'application/json'); return res.end(JSON.stringify(executionResult('external adapter verified', 0))) }
     const form = new URLSearchParams(Buffer.concat(chunks).toString()); wire.push(form.get('cmd') ?? '')
     if (form.get('cmd')?.includes("eval 'wait'")) return
+    if (form.get('cmd')?.includes('serial-a')) { serialCommandStarted(); await serialGate }
     res.end(fixtureFrame(form.get('cmd') ?? '', /RT_[a-f0-9]+/.exec(form.get('cmd') ?? '')?.[0] ?? 'local adapter verified'))
   })
   await new Promise<void>(resolve => remote.listen(0, '127.0.0.1', resolve))
@@ -80,6 +83,16 @@ test('resource operations use real HTTP, keep global provenance and enforce exis
     assert.equal(wire.length, 1); assert.match(wire[0], /echo fixture/)
     const task = engine.operations.task(run.data.task.id), output = await request(task.result_ref)
     assert.equal(output.data, 'local adapter verified'); assert.equal(engine.store.graph(project.id).facts.length, 1)
+    const firstSerial = engine.operations.createTask(project.id, id, { action: 'command', arguments: { command: 'serial-a' } })
+    let secondSerial: any, serialTimeout!: NodeJS.Timeout
+    try {
+      const started = await Promise.race([serialStarted.then(() => true), new Promise<boolean>(resolve => { serialTimeout = setTimeout(() => resolve(false), 1000) })])
+      assert.ok(started, 'first operation must reach the remote command handler')
+      secondSerial = engine.operations.createTask(project.id, id, { action: 'command', arguments: { command: 'serial-b' } })
+      await new Promise<void>(resolve => setImmediate(resolve))
+      assert.equal(engine.operations.task(secondSerial.id).status, 'queued')
+    } finally { clearTimeout(serialTimeout); releaseSerialCommand() }
+    await Promise.all([firstSerial, secondSerial].map(task => waitFor(task.id, 'succeeded')))
     const worker = { 'X-RedTrace-Worker': 'worker-1' }
     assert.equal((await request(`${base}/resources/${id}/worker-control`, 'POST', { paused: true })).status, 200)
     assert.equal((await request(`${base}/resources/${id}/tasks`, 'POST', { action: 'command', arguments: { command: 'blocked' } }, worker)).status, 423)

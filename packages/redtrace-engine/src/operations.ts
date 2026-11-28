@@ -33,7 +33,7 @@ async function rawBody(req: RequestContext['req'], limit = 64 * 1024 * 1024) {
 export class Operations {
   readonly store: Store
   readonly outputRoot: string
-  private running = new Map<string, { abort: AbortController; completion: Promise<void> }>()
+  private running = new Map<string, { abort: AbortController; completion: Promise<void>; resourceId: string }>()
   private listeners = new Map<string, net.Server | net.Socket>()
   private channels = new Map<string, net.Socket>()
   private staleTimer: NodeJS.Timeout
@@ -75,17 +75,22 @@ export class Operations {
   wake() { queueMicrotask(() => { if (!this.closed) this.dispatch() }) }
   private dispatch() {
     const db = this.store.db
-    for (const [id, entry] of this.running) if (this.task(id).cancel_requested) entry.abort.abort()
+    const runningResources = new Set<string>()
+    for (const [id, entry] of this.running) {
+      if (this.task(id).cancel_requested) entry.abort.abort()
+      runningResources.add(entry.resourceId)
+    }
     for (const row of db.prepare("SELECT t.* FROM operation_tasks t JOIN shared_resources r ON r.id=t.resource_id WHERE t.status='queued' AND t.cancel_requested=0 AND r.kind IN ('webshell','c2_session','entry') ORDER BY t.created_at").all()) {
       if (this.running.size >= 8) break
       const task = row as any, resource = this.resource(task.resource_id), abort = new AbortController()
-      if ([...this.running.keys()].some(id => this.task(id).resource_id === task.resource_id)) continue
+      if (runningResources.has(task.resource_id)) continue
       const connection = resource.kind === 'c2_session' ? JSON.parse(resource.metadata_json).connection_type : undefined
       if (!this.beforeDispatch(task, resource)) continue
       if (resource.kind === 'c2_session' && !this.channels.has(task.resource_id) && !['direct', 'external_c2'].includes(connection)) continue
       this.store.transaction(() => { db.prepare("UPDATE operation_tasks SET status='running',started_at=? WHERE id=? AND status='queued'").run(now(), task.id); this.audit(task.project_id, task.resource_id, task.id, task, `operation.${task.action}`, 'running') })
       const cwd = path.join(this.outputRoot, 'operations', task.id); mkdirSync(cwd, { recursive: true })
-      const entry = { abort, completion: Promise.resolve() }; this.running.set(task.id, entry)
+      const entry = { abort, completion: Promise.resolve(), resourceId: task.resource_id }; this.running.set(task.id, entry)
+      runningResources.add(task.resource_id)
       entry.completion = (async () => {
         try {
           const channel = this.channels.get(task.resource_id)
