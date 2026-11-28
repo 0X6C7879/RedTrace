@@ -116,7 +116,8 @@ export function graphTools(context: TaskContext, finish: () => void): AgentTool[
   }
   if (!reporting && step?.role!=='general') tools.push(...knowledgeTools(evidenceRoot, context))
   const plannerTools = new Set(['read_graph','read_graph_delta','evidence_read','project_evidence_read', ...roleTools.map(t => t.name)])
-  return tools.filter(t => step?.role !== 'general' || plannerTools.has(t.name)).map(t => ({ ...t, description:store.project(run.projectId).mode==='general'?t.description.replaceAll('Commander','Planner').replaceAll('Soldier','Worker').replaceAll('Sapper','FGS'):t.description, execute: async (...args) => {
+  const general = store.project(run.projectId).mode === 'general'
+  return tools.filter(t => step?.role !== 'general' || plannerTools.has(t.name)).map(t => ({ ...t, description:general?t.description.replaceAll('Commander','Planner').replaceAll('Soldier','Worker').replaceAll('Sapper','FGS'):t.description, execute: async (...args) => {
     validateToolArguments(t.name, t.parameters, args[1])
     if (!efficiencyToolAvailable(context, t.name)) throw new Error('Efficiency tool plugin is disabled')
     if (signal.aborted || store.run(run.id).status !== 'running') throw new Error('Activity has stopped')
