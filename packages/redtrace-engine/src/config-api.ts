@@ -14,13 +14,13 @@ const positive = Type.Integer({ minimum: 1 }), policy = Type.Union(['auto_max', 
 const workerSchema = Type.Object({ expected_revision: revision, original_name: Type.Optional(Type.Union([text, Type.Null()])), name: text, provider: text, roles: Type.Optional(Type.Array(Type.Union(FIXED_ROLES.map(role => Type.Literal(role))), { uniqueItems: true })), model: Type.Optional(text), enabled: Type.Optional(Type.Boolean()), priority: Type.Integer(), max_running: positive })
 const providerSchema = Type.Object({ expected_revision: revision, name: text, api: Type.Optional(Type.Union(['openai-completions', 'openai-responses', 'anthropic-messages'].map(v => Type.Literal(v)))), base_url: text, api_key: Type.Optional(Type.Union([Type.String(), Type.Null()])), api_key_env: Type.Optional(Type.Union([Type.String(), Type.Null()])), models: Type.Array(Type.Object({ id: text, context_window: Type.Optional(positive), max_tokens: Type.Optional(positive), reasoning: Type.Optional(policy), reasoning_efforts: Type.Optional(Type.Union([Type.Record(Type.String(), Type.Union([Type.String(), Type.Null()])), Type.Boolean(), Type.Null()])), thinking_format: Type.Optional(Type.Union(['auto', 'deepseek', 'openai', 'none'].map(v => Type.Literal(v)))) }), { minItems: 1 }) })
 export function configRoutes(router: Router, configuration: Configuration, probeModel?: ProbeModel) {
-  const checkRevision = (expected: string) => { if (configuration.read().revision !== expected) throw new HttpError(409, 'worker configuration changed; reload before saving') }
   const workerIndex = (raw: RawConfig, name: string) => { const i = raw.workers.findIndex(w => w.name === name); if (i < 0) throw new HttpError(400, 'Worker not found'); return i }
   const workerValue = (b: any, previous?: RawConfig['workers'][number]) => ({ ...previous, ...(b.roles !== undefined ? { roles: b.roles } : {}), name: b.name, provider: b.provider, model: b.model ?? 'mock', enabled: b.enabled ?? true, priority: b.priority, max_running: b.max_running })
   const testCache = new Map<string, { at: number; value: { ok: boolean; status: number | null; duration_ms: number; detail: string; cached: boolean } }>()
   const probeWorker = async (b: any, original: string | null, signal: AbortSignal) => {
-    checkRevision(b.expected_revision)
-    const { raw: saved } = configuration.read(), raw = structuredClone(saved), i = original ? workerIndex(raw, original) : -1
+    const { raw, revision } = configuration.read()
+    if (revision !== b.expected_revision) throw new HttpError(409, 'worker configuration changed; reload before saving')
+    const i = original ? workerIndex(raw, original) : -1
     const value = workerValue(b, i >= 0 ? raw.workers[i] : undefined)
     if (i >= 0) raw.workers[i] = value; else raw.workers.push(value)
     const config = configuration.resolve(raw), worker = config.workers.find(w => w.name === b.name)!
