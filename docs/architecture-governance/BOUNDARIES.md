@@ -43,6 +43,12 @@ These bridges are real dependencies and currently make the package boundary host
 
 Do not extract a cross-language sensitive-name helper or merge these environment builders without first preserving each boundary's threat and data-flow semantics.
 
+## Role vocabulary across TypeScript and Rust
+
+DSH `src/roles.ts` owns the current TypeScript `MODE_ROLES` contract and legacy role normalization. Rust `native/src/runtime/missions.rs` intentionally repeats the valid mode/role combinations at the N-API boundary before generating the Mission. The duplication is a boundary validation contract, not an internal copy that can be deleted without changing invalid-input behavior. `test/native-runtime.test.ts` now iterates the DSH role contract against the real Native Mission entry point and checks rejection of invalid/retired roles, preventing quiet drift without introducing code generation or a shared JSON layer.
+
+Historical `planner`, `worker`, and `reporter` values remain meaningful in migration, persisted Step/report handling, or reporting/UI history. They are not current configurable mode roles; do not rewrite history/display concepts to match `MODE_ROLES`.
+
 ## Error and retry ownership
 
 - Engine `src/model-recovery.ts` is the task-level recovery authority (`RECOVERABLE_MODEL_FAILURES`, classification, delay, and recovery-worker selection). Scheduler watchdog handling, Store planner retry state, and the project-stop guard consume that policy for different lifecycle decisions.
