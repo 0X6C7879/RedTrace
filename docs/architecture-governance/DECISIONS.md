@@ -90,3 +90,10 @@
 - **Context:** Browser caches/preferences, API request helpers, Cordis logs, server error responses, project ownership checks (including audit deletion), worker provenance, C2 credentials, and deletion confirmations have different lifetimes and security purposes. Listener and session token persistence also differ.
 - **Decision:** Document their current owners and keep them separate absent a demonstrated behavioral duplicate. Do not treat `x-redtrace-worker` as authentication or infer a remote-access policy from loopback default binding. Resolve API authentication requirements before endorsing non-loopback exposure.
 - **Consequences:** The oneliner-kinds route now checks the requested project's resource ownership, and audit-event/C2 cleanup is project-scoped except through `_global`; authorized response shapes and global semantics are unchanged. Other storage, logging, and client-cache behavior is unchanged. Remote-bind deployments remain outside the assurance established by this map; reverse-proxy and deployment controls require separate review. Listener/session token storage differences remain explicit.
+
+## ADR 0014 — Share the retryable model failure-code set
+
+- **Status:** accepted
+- **Context:** `src/models.ts` placed six provider retry codes in the DSH `retryPolicy`, while `compat/llm.mjs` repeated the same set when preserving an exhausted pre-content error for DSH's bounded retry. The compatibility layer also has a broader provider-failover policy, and Engine task recovery has separate lifecycle semantics.
+- **Decision:** Own the six common codes once as `RETRYABLE_MODEL_FAILURE_CODES` in `src/models.ts`; use it for the provider retry policy, exhausted-error retention, and as a subset of broad failover eligibility. Keep additional failover codes/status rules and task-level `model-recovery.ts` separate.
+- **Consequences:** The repeated literals are removed without changing routing, retry limits, statuses, payloads, or Agent-visible context. Each provider profile receives its own array copy, so downstream config mutation cannot alter the shared source list.

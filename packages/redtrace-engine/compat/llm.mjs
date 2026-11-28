@@ -1,5 +1,5 @@
 import { Configuration } from '../src/config.ts'
-import { providerProfiles } from '../src/models.ts'
+import { providerProfiles, RETRYABLE_MODEL_FAILURE_CODES } from '../src/models.ts'
 import { mount } from '../../redtrace-dsh/lib/loader.js'
 
 export const name = 'redtrace-llm-pi-ai'
@@ -32,7 +32,8 @@ function canFailover(reason, signal) {
   if (['INVALID_REQUEST', 'CONTEXT_WINDOW_EXCEEDED', 'ABORTED'].includes(failure.code)) return false
   const status = failure.status ?? Number(failure.message.match(/\b([45]\d{2})\b/)?.[1])
   if (status) return [401, 402, 403, 404, 408, 429].includes(status) || status >= 500
-  return ['AUTH', 'QUOTA', 'ACCOUNT_QUOTA', 'ACCOUNT_SIGN_IN_REQUIRED', 'ACCOUNT_TOKEN_INVALID', 'QUOTA_EXCEEDED', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', 'STREAM_CLOSED', 'EMPTY_RESPONSE', 'MISSING_CREDENTIAL', 'INVALID_CREDENTIAL'].includes(failure.code)
+  return ['AUTH', 'QUOTA', 'ACCOUNT_QUOTA', 'ACCOUNT_SIGN_IN_REQUIRED', 'ACCOUNT_TOKEN_INVALID', 'QUOTA_EXCEEDED', 'MISSING_CREDENTIAL', 'INVALID_CREDENTIAL'].includes(failure.code)
+    || RETRYABLE_MODEL_FAILURE_CODES.includes(failure.code)
 }
 
 const addUsage = (left = {}, right = {}) => Object.fromEntries(
@@ -89,7 +90,7 @@ export function installModelPolling(ctx, providers, polling = {}) {
         if (chunk.type === 'finish') {
           if(chunk.reason.kind==='error') {
             session?.append('llm/polling-failed',{provider,model:options.model,code:chunk.reason.failure.code,failure:chunk.reason.failure,usage})
-            if(!emitted&&['RATE_LIMIT','SERVER','TIMEOUT','TRANSPORT','STREAM_CLOSED','EMPTY_RESPONSE'].includes(chunk.reason.failure.code))retryableFailure=chunk.reason
+            if(!emitted&&RETRYABLE_MODEL_FAILURE_CODES.includes(chunk.reason.failure.code))retryableFailure=chunk.reason
           }
           if (!emitted && attempt + 1 < members.length && canFailover(chunk.reason, options.signal)) {
             spent = addUsage(spent, usage)
