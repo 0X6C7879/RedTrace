@@ -20,7 +20,8 @@ export function reporterTools(context: TaskContext, finish: () => void): AgentTo
           value = { runs: rows.map(row => ({ ...JSON.parse(String(row.data)), cursor: Number(row.rowid) })), nextBefore: rows.length === limit ? Number(rows.at(-1)!.rowid) : null }
         } else {
           const producer = store.db.prepare('SELECT data FROM audit_runs WHERE project_id=? AND id=?').get(run.projectId, args.run_id)
-          if (!producer || JSON.parse(String(producer.data)).graph_id !== run.graphId || store.project(run.projectId).mode==='general' && JSON.parse(String(producer.data)).task_type==='planner' || store.project(run.projectId).mode==='general' && JSON.parse(String(producer.data)).task_type==='general') throw new HttpError(404, 'Producer Run not in this Graph')
+          const metadata = producer && JSON.parse(String(producer.data))
+          if (!producer || metadata.graph_id !== run.graphId || store.project(run.projectId).mode==='general' && ['planner','general'].includes(metadata.task_type)) throw new HttpError(404, 'Producer Run not in this Graph')
           value = readRunTrace(store,run.projectId,args.run_id,{before,limit:args.limit??30,query:args.query,eventId:args.event_id},run.graphId??undefined)
         }
         const text=JSON.stringify(value)
