@@ -3895,8 +3895,8 @@ function redtraceApp() {
         api_key_env: form.api_key_env.trim() || null,
         models: form.models.map(model => ({
           id: model.id,
-          context_window: Number(model.context_window) || 1000000,
-          max_tokens: Number(model.max_tokens) || 128000,
+          context_window: Number(model.context_window) || undefined,
+          max_tokens: Number(model.max_tokens) || undefined,
           reasoning: model.reasoning || 'auto_max',
           reasoning_efforts: this.providerModelReasoningEfforts(model),
           thinking_format: form.api === 'openai-completions'

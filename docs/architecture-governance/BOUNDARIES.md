@@ -78,6 +78,7 @@ External or LAN binding authentication remains a deployment/product decision. Th
 ## Configuration and environment ownership
 
 - `packages/redtrace-engine/src/config.ts` is the authority for configuration parsing, normalization, secret-at-rest handling, commits, and snapshots. `config-api.ts` validates request shapes and delegates writes to `Configuration`; it is not a second configuration model.
+- Provider form numeric limits remain empty when absent; the UI request omits falsey values and the Provider API supplies persisted defaults. Raw YAML model limits are optional and snapshots preserve absence; `Configuration.resolve()` produces required runtime limits. Do not merge these representation boundaries by filling snapshot fields or repeating numeric defaults in the UI request.
 - `scripts/run-redtrace-node.mjs` imports `BRAVE_API_KEY` into the same `raw.common_env` path. DSH `src/domain.ts` owns the single `applyCommonEnv()` forwarding implementation for Worker shells, invoked during the Cordis refresh flow and covered by `packages/redtrace-dsh/test/common-env.test.mjs`.
 - Engine `toolEnvironment()` and `knowledgeEnvironment()` intentionally differ: shell tools strip credential-shaped ambient variables and overlay explicit common environment, while knowledge lookup retains path/data lookup inputs and its query server performs its own credential stripping. `compat/console.mjs` redacts sensitive names for a different console-display boundary; similar regular expressions are not evidence of a shared policy.
 
