@@ -42,12 +42,12 @@
 - **Decision:** Do not change the declaration, lockfiles, CI, or scripts as part of architecture cleanup. Treat the root package-manager choice as an explicit migration decision requiring one owner and one lockfile strategy.
 - **Consequences:** The mismatch remains visible and documented rather than being silently normalized into a partially migrated state. DSH’s separate pnpm workflow remains unchanged.
 
-## ADR 0007 — Keep runtime Node checks until support policy is centralized
+## ADR 0007 — Retain runtime Node checks and verify the declared range
 
-- **Status:** pending follow-up
+- **Status:** accepted
 - **Context:** Root and Engine package manifests declare the same Node range (`^24.11.0 || >=26.0.0`), while Engine and launcher entrypoints also reject unsupported versions at runtime. Removing a check could change startup behavior; leaving all values duplicated allows drift.
-- **Decision:** Keep the existing manifest and runtime checks for now. First add an executable consistency check or a shared policy source with verified launcher coverage; then consider deleting duplicate literals.
-- **Consequences:** Current startup safeguards and declared support remain unchanged. The duplication is tracked as a bounded follow-up rather than expanded into a speculative abstraction.
+- **Decision:** Keep the manifest and runtime checks; use `launcher.test.ts` to verify the manifests against their lockfiles and the JavaScript/Unix runtime guards against supported and rejected versions. Keep Windows CMD execution in the Windows CI path; a separate negative-version test for that batch branch is not currently justified.
+- **Consequences:** Startup safeguards and declared support remain unchanged. The range is mechanically checked at the existing seams without a new shared module, dependency, or Agent-facing configuration. Duplicate runtime literals remain, and a future change may remove them only if it reduces complexity without changing startup behavior.
 
 ## ADR 0008 — Reuse the canonical operation terminal statuses
 
