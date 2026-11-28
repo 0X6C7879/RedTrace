@@ -30,6 +30,7 @@
 - [x] Share provider retryable failure codes across model profiles and compatibility-layer error handling without merging provider failover or task recovery policies.
 - [x] Remove per-queued-candidate SQLite lookups used only to discover active operation resource IDs; preserve the existing same-resource serialization contract.
 - [x] Mechanically verify the Node support range across package manifests, lockfiles, JavaScript guards, and launcher paths before changing runtime checks; Windows CMD rejection cases remain without a dedicated isolated test.
+- [x] Replace `Store.graphDelta()`'s repeated one-row `events()` read for `hasMore` with an equivalent existence query; keep the larger `plannerEvents()` N+1 path deferred.
 
 ## Completed
 

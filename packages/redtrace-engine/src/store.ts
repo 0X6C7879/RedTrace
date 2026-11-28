@@ -775,7 +775,8 @@ export class Store {
     const current = changed.length ? this.db.prepare(`SELECT id,data FROM nodes WHERE project_id=? AND id IN (${changed.map(() => '?').join(',')}) AND ${ACTIVE_NODE_SQL} AND ${CONTEXT_FACT_SQL}`).all(projectId, ...changed, projectId, projectId) : []
     const byId = new Map(current.map(row => [String(row.id), nodeContent({ version: 1, ...JSON.parse(String(row.data)) } as GraphNode)]))
     const nodes = changed.flatMap(id => byId.has(id) ? [byId.get(id)!] : [])
-    return { events, nodes, cursor, hasMore: this.events(projectId, cursor, 1).length > 0, evidenceSeq, hintSeq }
+    const hasMore = !!this.db.prepare('SELECT 1 FROM events WHERE project_id=? AND id>?'+this.graphFilter()+' LIMIT 1').get(projectId, cursor)
+    return { events, nodes, cursor, hasMore, evidenceSeq, hintSeq }
   }
   addFact(id: string, description: string, options: { title?: string; doc?: Evidence; runId?: string; stepId?: string; creator?: string; evidence?: Evidence[] } = {}): Fact {
     return this.transaction(() => {
