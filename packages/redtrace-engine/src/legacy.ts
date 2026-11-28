@@ -20,12 +20,11 @@ export function legacyProject(store: Store, id: string) {
     intents: graph.steps.filter(s => !s.deleted).map(s => legacyIntent(s, latest.get(s.id))),
     hints: graph.hints.map(h => ({ id: h.id, content: h.content, creator: h.creator, created_at: h.createdAt })), blackboard_revision: p.revision }
 }
-export function legacySummary(store: Store, id: string) {
-  const project = legacyProjectInfo(store.project(id))
+export function legacySummary(store: Store, project: Project) {
   const counts = store.db.prepare(`SELECT SUM(kind='fact') AS facts, SUM(kind='step') AS steps,
     SUM(kind='step' AND status='running') AS working,
     SUM(kind='step' AND status IN ('pending','paused')) AS unclaimed,
-    SUM(kind='hint') AS hints FROM nodes WHERE project_id=? AND ${ACTIVE_NODE_SQL}`).get(id)!
-  return { ...project, fact_count: Number(counts.facts ?? 0) + 1, intent_count: Number(counts.steps ?? 0),
+    SUM(kind='hint') AS hints FROM nodes WHERE project_id=? AND ${ACTIVE_NODE_SQL}`).get(project.id)!
+  return { ...legacyProjectInfo(project), fact_count: Number(counts.facts ?? 0) + 1, intent_count: Number(counts.steps ?? 0),
     working_intent_count: Number(counts.working ?? 0), unclaimed_intent_count: Number(counts.unclaimed ?? 0), hint_count: Number(counts.hints ?? 0) }
 }

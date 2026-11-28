@@ -241,3 +241,10 @@
 - **Context:** Legacy title/status/reopen handlers called `legacyProject(...).project`, hydrating every graph node and Run and constructing discarded Intent projections. A populated real HTTP fixture read 203–205 nodes and 100–101 Runs per response while returning only metadata. The existing `legacyProjectInfo()` already defines that response shape; rename/status already return the updated native Project.
 - **Decision:** Use those native mutation results directly, applying the canonical metadata projector only at the legacy representation boundary. After reopen, project the single Project record and return the original Hint. Keep the full legacy projection for actual detail/create responses. Reject a full-graph cache, a new mutation abstraction and unrelated API migration.
 - **Consequences:** Mutation response construction no longer scales with accumulated graph/Run history. No persistence, transaction, status policy, schema, compatibility layer, model input or production control changes. Local HTTP counters and matching three-state contract checks substantiate removed work; individual request timing samples do not establish end-to-end gains.
+
+## ADR 0035 — Reuse the Project already owned by the list
+
+- **Status:** accepted
+- **Context:** `/projects` loaded each Project, passed only its ID to `legacySummary()`, then read and parsed that same record again. A 20-Project HTTP fixture observed 20 redundant point reads; the native list read none.
+- **Decision:** Pass the canonical Project into the existing summary helper, retain the aggregate count SQL and project only through `legacyProjectInfo()`. Migrate the sole production caller and existing regression. Reject a cache, another summary path and compatibility overloads.
+- **Consequences:** One metadata read/parse per listed Project disappears. The synchronous route has no interleaved mutation between row loading and projection. Response/count semantics and the Store's transaction ownership remain unchanged; no new runtime mechanism or model input.

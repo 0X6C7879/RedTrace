@@ -39,7 +39,7 @@ export function graphRoutes(router: Router, store: Store, planningTodos?: (proje
   }
   const createSchema = Type.Object({ mode:Type.Union([Type.Literal('benchmark'),Type.Literal('general')]), title: text, origin: text, goal: text, bootstrap_enabled: Type.Optional(Type.Boolean()), bootstrap: Type.Optional(Type.Boolean()), hints: Type.Optional(Type.Union([Type.Null(), Type.Array(Type.Object({ content: text, creator: text }))])) })
   for (const prefix of ['', '/v2']) {
-    router.add('GET', `${prefix}/projects`, c => view(c).projects().map(project => prefix ? project : legacySummary(view(c), project.id)))
+    router.add('GET', `${prefix}/projects`, c => view(c).projects().map(project => prefix ? project : legacySummary(view(c), project)))
     router.add('POST', `${prefix}/projects`, async c => {
       const input = await body(c.req, createSchema), graph = view(c).createProject({ ...input, hints: input.hints ?? [], bootstrap: input.bootstrap ?? input.bootstrap_enabled })
       send(c.res, prefix ? graph : legacyProject(view(c), graph.project.id), 201)
