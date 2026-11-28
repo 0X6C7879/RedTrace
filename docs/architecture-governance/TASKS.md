@@ -25,6 +25,7 @@
 - [ ] Complete the runtime dependency graph for computed plugin loading, generated JavaScript, and native/vendor resolution before declaring cycle analysis complete.
 - [x] Review the oneliner-kinds listener lookup with its caller and align it with project resource ownership.
 - [x] Scope Operations audit-event and C2-event deletions to the requested project while preserving `_global` behavior.
+- [x] Cover the audit-delete project boundary and `_global` exception in the existing HTTP contract test.
 
 ## Completed
 
