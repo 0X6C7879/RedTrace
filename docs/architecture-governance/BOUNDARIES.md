@@ -176,3 +176,7 @@ Native file tools use existing `applyPatch:false` at both host/session compositi
 ## Installation authority (Batch53)
 
 Root and Engine npm lockfiles own their explicit npm install/ci paths. The root manifest has no package-manager pin: the retired pnpm11.7.0 field had no owning script. DSH's vendor manifest/pnpm lock remain an independent install boundary; `dsh-pnpm.mjs` reads that selected root's pin, currently11.28.5, and no root declaration. Do not add a second root workspace/installer to unify these separate dependency trees.
+
+## Mission isolation mutation (Batch61)
+
+The workspace uses `PATCH /v2/projects/:project/steps/:node` with native `executionProfile`, `expectedVersion` and revision `mode`. Unclaimed Steps amend in place; previously claimed ordinary Steps use Store's existing replacement lifecycle and the UI selects the returned Step ID. A paused Run with pending tools remains `unknown`, its replacement remains `blocked`, and existing resolution releases it. Claimed bootstrap Steps cannot be replaced; unclaimed bootstrap settings remain editable. The legacy execution-profile route has no remaining caller and is deleted. The separate conclude route retains its atomic claim/Fact/finish contract; it is not a generic Step edit.
