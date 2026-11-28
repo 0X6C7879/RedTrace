@@ -69,3 +69,10 @@
 - **Context:** The `resource_register` schema already accepted `host` and `entry` through the canonical `resourceKinds` list, but its user-facing description omitted them.
 - **Decision:** Update only the description and regression coverage; keep the schema and resource ownership unchanged.
 - **Consequences:** Agent-facing help now names every non-server-owned registerable kind without changing validation or persistence behavior.
+
+## ADR 0011 — Preserve separate configuration, environment, and recovery boundaries
+
+- **Status:** accepted
+- **Context:** Configuration writes, Worker-shell environment forwarding, knowledge lookup environment, console redaction, provider-call retry (`models.ts`/LLM polling and DSH's vendored retry), and Engine task recovery have related names but different owners and lifecycle/security semantics.
+- **Decision:** Keep `Configuration`, `applyCommonEnv()`, the distinct Engine environment builders, console redaction, provider retry, and `model-recovery.ts` as separate authorities. Document their seams instead of introducing a cross-language helper or merged retry policy without a demonstrated duplicate behavior.
+- **Consequences:** Existing security and retry semantics remain unchanged; future changes have explicit owners and must preserve the boundary-specific contracts.
