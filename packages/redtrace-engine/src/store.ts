@@ -408,7 +408,7 @@ export class Store {
         if(known&&!this.db.prepare('SELECT 1 FROM project_artifact_graphs WHERE project_id=? AND graph_id=? AND artifact_id=?').get(node.projectId,node.graphId??null,evidence.artifactId))throw new HttpError(422,'Cross-Graph artifact reference')
       }
     }
-    node.version = prior ? (JSON.parse(String(prior.data)).version ?? 1) + 1 : 1
+    node.version = prior ? (previous!.version ?? 1) + 1 : 1
     this.db.prepare('INSERT INTO nodes(project_id,id,kind,data,graph_id) VALUES (?,?,?,?,?) ON CONFLICT(project_id,id) DO UPDATE SET data=excluded.data')
       .run(node.projectId, node.id, node.kind, JSON.stringify(node), node.graphId ?? null)
   }
