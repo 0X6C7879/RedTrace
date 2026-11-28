@@ -140,7 +140,7 @@ test('a failed batch retains single-flight until all remaining requests settle',
   assert.equal(page.error, '')
 })
 
-test('legacy summary avoids full graph/history reads and preserves all counts', () => {
+test('legacy summary uses the listed Project without graph/history reads and preserves all counts', () => {
   const { store, project } = fixture()
   try {
     for (const status of ['pending', 'paused', 'blocked', 'running', 'done', 'cancelled']) {
@@ -149,10 +149,11 @@ test('legacy summary avoids full graph/history reads and preserves all counts', 
       store.db.prepare('UPDATE nodes SET data=? WHERE project_id=? AND id=?').run(JSON.stringify(step), project.id, step.id)
     }
     store.addInput(project.id, 'hint', 'Synthetic hint'); store.addFact(project.id, 'Fact', { creator: 'human' })
-    const detail = legacyProject(store, project.id)
+    const detail = legacyProject(store, project.id), listed = store.projects()[0]
     store.graph = () => { throw new Error('Full graph must not be read by summary') }
     store.runs = () => { throw new Error('Run history must not be read by summary') }
-    const summary = legacySummary(store, project.id)
+    store.project = () => { throw new Error('Listed Project must not be read again by summary') }
+    const summary = legacySummary(store, listed)
     assert.deepEqual(summary, { ...detail.project, fact_count: detail.facts.length, intent_count: detail.intents.length, working_intent_count: 1, unclaimed_intent_count: 2, hint_count: 1 })
   } finally { store.close() }
 })

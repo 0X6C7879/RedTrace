@@ -184,3 +184,5 @@ The workspace uses `PATCH /v2/projects/:project/steps/:node` with native `execut
 ## Project metadata responses (Batch62)
 
 `Store.rename()` and `Store.setStatus()` return the authoritative updated Project. Their native routes return that value directly; legacy routes use the existing `legacyProjectInfo()` metadata projector. Reopen keeps its native transaction and Hint, then projects only the Project record. `legacyProject()` remains a full graph/history projection for callers that actually return facts, intents and hints; metadata-only responses do not call it. No separate mutation mapper or graph cache is required.
+
+The project list likewise passes each authoritative `Store.projects()` row into `legacySummary()`; that helper owns count aggregation and uses `legacyProjectInfo()` for metadata, without refetching a supplied Project (Batch63).
