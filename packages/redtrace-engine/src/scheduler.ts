@@ -38,7 +38,7 @@ export class Scheduler {
   private cursor = 0
   private readonly changed = () => this.wake()
   private readonly selectWorker: SelectWorker
-  constructor(store: Store, config: EngineConfig, execute: RunTask, selectWorker: SelectWorker = worker => worker, _criticalEnabled: () => boolean = () => true) { this.store = store; this.legion = new LegionStore(store); this.config = config; this.execute = execute; this.selectWorker = selectWorker; this.store.stepLimit = () => this.config.maxSteps }
+  constructor(store: Store, config: EngineConfig, execute: RunTask, selectWorker: SelectWorker = worker => worker) { this.store = store; this.legion = new LegionStore(store); this.config = config; this.execute = execute; this.selectWorker = selectWorker; this.store.stepLimit = () => this.config.maxSteps }
   start() { if (!this.closed) return; this.closed = false; this.store.recover(); this.store.changes.on('change', this.changed); this.wake() }
   update(config: EngineConfig) { this.config = config; this.wake() }
   get activeRuns() { return this.store.runsByStatus('running') }

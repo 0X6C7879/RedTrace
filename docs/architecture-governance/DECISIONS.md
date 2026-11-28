@@ -32,8 +32,8 @@
 
 - **Status:** accepted
 - **Context:** `Store` is a transaction/persistence boundary with widespread direct callers. Splitting its mutation methods would leak invariants. `conversationAuditEvents` is a pure event projection used by Store, audit API, and workbench.
-- **Decision:** Keep Store persistence and lifecycle code together. Move the pure projection and its kind allowlist to `audit-projection.ts`; re-export it from Store for existing consumers while direct internal consumers import the canonical module.
-- **Consequences:** The projection has a clear owner and Store loses unrelated formatting logic without changing SQL, transaction behavior, or public import compatibility. Larger Store decomposition remains deferred.
+- **Decision:** Keep Store persistence and lifecycle code together. Move the pure projection and its kind allowlist to `audit-projection.ts`; all consumers import that canonical module directly. Do not retain a Store re-export: the private Engine package has no repository caller or root export that requires it.
+- **Consequences:** The projection has a clear owner and Store loses unrelated formatting logic without a compatibility layer, while SQL, transaction behavior, and the package's actual public surface remain unchanged. Larger Store decomposition remains deferred.
 
 ## ADR 0006 — Defer root package-manager migration
 
@@ -56,12 +56,12 @@
 - **Decision:** Keep `Operations.terminalTasks` as the sole status list and have capability dispatch consume it. Keep resource registration, Agent verb/adapter, and backend execution contracts in their existing ownership modules.
 - **Consequences:** Status meaning and ordering do not change; no schema, route, or task lifecycle behavior changes. A future terminal status update now has one source for Operations and capability dispatch.
 
-## ADR 0009 — Remove the inert Scheduler gate pass-through
+## ADR 0009 — Remove the inert Scheduler gate pass-through and parameter
 
 - **Status:** accepted
-- **Context:** The Engine package root exports `Scheduler`, whose optional fifth constructor callback is unused. The production critical-event gate is applied by Cordis when it calls `graphUpdate()`, while Engine construction passed an inert callback that captured the same adapter gate.
-- **Decision:** Remove the unused internal pass-through, but keep the optional constructor parameter to preserve the exported signature for external callers.
-- **Consequences:** No scheduling or critical-notice behavior changes. One no-op closure is deleted; the unused optional public parameter remains until a separate compatibility decision justifies removing it.
+- **Context:** The private Engine package root exports `Scheduler`, whose optional fifth constructor callback was unused. The production critical-event gate is applied by Cordis when it calls `graphUpdate()`, while Engine construction passed an inert callback that captured the same adapter gate.
+- **Decision:** Remove the unused internal pass-through and its optional constructor parameter. The Engine package is private and no repository caller supplied the fifth argument; the critical-event gate remains at Cordis's `graphUpdate()` call site.
+- **Consequences:** No scheduling or critical-notice behavior changes. The constructor now exposes only the four arguments it consumes, deleting an inert compatibility surface.
 
 ## ADR 0010 — Keep resource registration help aligned with its schema
 

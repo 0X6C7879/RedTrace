@@ -97,7 +97,7 @@ Historical `planner`, `worker`, and `reporter` values remain meaningful in migra
 
 ## Store extraction seam
 
-`Store` remains the authority for SQLite schema, transactions, graph/run mutations, and lifecycle invariants. Its pure `conversationAuditEvents` projection now lives in `src/audit-projection.ts`; `Store` re-exports that symbol for compatibility while `audit-api.ts`, `workbench.ts`, and `Store` use the canonical projection module directly. No database or transaction code moved.
+`Store` remains the authority for SQLite schema, transactions, graph/run mutations, and lifecycle invariants. Its pure `conversationAuditEvents` projection lives in `src/audit-projection.ts`; `audit-api.ts`, `workbench.ts`, and Store's internal audit path import that canonical module directly. No database or transaction code moved.
 
 ## Operations task completion contract
 
@@ -105,7 +105,7 @@ Historical `planner`, `worker`, and `reporter` values remain meaningful in migra
 
 Project-scoped audit-event deletion and C2 audit cleanup filter on the route's project; the explicit `_global` scope retains cross-project behavior. The C2 predicate is parenthesized before project filtering so its `OR` branches cannot escape the scope.
 
-`Scheduler` is exported from the Engine package root. Its optional fifth constructor argument `_criticalEnabled` is accepted but unused; the production critical-event gate is applied by Cordis at the `graphUpdate()` call site. Engine composition no longer passes an inert gate closure. The unused optional parameter remains to preserve the exported constructor signature for external callers.
+`Scheduler` is exported from the private Engine package root and exposes only its four consumed constructor arguments. The production critical-event gate is applied by Cordis at the `graphUpdate()` call site; no Scheduler gate parameter or pass-through remains.
 
 ## Not established yet
 
