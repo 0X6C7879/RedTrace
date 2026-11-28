@@ -20,7 +20,8 @@
 - [ ] Consider a built-in plugin-path/build-output consistency check only after catalog display paths are separated from actual host and session mount paths.
 - [x] Extend architecture maps for tests and build tooling with source-backed ownership and known contracts.
 - [ ] Define API authentication expectations for explicit non-loopback binding; do not treat `x-redtrace-worker` provenance as caller authentication.
-- [ ] Reassess import cycles using dynamic loading and generated/native boundaries; the current TypeScript scan is not a complete runtime graph.
+- [x] Scan the resolvable Engine/compat/DSH source import graph, including literal dynamic imports and `require()` calls; no cycle was found.
+- [ ] Complete the runtime dependency graph for computed plugin loading, generated JavaScript, and native/vendor resolution before declaring cycle analysis complete.
 - [x] Review the oneliner-kinds listener lookup with its caller and align it with project resource ownership.
 - [x] Scope Operations audit-event and C2-event deletions to the requested project while preserving `_global` behavior.
 
