@@ -58,3 +58,4 @@
 - [x] Reuse the validated Run and Graph Store view from `launchContext()` in private execution context; delete the duplicate reads without changing public context or isolation.
 - [x] Parse `read_execution` producer metadata once and read Project mode once; retain missing/Graph rejection order and General Planner exclusions.
 - [x] Delete unimplemented Engine Explore notification/task-plugin TaskContext hooks and their isolated types; keep the active DSH plugin gate.
+- [x] Make the Step Runs API consume canonical `runs({stepId})` and reuse its Graph view; read the Run events identity once while retaining scope/error/pagination semantics.

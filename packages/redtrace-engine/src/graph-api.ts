@@ -67,9 +67,10 @@ export function graphRoutes(router: Router, store: Store, planningTodos?: (proje
     return view(c).readNode(p(c), c.params.node, detail)
   })
   router.add('GET', '/v2/projects/:project/runs', c => { view(c).project(p(c)); return view(c).runs(p(c)) })
-  router.add('GET', '/v2/projects/:project/steps/:node/runs', c => { view(c).node(p(c), c.params.node, 'step'); return view(c).runs(p(c)).filter(r => r.stepId === c.params.node) })
+  router.add('GET', '/v2/projects/:project/steps/:node/runs', c => { const scoped=view(c); scoped.node(p(c), c.params.node, 'step'); return scoped.runs(p(c),{stepId:c.params.node}) })
   router.add('GET', '/v2/projects/:project/runs/:run/events', c => {
-    if (store.run(c.params.run).projectId !== p(c) || c.url.searchParams.has('graphId')&&store.run(c.params.run).graphId!==c.url.searchParams.get('graphId')) throw new HttpError(404, 'Run not found')
+    const run=store.run(c.params.run)
+    if (run.projectId !== p(c) || c.url.searchParams.has('graphId')&&run.graphId!==c.url.searchParams.get('graphId')) throw new HttpError(404, 'Run not found')
     return view(c).db.prepare('SELECT id,data FROM audit_events WHERE project_id=? AND run_id=? AND id<? ORDER BY id DESC LIMIT ?')
       .all(p(c), c.params.run, queryNumber(c.url, 'before', Number.MAX_SAFE_INTEGER), queryNumber(c.url, 'limit', 100, 1, 500))
       .map(row => ({ ...JSON.parse(String(row.data)), id: Number(row.id) })).reverse()
