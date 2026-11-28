@@ -33,6 +33,7 @@
 21. **Completed — extend the runtime map through bootstrap and build roots.** Source review traced the CLI launcher, Cordis profile rewriting for split source/code roots, DSH generated `lib/`, per-Execute tool loading, shared Engine/DSH native-addon consumers, domain-catalog ownership, and staged DSH update path. The map records remaining limits: not every catalog/computed path has been compared with build outputs, and deployment-root combinations are not fully specified. No runtime behavior changed.
 22. **Completed — make provider retryable error codes canonical.** `models.ts` now owns the six provider retry codes used by provider configuration and the LLM adapter's exhausted-error retention/broad failover subset. The broad failover's additional codes and Engine task-recovery policy remain separate. No schema, retry/failover ordering, API response, or Agent context changed; no test code was added.
 23. **Completed — classify representative plugin paths.** The runtime inventory confirms host-mounted paths, session-scoped stacks, feature-gate metadata, and preset labels are intentionally different families. In particular, preset `module` paths are display/dispatch labels and are not required generated files; no blanket loadability check was added.
+24. **Completed — recheck route ownership boundaries.** A read-only pass covered audit, capabilities, configuration, console, DSH update, graph, workbench, chat, deletion, Legion, and C2 callback routes. Project/graph/resource/session checks were found at their owning seams; global findings and experience search remain intentional cross-project reads. No new wrapper or control mechanism was justified.
 
 ## Verification ledger
 
@@ -61,6 +62,7 @@
 - Batch 15: extended the existing `runtime-contract.test.ts` with real HTTP assertions for event-delete scoping and the `_global` C2-clear exception. Focused `operations.test.ts` plus `runtime-contract.test.ts` passed (5/5); Engine type-check and `git diff --check` passed. The first type-check attempt reported five possibly-undefined SQL fixture reads; adding non-null assertions at those fixture reads made the rerun pass. No production code changed. Test file SHA-256: `b58e2edf6e31d4eb5d5c079420a69a2c914fbaf6c0e9e1c6fcde4e1cdf8aefd0`.
 - Batch 16: documentation-only runtime-map extension based on source review of launcher, profile, loader, compiled DSH output, native consumers, and update staging. `git diff --check` passed; no runtime code changed, so no tests were run.
 - Batch 17 baseline and after-change: `node --test packages/redtrace-engine/test/llm-polling.test.ts` passed (9/9 both runs); `npm run check --prefix packages/redtrace-engine` and `git diff --check` passed. Existing tests cover provider switching and retaining exhausted retryable failures. The change shares the error-code constant only; no request or Agent context changes.
+- Batch 18: read-only route-scope review across Engine API families; no files changed and no tests were run because no behavior change was proposed.
 
 ## Scope limits
 
