@@ -36,3 +36,4 @@
 
 - [x] Move `ProbeModel` ownership from the `index.ts` composition root to `config-api.ts`, preserving the public root export.
 - [x] Reuse one `Configuration.read()` result for Worker probe revision checks and probe construction; remove the redundant read and clone while preserving stale-revision 409 behavior.
+- [x] Delegate `build-dsh.sh` host compilation to the canonical `build:lib:host` script through the existing `dsh-pnpm.mjs`; keep split DSH roots and the later source-root compile unchanged.
