@@ -16,7 +16,7 @@ import { Type } from 'typebox'
 import { Check } from 'typebox/value'
 import type { TSchema, Static } from 'typebox'
 import type { AgentTool, AgentToolResult } from './tool-types.ts'
-import { resourceKinds } from './operations.ts'
+import { resourceKinds, terminalTasks } from './operations.ts'
 import { operationSupported } from './operation-execution.ts'
 import type { Operations } from './operations.ts'
 import type { Router } from './http.ts'
@@ -279,7 +279,6 @@ function selectChannel(runtime: VerbRuntime, verb: string, args: { via?: unknown
   return fail('存在多个可用通道,未指定 target 或 via,无法自动选择。')
 }
 
-const TERMINAL = ['succeeded', 'failed', 'cancelled', 'rejected']
 /** Dispatch one verb call through the operation queue: channel selection,
  * task creation (risk is audit metadata), and event-driven completion. */
 export async function dispatchVerb(runtime: VerbRuntime, verb: string, args: Record<string, unknown>, context: { projectId: string; worker: string; stepId: string | null; runId?: string; signal: AbortSignal }): Promise<any> {
@@ -315,7 +314,7 @@ export async function dispatchVerb(runtime: VerbRuntime, verb: string, args: Rec
   })
   const waitSeconds = Math.min(300, Math.max(30, Number(args.timeout ?? 60) + 30))
   const current = await runtime.operations.waitTask(task.id, waitSeconds * 1000, context.signal)
-  if (TERMINAL.includes(current.status)) {
+  if (terminalTasks.includes(current.status)) {
     const output = String(current.output_summary ?? '')
     return { task_id: task.id, attempt_id: current.attempt_id, channel: { resource_id: channel.id, kind: channel.kind, target: channel.target }, status: current.status as string, output, result: JSON.parse(current.result_json || '{}'), result_ref: current.result_ref ?? null }
   }
