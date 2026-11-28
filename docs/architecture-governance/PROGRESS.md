@@ -61,6 +61,8 @@
 
 43. **Completed — use the authoritative execution identity in the native Planner fixture.** The existing parallel-Step fixture now reads the current execution contract's `id` instead of finding the first Step ID mentioned anywhere in model messages. It uses that one ID for the running Run, retained proof file, and Fact title; this removes the earlier fixture ambiguity without changing production context or adding tests.
 
+44. **Completed — bound the unsettled-Run lookup during Step claim.** Reuse `runs()`'s existing Step/status/limit filters instead of decoding every historical Run before checking for a matching `running` or `unknown` execution. Keep the same project/Graph scope, synchronous transaction, pause/resume checks, and 409 behavior. No new query helper, SQL, index, control mechanism, or model input was introduced.
+
 ## Verification ledger
 
 - Baseline Engine type check passed in the primary checkout. In the isolated worktree, the first check could not find `tsc`; after linking the already-installed local dependency directories and DSH build output into the disposable worktree, the unchanged baseline check passed.
@@ -117,6 +119,8 @@
 - Batch 36: Real `npm start` commands ran on external baseline, modified, and rollback copies with only Cargo execution replaced by an exit-37 fixture. Help changed from prestart failure (37) to the actual help response (0, empty stderr), then returned to 37 after rollback. Ordinary startup returned 37 in every state; the modified state reached the launcher's real native builder and stopped before boot. Patch reconstruction and rollback restored the original manifest bytes; main native hash was unchanged. No Cargo build, permanent test, dependency change, or startup-duration claim.
 
 - Batch 37: The existing `artex-planner.test.ts` test selected by `--test-name-pattern='shipped DSH host'` passed 1/1 after the fixture correction, including native Planner parallel Steps, Worker proofs, and acceptance. The prior Batch31 baseline/candidate misselection diagnosis was reused rather than rerun. Baseline/modified/rollback fixture syntax checks passed, patch reconstruction matched the candidate, and rollback restored the original hash. `build-native.mjs --prebuilt` checked the shared addon and generated only a worktree-local fingerprint; the main addon hash stayed unchanged. No new test, diagnostic logging, runtime control, Cargo build, or real Benchmark.
+
+- Batch 38: Existing `kernel`, `fgs-maintenance`, and `project-graphs` suites passed 27/27 before and after the claim lookup change; Engine type-check passed in both states. A real Store smoke produced identical BASELINE/MODIFIED/ROLLBACK stdout for successful claim, same-Step unknown blocking, unrelated-Step unknown retention, and Graph isolation; rollback restored the original Store hash. A pre-change local measurement of the two query expressions used 2,001 Runs (2,000 historical, each with a 1 KiB checkpoint) and 31 alternating samples: median full-history lookup 7.159 ms, existing filtered lookup 0.067 ms. This measures only the local lookup, not full claim or Agent/Benchmark speed. No new permanent test or runtime mechanism.
 
 ## Scope limits
 
