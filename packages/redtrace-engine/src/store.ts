@@ -1107,7 +1107,7 @@ export class Store {
       const paused = step?.status === 'paused' ? this.runsByStatus('paused', id).find(r => r.stepId === stepId) : undefined
       if (paused && (paused.worker !== worker.name || paused.backend !== worker.backend)) throw new HttpError(409, 'Resume must keep the original worker and backend')
       if (paused?.pendingTools.length) throw new HttpError(409, 'Unconfirmed tool results prevent automatic resume')
-      if (this.runs(id).some(r => r.stepId === stepId && ['running','unknown'].includes(r.status))) throw new HttpError(409, 'Step already has an unsettled execution')
+      if (this.runs(id, {stepId:stepId!,statuses:['running','unknown'],limit:1}).length) throw new HttpError(409, 'Step already has an unsettled execution')
       const capacity = this.planningCapacity(id, this.stepLimit(), step!.graphId ?? undefined)
       if (!paused && capacity.remainingSteps === 0) throw new HttpError(409, 'Graph execution Step limit reached', { code: 'STEP_LIMIT_REACHED', planningCapacity: capacity })
       const run: Run = paused ?? { id: `run-${randomUUID()}`, projectId: id, stepId, activity, worker: worker.name, backend: worker.backend, status: 'running', startedAt: now(), endedAt: null,
