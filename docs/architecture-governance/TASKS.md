@@ -35,3 +35,4 @@
 ## Completed
 
 - [x] Move `ProbeModel` ownership from the `index.ts` composition root to `config-api.ts`, preserving the public root export.
+- [x] Reuse one `Configuration.read()` result for Worker probe revision checks and probe construction; remove the redundant read and clone while preserving stale-revision 409 behavior.
