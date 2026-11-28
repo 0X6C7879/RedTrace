@@ -28,6 +28,8 @@ Existing tests cover the loader's split roots, plugin ordering/status, session t
 
 These bridges are real dependencies and currently make the package boundary host-integrated rather than independently publishable. The trace covers the principal host/session/native paths, not every generated path or dynamic consumer; a direct-import allowlist does not police these string-based edges.
 
+`state().tasks` shares tool identity and audit projection state by Session ID. `executeDsh()` owns completion, conclude phase, Agent handle and cancellation through its existing local variables and AbortSignal; it no longer copies those values onto `RuntimeTask`. Native inbox message IDs and persisted Graph cursors own notification progress. No whole-task serialization or lifecycle compatibility fields are retained. See ADR 0021.
+
 ### Verified host scheduler path
 
 `profiles/redtrace/node.cordis.yml` loads Engine `compat/cordis.mjs`, which statically imports DSH `lib/plugins.js`; that module statically imports `./scheduler.js`. The manager's `redtrace-scheduler` entry holds this module object and passes the runtime configuration to it. `scheduler.apply()` starts the injected Engine scheduler and registers its close operation with the Cordis fiber. The catalog's `modulePath` does not load this module, and removing this plugin would remove a real lifecycle owner.

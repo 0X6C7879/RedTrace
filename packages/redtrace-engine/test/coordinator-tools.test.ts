@@ -20,7 +20,7 @@ test('Soldier native documents work; editable DSH settings hot-load Schema and d
    const p=engine.store.createProject({mode,title:role,origin:'local fixture',goal:'verify'}).project,graph=mode==='benchmark'?engine.store.createGraph(p.id,{taskKey:'fixture',title:'fixture',origin:'local',goal:'verify'}):engine.store.projectGraphs(p.id)[0],step=engine.store.forGraph(p.id,graph.id).addStep(p.id,{role:'soldier',taskKey:'fixture',description:'native I/O',sourceIds:[graph.originId]}),run=engine.store.claim(p.id,'execute',{name:'fixture',backend:'mock'},step.id),c={sessionId:run.id},cwd=path.join(root,p.id);mkdirSync(cwd)
    const carrier=ctx.plugin({inject:['tools','systemPrompt'],apply(){}});await carrier.await()
    const agent:any={options:{},session:ctx.sessions.create(SessionId(c.sessionId),{meta:{cwd}}),model:{current:()=>({provider:'fixture',model:'fixture'})}},scope=createScope(carrier.ctx,agent);agent.ctx=scope.ctx
-   await mountExecutionTools(scope.ctx,{task:{type:role,projectId:p.id,worker:'fixture',committed:false},cwd,sessionRoot:root,skillsDir:path.join(root,'skills'),available:(id:string)=>['redtrace-fs-search','redtrace-jobs'].includes(id)})
+   await mountExecutionTools(scope.ctx,{task:{type:role,projectId:p.id,worker:'fixture'},cwd,sessionRoot:root,skillsDir:path.join(root,'skills'),available:(id:string)=>['redtrace-fs-search','redtrace-jobs'].includes(id)})
    scope.ctx.tools.restrict({allow:[]})
    const resolve=()=>ctx.tools.resolve({agent,modelSelection:agent.model.current(),signal:new AbortController().signal})
    const names=async()=>{const s=await resolve();try{return ctx.tools.schemas(agent,s).map((t:any)=>t.name)}finally{s.dispose()}}
@@ -96,7 +96,7 @@ test('existing native Web session reloads common-env keys; an in-flight search k
   for(const file of ['vendor/deepseek-harness/packages/session/session-projection/lib/index.js','vendor/deepseek-harness/packages/subprocess/subprocess-local/lib/index.js','packages/redtrace-dsh/lib/core.js'])await mount(ctx,file)
   const carrier=ctx.plugin({inject:['tools','systemPrompt'],apply(){}});await carrier.await()
   const {createScope}=await load('vendor/deepseek-harness/packages/core/scope/lib/index.js'),scope=createScope(carrier.ctx,{})
-  await mountExecutionTools(scope.ctx,{task:{type:'soldier',projectId:'fixture',worker:'fixture',committed:false},cwd:root,sessionRoot:root,skillsDir:root,available:(id:string)=>id==='redtrace-web',onRefresh:(fn:()=>Promise<void>)=>refresh=fn,onSchemas:(_plugin:string,tools:any[])=>{search=tools.find(t=>t.name==='web_search')??search}})
+  await mountExecutionTools(scope.ctx,{task:{type:'soldier',projectId:'fixture',worker:'fixture'},cwd:root,sessionRoot:root,skillsDir:root,available:(id:string)=>id==='redtrace-web',onRefresh:(fn:()=>Promise<void>)=>refresh=fn,onSchemas:(_plugin:string,tools:any[])=>{search=tools.find(t=>t.name==='web_search')??search}})
   const pending=search.execute({queries:['local fixture']},{signal:new AbortController().signal})
   await started;process.env.EXA_API_KEY='fixture-after';await refresh();release();await pending
   await search.execute({queries:['local fixture']},{signal:new AbortController().signal})

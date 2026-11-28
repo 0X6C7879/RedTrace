@@ -4,7 +4,7 @@ import test from 'node:test'
 import { accumulateUsage, eventProjection } from '../lib/audit.js'
 
 test('does not duplicate a streamed assistant message', () => {
-  const task = { sessionId: 'rt-test', type: 'reason', projectId: 'proj_test', worker: 'reasoner', committed: false }
+  const task = { sessionId: 'rt-test', type: 'reason', projectId: 'proj_test', worker: 'reasoner' }
   assert.equal(eventProjection(task, {
     type: 'assistant/chunk', seq: 1, data: { chunk: { type: 'text-delta', text: 'hello' } },
   }).length, 1)
@@ -18,7 +18,7 @@ test('does not duplicate a streamed assistant message', () => {
 })
 
 test('projects user messages but not plugin-owned context refreshes', () => {
-  const task = { sessionId: 'rt-test', type: 'bootstrap', projectId: 'proj_test', worker: 'boot', committed: false }
+  const task = { sessionId: 'rt-test', type: 'bootstrap', projectId: 'proj_test', worker: 'boot' }
   assert.deepEqual(eventProjection(task, {
     type: 'user/message', seq: 3, ts: '2026-01-01T00:00:01Z',
     data: { role: 'user', content: [{ type: 'text', text: '任务指令' }], source: { kind: 'user' } },
@@ -38,7 +38,7 @@ test('projects user messages but not plugin-owned context refreshes', () => {
 })
 
 test('projects streamed thinking and its durable copy', () => {
-  const task = { sessionId: 'rt-test', type: 'reason', projectId: 'proj_test', worker: 'reasoner', committed: false }
+  const task = { sessionId: 'rt-test', type: 'reason', projectId: 'proj_test', worker: 'reasoner' }
   assert.deepEqual(eventProjection(task, {
     type: 'assistant/chunk', seq: 1, ts: '2026-01-01T00:00:00Z', data: { chunk: { type: 'reasoning-delta', text: '思考' } },
   }), [{
@@ -60,7 +60,7 @@ test('projects streamed thinking and its durable copy', () => {
 test('reasoning and text rows carry distinct durable ids', () => {
   // The store dedupes by event_uid, so sharing one id between the two rows
   // projected from a single assistant/message silently drops the text copy.
-  const task = { sessionId: 'rt-test', type: 'reason', projectId: 'proj_test', worker: 'reasoner', committed: false }
+  const task = { sessionId: 'rt-test', type: 'reason', projectId: 'proj_test', worker: 'reasoner' }
   const rows = eventProjection(task, {
     type: 'assistant/message', seq: 5, ts: '2026-01-01T00:00:00Z',
     data: { message: { content: [{ type: 'reasoning', text: '思考' }, { type: 'text', text: '结论' }] } },
@@ -78,7 +78,7 @@ test('reasoning and text rows carry distinct durable ids', () => {
 })
 
 test('projects tool call arguments and result text', () => {
-  const task = { sessionId: 'rt-test', type: 'explore', projectId: 'proj_test', worker: 'explorer', committed: false }
+  const task = { sessionId: 'rt-test', type: 'explore', projectId: 'proj_test', worker: 'explorer' }
   assert.deepEqual(eventProjection(task, {
     type: 'tool/call', seq: 7, ts: '2026-01-01T00:00:01Z',
     data: { callId: 'c1', name: 'bash', arguments: '{"command":"pwd"}' },
@@ -102,7 +102,7 @@ test('projects tool call arguments and result text', () => {
 })
 
 test('tool result without a matching call carries no title', () => {
-  const task = { sessionId: 'rt-test', type: 'reason', projectId: 'proj_test', worker: 'reasoner', committed: false }
+  const task = { sessionId: 'rt-test', type: 'reason', projectId: 'proj_test', worker: 'reasoner' }
   assert.deepEqual(eventProjection(task, {
     type: 'tool/result', seq: 9, ts: '2026-01-01T00:00:03Z',
     data: {
@@ -154,7 +154,7 @@ test('out-of-order PTC completions and legacy wrappers retain their own results'
 })
 
 test('projects the system prompt from request headers, deduped per task', () => {
-  const task = { sessionId: 'rt-test', type: 'explore', projectId: 'proj_test', worker: 'explorer', committed: false }
+  const task = { sessionId: 'rt-test', type: 'explore', projectId: 'proj_test', worker: 'explorer' }
   assert.deepEqual(eventProjection(task, {
     type: 'request/header', seq: 1, ts: '2026-01-01T00:00:00Z',
     data: { header: { system: '你是 RedTrace 探索专家。' }, reason: 'initial' },
@@ -182,7 +182,7 @@ test('projects the system prompt from request headers, deduped per task', () => 
 })
 
 test('accumulateUsage sums disjoint provider buckets across assistant messages', () => {
-  const task = { sessionId: 'rt-test', type: 'reason', projectId: 'proj_test', worker: 'reasoner', committed: false }
+  const task = { sessionId: 'rt-test', type: 'reason', projectId: 'proj_test', worker: 'reasoner' }
   accumulateUsage(task, {
     type: 'assistant/message', seq: 1,
     data: { message: { content: [] }, usage: { inputTokens: 100, outputTokens: 40, cacheReadTokens: 10, cacheWriteTokens: 5 } },
@@ -197,7 +197,7 @@ test('accumulateUsage sums disjoint provider buckets across assistant messages',
 })
 
 test('accumulateUsage ignores events without provider usage', () => {
-  const task = { sessionId: 'rt-test', type: 'explore', projectId: 'proj_test', worker: 'explorer', committed: false }
+  const task = { sessionId: 'rt-test', type: 'explore', projectId: 'proj_test', worker: 'explorer' }
   accumulateUsage(task, { type: 'user/message', seq: 1, data: { content: [] } })
   accumulateUsage(task, { type: 'assistant/message', seq: 2, data: { message: { content: [] } } })
   accumulateUsage(task, { type: 'assistant/message', seq: 3, data: { message: { content: [] }, usage: null } })

@@ -1,5 +1,5 @@
 /** Read the native CURRENT request envelope, never cumulative accounting usage. */
-export function mountLegionContext(scoped, ctx, { store, legion, run, task, message, onCommanderCompact }) {
+export function mountLegionContext(scoped, ctx, { store, legion, run, message, onCommanderCompact }) {
   let warned=false,summary
   let currentAgent,capacity,reservedOutputTokens=0
   scoped.on('agent/request',async({agent},next)=>{currentAgent=agent;return next()})
