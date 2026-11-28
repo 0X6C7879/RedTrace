@@ -60,3 +60,4 @@
 - [x] Delete unimplemented Engine Explore notification/task-plugin TaskContext hooks and their isolated types; keep the active DSH plugin gate.
 - [x] Make the Step Runs API consume canonical `runs({stepId})` and reuse its Graph view; read the Run events identity once while retaining scope/error/pagination semantics.
 - [x] Make user module validation and activation share one export resolver; fix default-only ESM plugins and pin named-export precedence with a real Cordis lifecycle regression in the existing test file.
+- [x] Expand the four finite session plugin paths, distinguish role labels from TASK_PLUGINS consumers, and document L/S/C root selection plus mixed-root state-singleton uncertainty without claiming full runtime graph acceptance.
