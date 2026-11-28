@@ -1,0 +1,8 @@
+# Architecture decisions
+
+## ADR 0001 — Keep current runtime ownership; remove composition-root type coupling
+
+- **Status:** accepted
+- **Context:** Engine `config-api.ts` depended on the package composition root (`index.ts`) only to consume the `ProbeModel` callback type. The root already imports `config-api.ts` to assemble the service, creating an unnecessary reverse type dependency. Engine and DSH also share runtime contracts whose ownership has not yet been fully classified.
+- **Decision:** Keep Agent execution in DSH and persistence/scheduling in Engine. Put the probe callback contract in the module that consumes it (`config-api.ts`) and re-export it from the package root. Defer moves of shared role/tool catalogs until their real consumers and compatibility semantics are documented.
+- **Consequences:** The `config-api.ts` → `index.ts` type-only edge is removed without changing the public `ProbeModel` type path or runtime behavior. This does not claim that the broader Engine/DSH integration boundary is fully decoupled.

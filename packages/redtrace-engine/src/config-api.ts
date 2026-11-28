@@ -5,7 +5,9 @@ import { body } from './http.ts'
 import type { Router } from './http.ts'
 import type { Configuration, RawConfig } from './config.ts'
 import { HttpError } from './types.ts'
-import type { ProbeModel } from './index.ts'
+import type { EngineConfig, Worker } from './types.ts'
+
+export type ProbeModel = (config: EngineConfig, worker: Worker, signal: AbortSignal) => Promise<void>
 
 const text = Type.String({ minLength: 1 }), revision = Type.String({ minLength: 64, maxLength: 64, pattern: '^[a-f0-9]+$' })
 const positive = Type.Integer({ minimum: 1 }), policy = Type.Union(['auto_max', 'max', 'xhigh', 'high', 'medium', 'low', 'minimal', 'off'].map(v => Type.Literal(v)))

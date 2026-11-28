@@ -14,8 +14,7 @@ import { ProjectEvidence } from './project-evidence.ts'
 import { Configuration } from './config.ts'
 import { Scheduler } from './scheduler.ts'
 import type { RunTask, SelectWorker } from './scheduler.ts'
-import type { EngineConfig, Worker } from './types.ts'
-export type ProbeModel = (config: EngineConfig, worker: Worker, signal: AbortSignal) => Promise<void>
+import type { ProbeModel } from './config-api.ts'
 import { Router, send, queryNumber, body } from './http.ts'
 import { graphRoutes } from './graph-api.ts'
 import { configRoutes } from './config-api.ts'
@@ -30,6 +29,7 @@ import { dshUpdateRoutes } from './dsh-update.ts'
 
 export { Store, Scheduler, Configuration, Router, LegionStore, ProjectEvidence }
 export type * from './types.ts'
+export type { ProbeModel } from './config-api.ts'
 export type { StepUpdate } from './store.ts'
 export type { TaskContext, RunTask } from './scheduler.ts'
 
