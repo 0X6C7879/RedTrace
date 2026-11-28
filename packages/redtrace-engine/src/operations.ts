@@ -618,8 +618,8 @@ export function operationRoutes(router: Router, ops: Operations) {
     const events = auditRows(db.prepare(`SELECT * FROM resource_audit_events WHERE id>? ${resourceId ? 'AND resource_id=?' : ''} ${scopeClause} ORDER BY id ${order.toUpperCase()} LIMIT ?`).all(...args, queryNumber(c.url, 'limit', 200, 1, 500))), cursor = Math.max(since, ...events.map(e => e.id)), latest = Number(db.prepare(`SELECT COALESCE(MAX(id),0) AS n FROM resource_audit_events WHERE 1=1 ${scopeClause}`).get(...(scopeClause ? [c.params.project] : []))!.n)
     return { project_id: c.params.project, scope: c.params.project === '_global' ? 'global' : 'project', audit_cursor: cursor, latest_cursor: latest, has_more: cursor < latest, events }
   })
-  add('DELETE', '/operations/audit/:event', c => { const id = Number(c.params.event); if (!Number.isSafeInteger(id)) throw new HttpError(422, 'Invalid event id'); if (!db.prepare('DELETE FROM resource_audit_events WHERE id=?').run(id).changes) throw new HttpError(404, 'Audit event not found'); send(c.res, null, 204) })
-  add('DELETE', '/operations/audit', () => ({ deleted: db.prepare(`DELETE FROM resource_audit_events WHERE ${c2Predicate}`).run().changes }))
+  add('DELETE', '/operations/audit/:event', c => { const id = Number(c.params.event); if (!Number.isSafeInteger(id)) throw new HttpError(422, 'Invalid event id'); const deleted = c.params.project === '_global' ? db.prepare('DELETE FROM resource_audit_events WHERE id=?').run(id).changes : db.prepare('DELETE FROM resource_audit_events WHERE id=? AND project_id=?').run(id, c.params.project).changes; if (!deleted) throw new HttpError(404, 'Audit event not found'); send(c.res, null, 204) })
+  add('DELETE', '/operations/audit', c => { const clause = c.params.project === '_global' ? '' : ' AND project_id=?', args = c.params.project === '_global' ? [] : [c.params.project]; return { deleted: db.prepare(`DELETE FROM resource_audit_events WHERE (${c2Predicate})${clause}`).run(...args).changes } })
 
   router.add('POST', '/c2/checkin/:listener', async c => {
     if (!ops.adapterEnabled('redtrace-c2')) throw new HttpError(409, 'C2 adapter is disabled')

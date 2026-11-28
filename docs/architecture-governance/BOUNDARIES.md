@@ -84,6 +84,8 @@ Historical `planner`, `worker`, and `reporter` values remain meaningful in migra
 
 `operations.ts` owns the terminal task status set (`terminalTasks`) used by queue waiters and lifecycle routes. Capability dispatch consumes that same set when deciding between a completed result and a pending-task response; it does not define a parallel list. Resource kinds remain owned by `operations.ts`, while Agent verbs/adapters and backend execution stay in their separate capability and execution modules.
 
+Project-scoped audit-event deletion and C2 audit cleanup filter on the route's project; the explicit `_global` scope retains cross-project behavior. The C2 predicate is parenthesized before project filtering so its `OR` branches cannot escape the scope.
+
 `Scheduler` is exported from the Engine package root. Its optional fifth constructor argument `_criticalEnabled` is accepted but unused; the production critical-event gate is applied by Cordis at the `graphUpdate()` call site. Engine composition no longer passes an inert gate closure. The unused optional parameter remains to preserve the exported constructor signature for external callers.
 
 ## Not established yet
