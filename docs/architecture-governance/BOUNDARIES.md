@@ -46,7 +46,7 @@ Do not extract a cross-language sensitive-name helper or merge these environment
 ## Error and retry ownership
 
 - Engine `src/model-recovery.ts` is the task-level recovery authority (`RECOVERABLE_MODEL_FAILURES`, classification, delay, and recovery-worker selection). Scheduler watchdog handling, Store planner retry state, and the project-stop guard consume that policy for different lifecycle decisions.
-- Engine `src/models.ts` also defines provider-call `retryPolicy.retryableCodes`, consumed by compatibility-layer LLM polling. That policy covers pre-content failover (`RATE_LIMIT`, `SERVER`, `TIMEOUT`, `TRANSPORT`, `STREAM_CLOSED`, `EMPTY_RESPONSE`), while `model-recovery.ts` covers completed task/run recovery, route rotation, backoff, and unknown-side-effect safeguards. DSH's vendored `llm-retry` mount remains below this Engine task boundary.
+- Engine `src/models.ts` also defines provider-call `retryPolicy.retryableCodes`, consumed by compatibility-layer LLM polling. That policy covers pre-content failover (`RATE_LIMIT`, `SERVER`, `TIMEOUT`, `TRANSPORT`, `STREAM_CLOSED`, `EMPTY_RESPONSE`), while `compat/llm.mjs` separately decides broad cross-provider failover eligibility and which exhausted failures remain recoverable. `model-recovery.ts` covers completed task/run recovery, route rotation, backoff, and unknown-side-effect safeguards. DSH's vendored `llm-retry` mount remains below this Engine task boundary.
 - Existing tests cover provider failover without replay, Worker recovery/route rotation, non-recoverable scheduling failures, planner backoff/reset, and project-stop blocking on recoverable work. These policies intentionally differ; no duplicate recovery policy was found that is safe to delete now.
 
 ## Store extraction seam

@@ -73,6 +73,6 @@
 ## ADR 0011 — Preserve separate configuration, environment, and recovery boundaries
 
 - **Status:** accepted
-- **Context:** Configuration writes, Worker-shell environment forwarding, knowledge lookup environment, console redaction, provider-call retry (`models.ts`/LLM polling and DSH's vendored retry), and Engine task recovery have related names but different owners and lifecycle/security semantics.
-- **Decision:** Keep `Configuration`, `applyCommonEnv()`, the distinct Engine environment builders, console redaction, provider retry, and `model-recovery.ts` as separate authorities. Document their seams instead of introducing a cross-language helper or merged retry policy without a demonstrated duplicate behavior.
+- **Context:** Configuration writes, Worker-shell environment forwarding, knowledge lookup environment, console redaction, provider-call retry (`models.ts`/LLM polling, `compat/llm.mjs` failover/retention, and DSH's vendored retry), and Engine task recovery have related names but different owners and lifecycle/security semantics.
+- **Decision:** Keep `Configuration`, `applyCommonEnv()`, the distinct Engine environment builders, console redaction, the provider retry/failover layers, and `model-recovery.ts` as separate authorities. Document their seams instead of introducing a cross-language helper or merged retry policy without a demonstrated duplicate behavior.
 - **Consequences:** Existing security and retry semantics remain unchanged; future changes have explicit owners and must preserve the boundary-specific contracts.
