@@ -16,14 +16,17 @@ Engine currently imports exactly these DSH source modules:
 
 ## DSH runtime → Engine-owned capabilities
 
-DSH resolves several host-owned capabilities through declared paths rather than ordinary TypeScript imports:
+The production integration is composed in `packages/redtrace-engine/compat/cordis.mjs`, not by loading every DSH catalog path as a host plugin:
 
-- `packages/redtrace-dsh/src/plugins.ts` declares Engine feature modules for scheduling, offline knowledge, operation execution, and pivot runtime.
-- `packages/redtrace-dsh/src/spill.ts` loads Engine's native helper binary; `tool-domains.ts` also lazy-loads that binary and reads the native domain catalog JSON.
-- `packages/redtrace-dsh/src/execution-tools.ts` resolves the Engine-installed web-search dependency.
-- `packages/redtrace-engine/compat/cordis.mjs` is the host composition point; DSH's own scheduler comments that the Engine owns the production loop.
+- `PluginManager.MANAGED` in `packages/redtrace-dsh/src/plugins.ts` separates a displayable `modulePath` from an executable `module`. The catalog view exposes `modulePath`, but `mountManaged()` mounts only `entry.module`; entries with no module are status/gating entries and do not create a host-plane fiber. In particular, the Engine-owned `redtrace-critical-events` and `redtrace-knowledge` paths are not proof that those Engine modules are dynamically imported by `PluginManager`.
+- Cordis creates the `PluginManager`, injects an `engineScheduler` handle, boots the manager, and executes DSH tasks through `mountExecutionTools()`. The DSH `redtrace-scheduler` plugin starts/closes the injected Engine scheduler. Engine still owns the dispatch loop.
+- Capability gates are read at their actual consumers: `runner.ts` reads `featureAvailable` for knowledge access, and Cordis passes the `redtrace-critical-events` state to `graphUpdate()` for mid-run critical notices. Session tool stacks are mounted per Execute agent; this is distinct from host-managed plugin fibers.
+- `loader.ts` chooses `REDTRACE_CODE_ROOT` for `vendor/deepseek-harness/` and `packages/redtrace-dsh/lib/` paths, and `REDTRACE_SOURCE_ROOT` for other repository paths. Web Search is a further explicit exception: `execution-tools.ts` loads the Engine-installed `dsh-web-search-free` build by package-relative path.
+- DSH `spill.ts` and `tool-domains.ts` load the same Engine-owned `redtrace_native.node` via relative paths. `tool-domains.ts` also reads the Rust-owned `domain-catalog.json`; `scripts/build-native.mjs` validates the native build surface.
 
-These bridges are real dependencies and currently make the package boundary host-integrated rather than independently publishable. Keep them intact until loader resolution, lifecycle, native build, and all callers are traced; a direct-import allowlist does not police these string-based paths.
+Existing tests cover the loader's split roots, plugin ordering/status, session tool mount/dispose, and selected native lifecycle/domain behavior. They do not establish that every `MANAGED.modulePath` is a loadable runtime module: some paths are display-only or are gated elsewhere. Do not add a blanket path-loadability assertion without preserving that distinction.
+
+These bridges are real dependencies and currently make the package boundary host-integrated rather than independently publishable. The trace covers the principal host/session/native paths, not every generated path or dynamic consumer; a direct-import allowlist does not police these string-based edges.
 
 ## UI state and role configuration
 
@@ -39,6 +42,8 @@ These bridges are real dependencies and currently make the package boundary host
 ## Operations task completion contract
 
 `operations.ts` owns the terminal task status set (`terminalTasks`) used by queue waiters and lifecycle routes. Capability dispatch consumes that same set when deciding between a completed result and a pending-task response; it does not define a parallel list. Resource kinds remain owned by `operations.ts`, while Agent verbs/adapters and backend execution stay in their separate capability and execution modules.
+
+`Scheduler` is exported from the Engine package root. Its optional fifth constructor argument `_criticalEnabled` is accepted but unused; the production critical-event gate is applied by Cordis at the `graphUpdate()` call site. Do not remove that argument until its compatibility status for external constructor callers is resolved.
 
 ## Not established yet
 

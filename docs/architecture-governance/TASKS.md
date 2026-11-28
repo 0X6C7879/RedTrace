@@ -3,7 +3,7 @@
 ## Next
 
 - [x] Inventory direct Engine → DSH TypeScript imports; classify and guard the current source allowlist.
-- [ ] Trace DSH-to-Engine dynamic plugin paths, host lifecycle, native loading and dependency resolution end to end.
+- [x] Trace the principal DSH-to-Engine plugin, host lifecycle, native loading and dependency-resolution paths; keep the all-generated/dynamic graph explicitly out of scope until fully traced.
 - [x] Guard the confirmed Engine rule that implementation modules do not import the package composition root.
 - [ ] Revisit broader Engine↔DSH enforcement only after the runtime integration contract is fully mapped.
 - [x] Make Worker role choices and timeout sections consume canonical mode roles from `/worker-config`.
@@ -12,9 +12,11 @@
 - [ ] Centralize or mechanically verify Node support range across manifests and launcher checks before changing any runtime guard.
 - [x] Map Store persistence/migration/query seams and extract the pure audit projection without moving persistence invariants.
 - [ ] Revisit Store mutation/query seams only with focused behavior tests and an explicit transaction ownership plan.
-- [ ] Inspect DSH plugin lifecycle/catalog and Engine operation/action contracts for demonstrated duplicate logic and ownership boundaries.
+- [x] Inspect DSH plugin lifecycle/catalog and Engine operation/action contracts for demonstrated duplicate logic and ownership boundaries.
 - [x] Reuse the canonical `Operations.terminalTasks` in capability dispatch instead of maintaining a second status list.
-- [ ] Confirm and correct the `resource_register` tool description's omission of `host` and `entry` if those kinds are intended for Agent registration.
+- [x] Confirm and correct the `resource_register` tool description's omission of `host` and `entry`; the canonical schema already accepts both kinds.
+- [ ] Decide whether the exported `Scheduler` constructor's unused fifth callback is a public compatibility contract before removing the internal pass-through.
+- [ ] Consider a built-in plugin-path/build-output consistency check only after catalog display paths are separated from actual host and session mount paths.
 - [ ] Extend architecture maps for configuration, errors/retries, logging, auth, UI state, caching, tests and build tooling with source-backed ownership and known contracts.
 - [ ] Reassess import cycles using dynamic loading and generated/native boundaries; the current TypeScript scan is not a complete runtime graph.
 
