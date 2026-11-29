@@ -245,18 +245,19 @@ Body：
 
 ---
 
-#### POST /projects
+#### 旧 POST /projects（已删除）
 
-创建新项目。`origin` 和 `goal` 写入 `facts` 作为特殊 Fact。`hints` 可选。`bootstrap_enabled` 可选，默认为 `false`；为 `false` 时消费者跳过 bootstrap。即使为 `true`，消费者没有 bootstrap 能力时也可直接进入 reason。
+创建 Project 使用 `POST /v2/projects`，必填 `mode`（`general` 或 `benchmark`）、`title`、`origin` 和 `goal`，可选 `hints` 和 `bootstrap`（默认 `false`），返回原生 Graph，其中 `project.id` 是新项目 ID。旧入口不提供兼容转发，创建字段 `bootstrap_enabled` 已退役；仍有调用方的旧读取响应字段保持原有契约。
 
 Body：
 
 ```json
 {
+  "mode": "general",
   "title": "xx渗透测试",
   "origin": "目标 http://192.168.1.10",
   "goal": "拿到 flag",
-  "bootstrap_enabled": true,
+  "bootstrap": true,
   "hints": [
     { "content": "优先看 web 服务", "creator": "human" },
     { "content": "注意 80 端口", "creator": "human" }

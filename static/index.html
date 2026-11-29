@@ -4177,11 +4177,11 @@ function redtraceApp() {
           mode:this.newProject.mode, title: this.newProject.title,
           origin: this.newProject.origin,
           goal: this.newProject.goal,
-          bootstrap_enabled: this.newProject.bootstrap,
+          bootstrap: this.newProject.bootstrap,
         };
         const hints = hintContents.map(h => ({ content: h.content.trim(), creator: actor }));
         if (hints.length > 0) body.hints = hints;
-        const data = await this.api('POST', '/projects', body);
+        const data = await this.api('POST', '/v2/projects', body);
         this.showNewProject = false;
         this.newProject = { mode:'', title:'', origin:'', goal:'', bootstrap: false, hints: [{ content:'' }] };
         await this.loadProjects();

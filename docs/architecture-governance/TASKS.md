@@ -2,7 +2,7 @@
 
 ## Next
 
-- [ ] Migrate Project creation UI/fixtures to native POST/bootstrap and delete old Project POST plus its create-only snake-case alias; retain separately used reads and lifecycle endpoints.
+- [ ] Retire the unused legacy Project detail GET; migrate lifecycle waiters and fixtures to the native read while preserving DELETE and YAML/timeline export projections.
 - [x] Retire the unused legacy Intent creation route; migrate its remaining test fixtures to native Step creation and mark the historical protocol. Preserve the distinct conclude transaction.
 - [x] Delete unread conversation Worker hydration/payload and reuse the selected Run for event filtering; preserve mailbox scope/window and actual roster/history contracts.
 - [x] Reuse the Project rows already loaded for `/projects` in `legacySummary()` instead of rereading each ID; preserve canonical metadata/count queries and verify populated list responses.
@@ -53,6 +53,8 @@
 - [x] Replace claim's full Run-history scan with the existing Step/status/limit query after measuring its local caller cost; preserve unsettled execution and Graph-scope semantics.
 
 ## Completed
+
+- [x] Migrate Project creation UI/fixtures to native POST/bootstrap and delete the old Project POST plus its create-only snake-case alias; retain separately used reads and lifecycle endpoints.
 
 - [x] Return project mutation metadata through `legacyProjectInfo()` and reuse native mutation results; remove discarded full-graph/Run-history projection from title, status and reopen responses.
 
