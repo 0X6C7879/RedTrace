@@ -1,6 +1,6 @@
-# Initial package-boundary map
+# Architecture and runtime-boundary map
 
-This is a source-backed first pass. It records direct TypeScript dependencies and declared runtime bridges, not a complete runtime graph.
+This map records source dependencies, state/query owners and the finite built-in runtime loading boundary. Source-cycle analysis, generated-module resolution and activated platform behavior are separate evidence; external user modules remain extension inputs.
 
 ## Engine source → DSH source
 
@@ -26,7 +26,7 @@ The production integration is composed in `packages/redtrace-engine/compat/cordi
 
 Existing tests cover the loader's split roots, plugin ordering/status, session tool mount/dispose, and selected native lifecycle/domain behavior. They do not establish that every `MANAGED.modulePath` is a loadable runtime module: some paths are display-only or are gated elsewhere. Do not add a blanket path-loadability assertion without preserving that distinction.
 
-These bridges are real dependencies and currently make the package boundary host-integrated rather than independently publishable. The trace covers the principal host/session/native paths, not every generated path or dynamic consumer; a direct-import allowlist does not police these string-based edges.
+These bridges are real dependencies and currently make the package boundary host-integrated rather than independently publishable. The finite built-in loading inventory below covers executable targets separately from catalog labels; the direct-import allowlist does not police these string-based edges or external user modules.
 
 `state().tasks` is the sole worker-tool identity source by Session ID. Host registers the complete RuntimeTask before native Agent activation and removes it after disposal; family tools resolve that exact task and use its Engine server. Missing/unknown/disposed Agent tasks fail explicitly. The test-only `REDTRACE_TASK_TYPE/PROJECT_ID/INTENT_ID/WORKER/SERVER` identity/server fallback is removed; catalog definition registration needs no live task. `executeDsh()` owns completion, conclude phase, Agent handle and cancellation through its existing local variables and AbortSignal; it no longer copies those values onto `RuntimeTask`. Native inbox message IDs and persisted Graph cursors own notification progress. Native message helpers stay in the original LLM/Session modules, loaded by Host/Core; shared state no longer copies them. No whole-task serialization or lifecycle compatibility fields are retained. See ADR 0021.
 
@@ -71,7 +71,26 @@ The default layout `L=S=C` and intended WSL layout `L=C≠S` remain unchanged. B
 
 `C` denotes a complete runtime containing vendor, Engine, compiled DSH adapters and the existing `scripts/build-native.mjs`; WSL synchronization and update staging supply that layout. `S` owns project assets and user modules. Batch60 moves the launcher’s builder import to `C` and copies that same builder into update staging. With distinct physical L/S/C roots and only L’s addon missing, the real Engine now boots and serves four HTTP endpoints without invoking Cargo; the old launcher and executable rollback instead invoke L’s builder and exit 37. This macOS execution does not establish every arbitrary native/dependency/platform combination. No new root setting, runtime rejection, compatibility fallback or shared-state wrapper is introduced.
 
-The runtime graph is materially mapped but not complete. The finite built-in path inventory above is checked against the Batch52 candidate, including its 480,421-byte `app-boot/lib/index.js`; the accepted runtime smoke also booted that candidate. The worktree's ignored DSH `lib/` is older and preserved rather than used as evidence for current source. Arbitrary user modules, all dynamic cycles and platform/root combinations remain outside this inventory. Local generated files or dependencies in another checkout are build evidence, not a tracked/deployment guarantee.
+Batch69 extends that earlier inventory to all finite built-in load/mount targets and tracked profile rows. Its accepted external runtime has 37 loading/build/package owners identical to current source, and all 24 DSH source emits byte-match its generated JavaScript. The worktree's older ignored DSH `lib/` is preserved and is not used as current-source evidence. Local generated files remain build evidence, not a deployment guarantee.
+
+### Current source graph and built-in loading closure (Batch69)
+
+The current Engine/compat/DSH source graph contains 83 modules and 338 internal relative syntax edges, including explicit type imports; excluding those erased imports leaves 233 edges and no strongly connected cycle. Two syntax-level cycles cross explicit type-only edges: `store.ts` ↔ `legion-todos.ts` and `operations.ts` ↔ `pivot-runtime.ts`. They do not introduce runtime initialization cycles, so no type relocation or forwarding layer is justified. The remaining 27 relative edges leave this source set: 26 compatibility imports select generated DSH `lib/` modules, and Store imports upstream shell rendering source. The earlier recorded 199-edge counting policy cannot be reconstructed from its retained metadata. A matched scan of historical `1af65f91` instead gives 342 syntax/237 non-type edges versus the current 338/233; 199→233 is not evidence of dependency growth.
+
+Mapping those 26 generated imports back to their byte-verified current source owners gives 364 relative syntax edges, or 259 after excluding explicit type imports, over the same 83 logical modules. This graph also has no runtime SCC and the same two type-containing syntax SCCs. Store's upstream shell rendering edge remains outside the owned-module graph; neither this aliasing nor successful module imports establishes a cycle-free transitive vendor graph.
+
+| Loading family | Owner and observed boundary |
+| --- | --- |
+| Built-in Host/session/vendor modules | 85 finite load/mount expansions plus 10 tracked Cordis profile rows yield 66 distinct module targets. Every target imported successfully in its own subprocess on the macOS host, with empty stderr. This checks module definition resolution, not plugin activation or every transitive vendor cycle. |
+| Computed boot/update leaves | CLI selects `scripts/run-redtrace-node.mjs`; the launcher selects the runtime's `scripts/build-native.mjs` and upstream `app-boot/lib/index.js`; DSH update selects the existing `scripts/update-dsh.mjs`. Root selection remains at those owners. |
+| Shared Engine native addon | Eight source consumers resolve the same `redtrace_native.node`; `build-native.mjs` owns its fingerprint/build. Definition imports and prior real native lifecycle/root probes are distinct evidence. |
+| Upstream native platform selection | `native/system/packages/entry/src/{index,flock}.ts` selects four declared POSIX platform packages and Linux glibc/musl paths. Subprocess owns lazy `node-pty`/`koffi` loads; Windows local filesystem owns its `koffi` branch. The accepted clean build loaded macOS arm64 PTY/FFI bindings and acquired a real external fixture lock without opening a PTY or executing platform FFI. |
+| User plugins | `PluginManager.resolveModule()` → injected loader → `ctx.plugin()` is a public extension boundary. User modules may introduce their own imports; there is no finite repository-wide user-module graph to enumerate or restrict. |
+| User Cordis profiles | Tracked profile rows belong to the finite inventory. Optional user patches, includes and bundle modules remain upstream app-boot/Cordis extension inputs. |
+
+Loader/mount forwarding parameters receive the enumerated built-in targets or external extension inputs; they are not additional unidentified built-in modules. No generic runtime checker, plugin restriction or new CI scan is introduced. Windows/WSL execution, lazy native platform branches and transitive vendor-cycle analysis remain separate from the completed owned-source and finite module-resolution inventory.
+
+The copied runtime used for the 66 definition imports omits the ignored POSIX `bin/system.node` artifact; definition evaluation does not trigger that lazy load. The accepted clean build contains the artifact and supplied the actual macOS lock probe above. This external fixture gap is not evidence of a production build failure or acceptance of unexecuted Linux/Windows branches.
 
 ## Task planning memory
 
@@ -152,7 +171,7 @@ Project-scoped audit-event deletion and C2 audit cleanup filter on the route's p
 ## Not established yet
 
 - Whether each plugin path can be expressed through a smaller stable host interface without a new forwarding layer.
-- Full comparison of every literal/computed plugin path against built artifacts, and the supported source/code/runtime root combinations.
+- Windows/WSL execution and lazy native platform branches across the supported source/code/runtime root combinations; finite built-in JavaScript resolution is documented above.
 - Whether any of these runtime bridges are redundant or part of an external/plugin contract.
 
 ## Product DSH install/build boundary (Batch51)
