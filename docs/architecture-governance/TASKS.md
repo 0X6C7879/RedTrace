@@ -2,7 +2,8 @@
 
 ## Next
 
-- [ ] Complete the finite built-in runtime dependency map with actual generated-module imports, type/value SCC classification and native loader owners; keep external extension boundaries and unexecuted platforms explicit.
+- [ ] Migrate the three bundled Project metadata/Hint writers to native routes and delete the old title/status/Hint registrations; keep actual list and lifecycle contracts separate.
+- [x] Complete the finite built-in runtime dependency map with actual generated-module imports, type/value SCC classification and native loader owners; keep external extension boundaries and unexecuted platforms explicit.
 - [x] Give the existing export projector explicit Graph/Run inputs; reuse one Graph and delete unused Timeline Run-history hydration while preserving consumed export shapes.
 - [x] Retire the unused legacy Intent creation route; migrate its remaining test fixtures to native Step creation and mark the historical protocol. Preserve the distinct conclude transaction.
 - [x] Delete unread conversation Worker hydration/payload and reuse the selected Run for event filtering; preserve mailbox scope/window and actual roster/history contracts.
@@ -13,7 +14,7 @@
 - [x] Trace the principal DSH-to-Engine plugin, host lifecycle, native loading and dependency-resolution paths; keep the all-generated/dynamic graph explicitly out of scope until fully traced.
 - [x] Trace CLI bootstrap roots, generated Cordis profile rewriting, DSH build output, session-scoped module loading, native-addon consumers, and staged DSH update paths; record unresolved deployment-root/path coverage.
 - [x] Guard the confirmed Engine rule that implementation modules do not import the package composition root.
-- [ ] Revisit broader Engine↔DSH enforcement only after the runtime integration contract is fully mapped.
+- [x] Revisit broader Engine↔DSH enforcement after mapping built-in integration: retain the existing two-module source guard; finite resolution/type-only cycles reveal no defect requiring a new blanket runtime guard.
 - [x] Make Worker role choices and timeout sections consume canonical mode roles from `/worker-config`.
 - [x] Trace remaining Rust mission-role strings, tool-domain schema consumers, and historical UI labels; preserve legacy/API semantics before consolidation.
 - [x] Guard DSH `MODE_ROLES` against Rust Native Mission acceptance/rejection behavior without introducing a generated cross-language schema.
@@ -26,7 +27,7 @@
 - [x] Reuse the canonical `Operations.terminalTasks` in capability dispatch instead of maintaining a second status list.
 - [x] Confirm and correct the `resource_register` tool description's omission of `host` and `entry`; the canonical schema already accepts both kinds.
 - [x] Remove Engine's inert Scheduler gate pass-through and unused constructor parameter; no repository caller used the compatibility surface.
-- [ ] Consider a built-in plugin-path/build-output consistency check only after catalog display paths are separated from actual host and session mount paths.
+- [x] Separate display labels from actual host/session targets and check the finite paths against build output; keep this bounded evidence rather than adding a generic permanent scan without a demonstrated failure.
 - [x] Extend architecture maps for tests and build tooling with source-backed ownership and known contracts.
 - [x] Fix the Runtime benchmark's bare `--baseline` default to its supported frozen historical revision; retain the single historical extraction path and verify current standalone execution separately.
 - [x] Map UI composition, token owners, scoped styles, and the shared danger-confirmation entry point; defer cascade changes without rendered evidence.
@@ -35,12 +36,12 @@
 - [x] Remove the separate in-memory CommanderTodos implementation; schema inspection and snapshot tests use the existing SQLite authority.
 - [x] Remove test-only environment task/server fallback; family tools use the Host-owned live Session task index, and fixtures register real state.
 - [ ] Define API authentication expectations for explicit non-loopback binding; do not treat `x-redtrace-worker` provenance as caller authentication.
-- [x] Scan the resolvable Engine/compat/DSH source import graph, including literal dynamic imports and `require()` calls; no cycle was found.
-- [ ] Complete the runtime dependency graph for computed plugin loading, generated JavaScript, and native/vendor resolution before declaring cycle analysis complete.
+- [x] Scan the resolvable Engine/compat/DSH source import graph, including literal dynamic imports and `require()` calls; no runtime SCC was found; classify erased type-containing syntax cycles separately.
+- [x] Map built-in computed loading, generated JavaScript and native/vendor resolver ownership. Current logical owned-module runtime graph has no SCC; arbitrary user modules and transitive vendor cycles are separate scope, not claimed complete.
 - [x] Compare finite built-in Host/session plugin paths with the clean Batch52 outputs; distinguish executable paths from display labels and arbitrary user modules.
 - [x] Execute mixed-root Host/session state-identity and native tool probes; route both code families to `REDTRACE_DSH_ROOT` instead of splitting singleton ownership across launcher and runtime roots.
 - [x] Move native build ownership to the selected runtime root and supply the existing builder in DSH update staging; verify actual mixed-root Engine boot and rollback with the launcher's addon absent.
-- [ ] Complete arbitrary dynamic/native dependency coverage and platform execution for the runtime-root contract. Do not treat the finite path inventory or macOS Engine/identity probes as Windows/WSL acceptance.
+- [ ] Execute the runtime-root/native contract on Windows/WSL. Finite built-in loading is mapped; arbitrary user modules remain extension inputs rather than an enumerable built-in dependency backlog.
 - [x] Route runtime Engine dependencies from `REDTRACE_DSH_ROOT`, reserve the package-manager override for `REDTRACE_DSH_PACKAGE_ROOT`, and resolve Node types from the selected runtime root.
 - [x] Remove `probeModel()`'s source-root dynamic self-load; mount the current adapter directly with the existing Cordis plugin API.
 - [x] Verify the host `redtrace-scheduler` static import, source-to-generated output, and injected Engine lifecycle; distinguish this path from loader-selected dynamic roots without claiming all runtime paths are covered.
