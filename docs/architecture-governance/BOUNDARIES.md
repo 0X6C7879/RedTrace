@@ -233,3 +233,7 @@ The existing `legacyProject(Graph, Run[])` is a pure projection. `audit-api.ts` 
 ## Project list (Batch71)
 
 `GET /projects` is the sole list route. `Store.projects()` owns ordered Project rows; `legacySummary()` projects metadata and the existing active-node aggregation without rereading each Project or hydrating Graphs/Runs. The bundled UI consumes five counts and `created_at`. `fact_count` includes the root Goal alias; running counts only running Steps, and unclaimed counts pending/paused Steps. Counts span the whole Project, including Benchmark Graphs. The unused raw `GET /v2/projects` and dual-prefix loop are deleted; native POST on that path still creates a Graph, and native detail retains its separate shape. No new response mapper, compatibility alias or per-Project request is required.
+
+## Workbench projection ownership (Batch72)
+
+The direct Workbench route and Commander composition share `projectWorkbench()`. Its consumed records own Graph planners and Worker history/status; `LegionStore.board(snapshot)` reads only Project, Graphs, Goals and Steps. The unused top-level `capacity`, `planners` and `anomalies` projections and their dedicated Step-limit read are deleted. Store admission and planning-context callers retain the canonical `planningCapacity()` capability. Summary paging, selected/active Worker retention, labels, conversations, usage, pending agents and board composition keep their existing owners. No cache, payload switch or parallel response implementation is required.
