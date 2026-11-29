@@ -19,6 +19,9 @@ test('native Step creation and atomic conclude survive reopening the database', 
     const created = await request('/v2/projects', 'POST', {mode:'general', title: 'Test', origin: 'Input', goal: 'Verified result' })
     assert.equal(created.status, 201); const id = created.data.project.id, base = `/projects/${id}`
     assert.equal((await request(base)).status, 405)
+    assert.equal((await request(`${base}/title`, 'PUT', { title: 'Retired title' })).status, 404)
+    assert.equal((await request(`${base}/status`, 'PUT', { status: 'stopped' })).status, 404)
+    assert.equal((await request(`${base}/hints`, 'POST', { content: 'Retired Hint', creator: 'human' })).status, 404)
     assert.equal((await request(`${base}/intents`, 'POST', { from: ['origin'], description: 'Retired creation', creator: 'human' })).status, 404)
     const step = await request(`/v2${base}/steps`, 'POST', { sourceIds: ['origin'], description: 'Check input', creator: 'human' })
     assert.equal(step.status, 201)
@@ -29,7 +32,7 @@ test('native Step creation and atomic conclude survive reopening the database', 
     const concluded = await request(`${base}/intents/${step.data.id}/conclude`, 'POST', { worker: 'w1', description: 'Input checked' })
     assert.equal(concluded.status, 200); assert.equal(concluded.data.intent.to, concluded.data.fact.id)
     assert.equal((await request(`${base}/complete`, 'POST', { from: [concluded.data.fact.id], description: 'Result verified', worker: 'w1' })).data.to, 'goal')
-    assert.equal((await request(`${base}/hints`, 'POST', { content: 'Review later', creator: 'human' })).status, 201)
+    assert.equal((await request(`/v2${base}/hints`, 'POST', { content: 'Review later', creator: 'human' })).status, 201)
     const beforeReopen = engine.store.graph(id), runsBeforeReopen = engine.store.runs(id).length
     const reopened = await request(`${base}/reopen`, 'POST', { description: 'One more check', creator: 'human' })
     assert.equal(reopened.status, 200); assert.equal(reopened.data.hint.content, 'One more check')

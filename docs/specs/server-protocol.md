@@ -281,9 +281,9 @@ Body：
 
 ---
 
-#### PUT /projects/{project_id}/title
+#### PUT /v2/projects/{project_id}/title
 
-修改项目标题。该操作不改变项目图，也不影响 `reason` lease、open intent claim 或项目状态；无论项目当前是 `active`、`stopped` 还是 `completed`，都允许修改标题。
+修改项目标题并返回原生 Project。`active`、`stopped` 允许修改；`completed`、`deleting` 返回 409。该操作记录现有的 `project.renamed` 事件，不改变 Step、Run 或项目状态。旧 `PUT /projects/{project_id}/title` 已删除，不提供兼容转发。
 
 Body：
 
@@ -293,27 +293,13 @@ Body：
 }
 ```
 
-响应：
-
-```json
-{
-  "id": "proj_001",
-  "title": "xx渗透测试（复盘）",
-  "status": "completed",
-  "created_at": "2026-03-21T10:00:00Z",
-  "reason": null
-}
-```
+响应使用 Store 的 Project 字段，包括 `id`、`title`、`mode`、`status`、`bootstrap`、`createdAt` 和现有修订/规划状态；不再映射 `created_at` 等历史别名。
 
 ---
 
-#### PUT /projects/{project_id}/status
+#### PUT /v2/projects/{project_id}/status
 
-更新项目状态。仅允许 `active` 和 `stopped` 之间切换。`completed` 项目不可通过该接口再次变更状态；若需要撤销完成态，必须调用专用的 `reopen` 接口。该接口属于项目管理操作，不属于探索写操作。
-
-当项目切到 `stopped` 时，Server 会立即把所有尚无结论的 Intent 的 `worker` 清空为 `null`，并把 `project.reason` 清空，使这些 claim 立刻失效。这样项目恢复后可以马上重新认领，不必等待超时。`stopped` 的语义是硬停止：Server 负责拒绝后续探索写操作并清空 open intent claim / reason lease；消费者拿到这个信号后应立刻取消本地仍在运行的任务，并停止对应项目容器。
-
-已知问题：当前协议里，Intent 级只保存“当前 claim 持有者”这一份信息，也就是 `intent.worker`。因此项目一旦被切到 `stopped`，这些 open intent 的 `worker` 会被立即清空；停止后从项目详情里将无法直接看出“该 intent 在停止前最后是由哪个 worker 在推进”。后续可以考虑增加类似 `worker_history` 的 Intent 级历史字段来保留这部分可见性，但当前版本尚未实现。
+更新项目状态并返回原生 Project。仅接受 `active`、`stopped`；重复设置当前状态直接返回，实际切换记录对应项目事件。`completed`、`deleting` 返回 409；撤销完成态仍使用单独的 `reopen` 接口。此处理器不清空 Worker claim、不修改 Step/Run，也不实现历史 `reason` lease；运行中的暂停/恢复由既有 Scheduler 生命周期处理。旧 `PUT /projects/{project_id}/status` 已删除，不提供兼容转发。
 
 Body：
 
@@ -323,17 +309,7 @@ Body：
 }
 ```
 
-响应：
-
-```json
-{
-  "id": "proj_001",
-  "title": "xx渗透测试",
-  "status": "stopped",
-  "created_at": "2026-03-21T10:00:00Z",
-  "reason": null
-}
-```
+响应同标题接口，使用原生 Project 字段。两个元数据接口均保留现有作用域解析和校验顺序，不引入 `expectedVersion`。
 
 ---
 
@@ -401,9 +377,9 @@ Body：
 
 ### Hints
 
-#### POST /projects/{project_id}/hints
+#### POST /v2/projects/{project_id}/hints
 
-向项目补充一条策略提示。Hint 属于图外输入写操作，`active`、`stopped` 和 `completed` 项目均允许。
+补充用户指令并返回 201：General 未传 `graphId` 时写入默认 Graph 的 Hint；Benchmark 选择非空 `graphId` 时写入该 Graph；Benchmark 概览不写 Graph Hint。所有情况都持久化发给 Commander 的消息，保留内容、创建者和图归属。显式空 `graphId=` 保持现有仅写 Commander 消息的行为。`active`、`stopped`、`completed` 均允许，`deleting` 返回 403；外来或不存在的非空 Graph 返回 404。旧 `POST /projects/{project_id}/hints` 已删除，不提供兼容转发。
 
 Body：
 
