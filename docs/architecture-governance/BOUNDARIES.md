@@ -259,3 +259,8 @@ The direct Workbench route and Commander composition share `projectWorkbench()`.
 ## Audit usage selection (Batch77)
 
 `tokenUsage()` constructs one SELECT from the supplied nullish Project/Graph/Run predicates, allowing existing Project/Run indexes to select rows before decoding. Empty strings remain real filters; absent selectors keep the global ledger. Role order, numeric buckets, campaign replacement and raw Project ownership are unchanged. No index, query cache or alternate accounting path is added. Indexed selection need not evaluate unrelated malformed audit JSON; writer-produced JSON is the data contract.
+
+
+## Audit detail Run selection (Batch78)
+
+The local Runs reader requires its actual Project ID; its uncalled global branch is deleted. The detail route keeps the complete consumed Run metadata and ordering. Graph Events select existing `audit_events` candidates with the original Project/cursor/limit bindings and use a correlated `EXISTS` lookup by the existing `audit_runs` primary key for Graph membership. No global Run-ID set, second query path, new index or cache remains. SQL paging still precedes the unchanged conversation projection and response sort. Graph validation, no/empty-Graph behavior and existing 404/403 errors keep their owners. Writer-produced JSON remains the contract; no promise is made that indexed selection evaluates unrelated malformed Run JSON or that every event-density distribution has the same cost.
