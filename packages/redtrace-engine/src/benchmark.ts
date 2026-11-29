@@ -19,7 +19,7 @@ export function benchmarkAdapter(store:Store,projectId:string) {
 async function tpctfQuery(config:EngineConfig,args:string[],signal?:AbortSignal) {
   const script=path.join(path.dirname(config.workspaceRoot),'skills','tpctf-api','scripts','tpctf.py'),env=toolEnvironment(config.commonEnv)
   let stdout:string
-  try { stdout=(await execFileAsync(env.REDTRACE_BENCHMARK_PYTHON||'python3',[script,...args],{cwd:path.dirname(script),env,signal,timeout:45_000,maxBuffer:2*1024*1024})).stdout }
+  try { stdout=(await execFileAsync('python3',[script,...args],{cwd:path.dirname(script),env,signal,timeout:45_000,maxBuffer:2*1024*1024})).stdout }
   catch(error) { const output=(error as {stdout?:string}).stdout;if(!output)throw error;stdout=output }
   const response=JSON.parse(stdout)
   if(response?.ok===false)throw new HttpError(502,String(response.detail??response.code??'TPCTF API failure'),response)
@@ -34,7 +34,7 @@ export function recordBenchmarkSubmission(store:Store,projectId:string,taskKey:s
 export async function tsecbenchQuery(config: EngineConfig, args: string[], signal?: AbortSignal) {
   const script = path.join(path.dirname(config.workspaceRoot), 'skills', 'tsecbench-api', 'scripts', 'tsecbench.py'), env = toolEnvironment(config.commonEnv)
   try {
-    const { stdout } = await execFileAsync(env.REDTRACE_BENCHMARK_PYTHON || 'python3', [script, ...args], {
+    const { stdout } = await execFileAsync('python3', [script, ...args], {
       cwd: path.dirname(script), env, signal, timeout: 45_000, maxBuffer: 2 * 1024 * 1024,
     })
     const response = JSON.parse(stdout)

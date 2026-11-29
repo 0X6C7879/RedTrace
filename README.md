@@ -117,6 +117,8 @@ cp redtrace.local.example.yaml redtrace.yaml
 
 复制后编辑 `redtrace.yaml`：填入 `providers.<name>.api_key`，按需调整 `workers`。两个入口首次运行会执行锁定的 npm 安装并构建 Cordis 兼容运行时，之后直接启动。默认监听 `127.0.0.1:8000`；本机访问 `http://127.0.0.1:8000`。DSH 不接受通配监听地址；如需局域网访问，使用 `--host <本机局域网 IP>`。它们接受 `--config`、`--host` 和 `--port`；旧 `--compat` 参数仅兼容接受，不再切换执行器。`Ctrl+C` 会停止本次 Node 进程。用户调用的 Python 安全工具仍可作为外部工具使用，RedTrace 自身不依赖 Python。
 
+本机部署继承启动终端的 `PATH`、Python 和其他环境，不在设置页填写通用环境副本。Benchmark 适配器统一调用该 `PATH` 中的 `python3`；`deploy.sh` 按 `skills/tsecbench-api/requirements.txt` 准备 SDK，使用当前本地 Python 环境，未激活虚拟环境时安装到该解释器的用户目录。安装器的私有工具环境仅用于对应工具，不覆盖运行服务的通用环境。运行目录等 RedTrace 专用路径由启动入口生成；`common_env` 用于明确的业务参数和凭证，移除覆盖会恢复进程原值。
+
 ### 运行时模型
 
 启动后只有一个 Node 进程：Cordis Web 服务直接调用 Node 请求处理器并提供 Web UI（默认监听 `127.0.0.1:8000`），没有 FastAPI 反代。`mock` Worker 走进程内确定性执行器，用于开发、持久化测试和性能对照。

@@ -14,8 +14,6 @@ if [[ -z "${REDTRACE_PARENT_SHELL:-}" ]] && command -v ps >/dev/null 2>&1; then
       ;;
   esac
 fi
-export REDTRACE_PARENT_PATH="${REDTRACE_PARENT_PATH:-$PATH}"
-export REDTRACE_PARENT_VIRTUAL_ENV="${REDTRACE_PARENT_VIRTUAL_ENV-${VIRTUAL_ENV-}}"
 
 # Node 24.22.3+ or 26.13.1+ (except 25.x) is required by the vendored DSH runtime and dependencies.
 # New supported majors are accepted; use Homebrew Node if PATH is too old or 25.x.
@@ -28,9 +26,8 @@ node_is_supported() {
 }
 NODE_BIN="$(command -v node || true)"
 if ! node_is_supported "$NODE_BIN"; then
-  for NODE_CAND in /opt/homebrew/opt/node/bin /usr/local/opt/node/bin; do
+  for NODE_CAND in "$ROOT/.redtrace/runtime/bin" /opt/homebrew/opt/node/bin /usr/local/opt/node/bin; do
     if node_is_supported "$NODE_CAND/node"; then
-      export PATH="$NODE_CAND:$PATH"
       NODE_BIN="$NODE_CAND/node"
       printf '==> PATH node is unsupported; using node %s from %s\n' "$("$NODE_CAND/node" --version)" "$NODE_CAND" >&2
       break
@@ -42,7 +39,8 @@ node_is_supported "$NODE_BIN" || {
   printf '  install: https://nodejs.org/\n' >&2
   exit 1
 }
-command -v npm >/dev/null 2>&1 || {
+NODE_TOOL_PATH="$(dirname "$NODE_BIN"):$PATH"
+PATH="$NODE_TOOL_PATH" command -v npm >/dev/null 2>&1 || {
   printf 'error: npm is required to install the Node runtime dependencies\n' >&2
   exit 1
 }
@@ -60,7 +58,7 @@ if [[ -n "${WSL_DISTRO_NAME:-}" && "$ROOT" == /mnt/* ]]; then
 fi
 if [[ "$DSH_CODE_ROOT" == "$ROOT" && ! -f "$ROOT/packages/redtrace-engine/node_modules/yaml/package.json" ]]; then
   printf '==> first run: installing RedTrace Node dependencies\n' >&2
-  npm ci --prefix "$ROOT/packages/redtrace-engine"
+  PATH="$NODE_TOOL_PATH" npm ci --prefix "$ROOT/packages/redtrace-engine"
 fi
 # The compat host imports the compiled adapter from packages/redtrace-dsh/lib;
 # lib output older than its sources crashes startup at import time, so treat
@@ -76,7 +74,7 @@ if [[ ! -f "$DSH_CODE_ROOT/vendor/deepseek-harness/packages/boot/app-boot/lib/in
   || "$DSH_LIB_STALE" -eq 1 ]] \
   || ! compgen -G "$DSH_CODE_ROOT/vendor/deepseek-harness/node_modules/.pnpm/@koromix+koffi-$KOFFI_OS-*" >/dev/null; then
   printf '==> first run: installing and building the Cordis compatibility runtime\n' >&2
-  "$ROOT/build-dsh.sh"
+  PATH="$NODE_TOOL_PATH" "$ROOT/build-dsh.sh"
 fi
 
 if [[ "$DSH_CODE_ROOT" != "$ROOT" ]]; then
@@ -94,7 +92,7 @@ if [[ "$DSH_CODE_ROOT" != "$ROOT" ]]; then
   if [[ ! -f "$ENGINE_RUNTIME/node_modules/yaml/package.json" \
     || "$(cat "$ENGINE_RUNTIME/.package-lock.sha256" 2>/dev/null || true)" != "$ENGINE_LOCK_HASH" ]]; then
     printf '==> first run: installing RedTrace runtime dependencies in WSL ext4\n' >&2
-    npm ci --prefix "$ENGINE_RUNTIME" --omit=dev --ignore-scripts
+    PATH="$NODE_TOOL_PATH" npm ci --prefix "$ENGINE_RUNTIME" --omit=dev --ignore-scripts
     printf '%s\n' "$ENGINE_LOCK_HASH" > "$ENGINE_RUNTIME/.package-lock.sha256"
   fi
   export REDTRACE_SOURCE_ROOT="$ROOT"
@@ -102,4 +100,4 @@ if [[ "$DSH_CODE_ROOT" != "$ROOT" ]]; then
 fi
 
 printf '==> starting RedTrace (loading Cordis services)\n' >&2
-exec node "$RUN_SCRIPT" --root "$ROOT" "$@"
+exec "$NODE_BIN" "$RUN_SCRIPT" --root "$ROOT" "$@"
