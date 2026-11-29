@@ -254,3 +254,8 @@ The direct Workbench route and Commander composition share `projectWorkbench()`.
 ## Project selection for Token usage (Batch76)
 
 `Store.projects(projectId?)` owns the existing raw inventory and optional truthy Project selection. A truthy selector intersects the Store Project scope; a conflict returns `[]`. Absent/empty selectors retain the existing inventory behavior and raw JSON decoder. `tokenUsage()` calls this reader directly and deletes its full-inventory JS filter. Its audit selection, role/cache buckets and coordinator campaign replacement remain unchanged; Graph/Run selection and scope do not gain implicit filters. Explicit valid Project usage no longer parses foreign malformed Project JSON; selected/global malformed rows still fail. No alternate ledger, compatibility query or validation layer is added.
+
+
+## Audit usage selection (Batch77)
+
+`tokenUsage()` constructs one SELECT from the supplied nullish Project/Graph/Run predicates, allowing existing Project/Run indexes to select rows before decoding. Empty strings remain real filters; absent selectors keep the global ledger. Role order, numeric buckets, campaign replacement and raw Project ownership are unchanged. No index, query cache or alternate accounting path is added. Indexed selection need not evaluate unrelated malformed audit JSON; writer-produced JSON is the data contract.

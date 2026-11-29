@@ -6,7 +6,11 @@ export function tokenUsage(store: Store, projectId?: string, graphId?: string, r
   const roles: Record<string,{input:number;output:number;cacheRead:number;cacheWrite:number;total:number}> = {}
   const empty=()=>({input:0,output:0,cacheRead:0,cacheWrite:0,total:0})
   for(const role of FIXED_ROLES)roles[role]=empty()
-  const audits=store.db.prepare('SELECT data FROM audit_runs WHERE (? IS NULL OR project_id=?) AND (? IS NULL OR json_extract(data,\'$.graph_id\')=?) AND (? IS NULL OR id=?)').all(projectId??null,projectId??null,graphId??null,graphId??null,runId??null,runId??null).map(row=>JSON.parse(String(row.data)))
+  const conditions: string[] = [], values: string[] = []
+  if (projectId != null) { conditions.push('project_id=?'); values.push(projectId) }
+  if (graphId != null) { conditions.push("json_extract(data,'$.graph_id')=?"); values.push(graphId) }
+  if (runId != null) { conditions.push('id=?'); values.push(runId) }
+  const audits=store.db.prepare('SELECT data FROM audit_runs'+(conditions.length?' WHERE '+conditions.join(' AND '):'')).all(...values).map(row=>JSON.parse(String(row.data)))
   for(const r of audits){const v=roles[r.task_type]??=empty();v.input+=Number(r.input_tokens??0);v.output+=Number(r.output_tokens??0);v.cacheRead+=Number(r.cache_read_tokens??0);v.cacheWrite+=Number(r.cache_write_tokens??0)}
   if(!graphId&&!runId)for(const project of store.projects(projectId)) {
     const row=store.db.prepare('SELECT data FROM project_campaigns WHERE project_id=?').get(project.id),usage=row&&JSON.parse(String(row.data)).usage

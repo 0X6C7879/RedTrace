@@ -2,7 +2,8 @@
 
 ## Next
 
-- [ ] Replace `tokenUsage()` optional-OR audit selection with one inline nullish predicate builder, enabling existing Project/Run indexes; preserve empty-string filters, canonical accounting and actual HTTP/UI output.
+- [ ] Bound Graph event Run selection to its existing Project owner and delete the detail reader's uncalled global-Run branch; preserve full Runs metadata, event projection/paging and actual HTTP errors.
+- [x] Replace `tokenUsage()` optional-OR audit selection with one inline nullish predicate builder, enabling existing Project/Run indexes; preserve empty-string filters, canonical accounting and actual HTTP/UI output.
 - [x] Reuse the canonical raw Project inventory reader for `tokenUsage()` Project selection; delete repeated global enumeration while preserving scope intersection, campaign replacement and all Token buckets.
 - [x] Push existing `Store.projects()` Project scope into its indexed SQL read and delete post-hydration filtering; preserve global raw rows/order and deleted-scope empty results, with actual scoped tools/HTTP verification.
 - [x] Replace `/audit/tasks` discarded full-history statistics hydration with one scalar aggregate; preserve token usage ownership, exact list ordering and admitted missing/null timestamp semantics, then verify through actual HTTP and the bundled UI caller.

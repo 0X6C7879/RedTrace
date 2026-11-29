@@ -340,3 +340,11 @@
 - **Context:** `tokenUsage(projectId)` parsed the full Project inventory before filtering to one ID, multiplying inventory hydration in task lists and Commander summary polling. The raw inventory owner already enforces Project scope and production SQL/JSON identity.
 - **Decision:** Give `Store.projects()` one optional truthy selector, intersect it with its existing scope, and migrate `tokenUsage()` directly. Delete the JS filter. Reject a normalized `project()` substitution, a second parser, inferred scope for audit SQL, caches and compatibility branches.
 - **Consequences:** Selected usage hydrates only its selected raw Project. Global/empty-selector reads, all four Token buckets and campaign replacement remain separate unchanged contracts. Conflicting selectors yield an empty inventory; selected/global parse errors still propagate while unrelated foreign corruption stops leaking into a selected read. No schema, model input or lifecycle change.
+
+
+## ADR 0049 — Use direct predicates for canonical audit usage
+
+- **Status:** accepted
+- **Context:** Optional-OR predicates forced Project/Run usage reads to scan all audit history despite existing indexes. The canonical ledger and its accumulation order remain necessary.
+- **Decision:** Replace the optional-OR statement with one inline nullish predicate builder. Preserve empty-string filters, raw row order and the existing decoder/accounting. Reject new indexes, caches, helpers and compatibility scans for unrelated malformed JSON.
+- **Consequences:** Actual task-list audit fullscan steps fall from 7,112 to zero; global reads still scan their required rows. No response, schema, lifecycle, model input or concurrency change, and no end-to-end speed claim.
