@@ -46,10 +46,14 @@ window.redtraceFgsView = {
   fgsBuildElements() {
     const selected = this.fgsFocusIds();
     const nodes = this.fgs.nodes.filter(n => (!n.folded || this.fgsShownFacts.includes(n.id)) && (!selected || selected.has(n.id))).map(n => {
-      const title = n.label.replace(/\s+/g, ' ').trim();
-      const short = Array.from(title).slice(0, 32).join('') + (Array.from(title).length > 32 ? '…' : '');
-      const label = `${n.nodeType.toUpperCase()} · ${this.factDisplayId(n.id)}\n${short}${n.factCount !== undefined ? '\n'+n.factCount+' Facts' : ''}${n.status ? '\n' + n.status + (n.worker ? ` · ${n.worker}` : '') + (n.activeSteps ? ` · ${n.activeSteps} Steps` : '') : ''}`;
-      return { data: { ...n, label, fgs: true, width: 180, height: n.status ? 92 : 76 } };
+      const chars = Array.from(n.label.replace(/\s+/g, ' ').trim());
+      const short = chars.slice(0, 44).join('') + (chars.length > 44 ? '…' : '');
+      // Drop the id when it only repeats the type (root scope/goal UUIDs); keep real handles (f044, finding_001, g1).
+      const handle = this.factDisplayId(n.id);
+      const head = handle === n.nodeType ? n.nodeType.toUpperCase() : `${n.nodeType.toUpperCase()} · ${handle}`;
+      const meta = [n.factCount !== undefined ? `${n.factCount} Facts` : '', n.status ? n.status + (n.worker ? ` · ${n.worker}` : '') + (n.activeSteps ? ` · ${n.activeSteps} Steps` : '') : ''].filter(Boolean);
+      const label = [head, short, ...meta].join('\n');
+      return { data: { ...n, label, fgs: true, width: 188, height: meta.length ? 100 : 82 } };
     });
     const ids = new Set(nodes.map(n => n.data.id));
     const edges = this.fgs.edges.filter(e => ids.has(e.source) && ids.has(e.target)).map(e => ({ data: { ...e, fgs: true, label: this.fgsRelationLabel(e.relation) } }));
@@ -77,9 +81,9 @@ window.redtraceFgsView = {
   },
   fgsStyles() {
     return [
-      { selector: 'node[fgs][nodeType="fact"], node[fgs][nodeType="goal"], node[fgs][nodeType="subgoal"], node[fgs][nodeType="finding"]', style: { 'font-family': 'RedTrace Mono, Cascadia Mono, Consolas, monospace', 'font-weight': 'bold', 'text-outline-width': 1, 'text-outline-color': '#050a10', 'text-outline-opacity': 0.95 } },
+      { selector: 'node[fgs]', style: { 'font-family': 'RedTrace Mono, Cascadia Mono, Consolas, monospace', 'font-weight': 'bold', 'text-outline-width': 1, 'text-outline-color': '#050a10', 'text-outline-opacity': 0.95 } },
       { selector: 'node[fgs][nodeType="fact"], node[fgs][nodeType="goal"]', style: { 'background-opacity': 0.98, 'text-overflow-wrap': 'anywhere' } },
-      { selector: 'node[fgs]', style: { shape: 'round-rectangle', label: 'data(label)', width: 'data(width)', height: 'data(height)', 'text-wrap': 'wrap', 'text-max-width': 164, 'font-size': 12, 'text-valign': 'center', 'text-halign': 'center', 'background-color': '#0c1a28', color: '#dbeeff', 'border-color': '#2c9ed0', 'border-width': 2 } },
+      { selector: 'node[fgs]', style: { shape: 'round-rectangle', label: 'data(label)', width: 'data(width)', height: 'data(height)', 'text-wrap': 'wrap', 'text-max-width': 172, 'font-size': 12, 'text-valign': 'center', 'text-halign': 'center', 'background-color': '#0c1a28', color: '#dbeeff', 'border-color': '#2c9ed0', 'border-width': 2 } },
       { selector: 'node[nodeType="scope"]', style: { 'background-color': '#0b241c', 'border-color': '#42df86', color: '#d9ffe8' } },
       { selector: 'node[fgs][nodeType="goal"], node[fgs][nodeType="subgoal"]', style: { 'background-color': '#321115', 'border-color': '#ff7a7d' } },
       { selector: 'node[fgs][nodeType="finding"]', style: { 'background-color': '#19122f', 'border-color': '#a783ff' } },

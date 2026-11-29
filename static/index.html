@@ -249,7 +249,7 @@
     }
   }
 </script>
-<link rel="stylesheet" href="/static/redtrace-theme.css?v=20261115-black-composer-4">
+<link rel="stylesheet" href="/static/redtrace-theme.css?v=20261129-hover-palette-3">
   <link rel="stylesheet" href="/static/legion.css?v=20261115-artex-todo-1">
 <link rel="stylesheet" href="/static/workbench.css?v=20261116-role-tools-2">
 <style>
@@ -698,30 +698,35 @@
               </template>
             </div>
           </div>
-          <div class="flex items-center gap-3 text-[11px] text-slate-400">
-            <span class="flex items-center gap-1">
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400">
+            <span class="flex items-center gap-1" title="事实数（含初始范围 Scope）">
               <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v4m0 12v4m10-10h-4M6 12H2m15.07-7.07l-2.83 2.83M9.76 14.24l-2.83 2.83m11.14 0l-2.83-2.83M9.76 9.76L6.93 6.93"/></svg>
-              <span x-text="p.fact_count"></span>
+              <span class="font-medium text-slate-300" x-text="p.fact_count"></span>
+              <span class="text-slate-500">事实</span>
             </span>
-            <span class="flex items-center gap-1">
+            <span class="flex items-center gap-1" title="步骤数（Agent 执行步骤）">
               <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3"/></svg>
-              <span x-text="p.intent_count"></span>
+              <span class="font-medium text-slate-300" x-text="p.intent_count"></span>
+              <span class="text-slate-500">步骤</span>
             </span>
             <template x-if="p.working_intent_count > 0">
-              <span class="flex items-center gap-1 text-amber-500">
+              <span class="flex items-center gap-1 text-amber-500" title="执行中的步骤">
                 <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 6v6l4 2"/><circle cx="12" cy="12" r="10"/></svg>
-                <span x-text="p.working_intent_count"></span>
+                <span class="font-medium" x-text="p.working_intent_count"></span>
+                <span>执行中</span>
               </span>
             </template>
             <template x-if="p.unclaimed_intent_count > 0">
-              <span class="flex items-center gap-1 text-slate-400">
+              <span class="flex items-center gap-1 text-slate-400" title="待认领的步骤">
                 <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="3 2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4m0 4h.01"/></svg>
-                <span x-text="p.unclaimed_intent_count"></span>
+                <span class="font-medium text-slate-300" x-text="p.unclaimed_intent_count"></span>
+                <span class="text-slate-500">待认领</span>
               </span>
             </template>
-            <span class="flex items-center gap-1">
+            <span class="flex items-center gap-1" title="提示数（人工 Hint）">
               <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 1 1 7.072 0l-.548.547A3.374 3.374 0 0 0 14 18.469V19a2 2 0 1 1-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547Z"/></svg>
-              <span x-text="p.hint_count"></span>
+              <span class="font-medium text-slate-300" x-text="p.hint_count"></span>
+              <span class="text-slate-500">提示</span>
             </span>
           </div>
           <div class="mt-1.5 flex items-center gap-1.5 text-[11px] text-slate-400">
@@ -2486,7 +2491,7 @@
   <span x-text="toast.message"></span>
 </div>
 
-<script src="/static/fgs-view.js?v=20261124-readpaths-1"></script>
+<script src="/static/fgs-view.js?v=20261129-fgs-labels-2"></script>
 <script>
 // Common-env row drag reordering. Module-level state keeps the per-frame hot
 // path (1:1 pointer tracking, gap transforms, spring settle) off Alpine's
@@ -4164,7 +4169,10 @@ function redtraceApp() {
     selectedEditableStepRecord() { const step = this.selectedOpenStepRecord(); return step && !(step.bootstrap && step.attempts) && (step.status === 'paused' || !step.worker) ? step : null; },
 
     factDisplayId(factId) {
-      return factId === 'origin' ? 'scope' : factId;
+      if (!factId) return '';
+      if (factId === 'origin' || factId.startsWith('origin-graph-')) return 'scope';
+      if (factId.startsWith('goal-graph-')) return 'goal';
+      return factId;
     },
 
     formatTime(ts) { if (!ts) return ''; return new Date(ts).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'}); },
