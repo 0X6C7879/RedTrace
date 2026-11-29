@@ -267,62 +267,9 @@ Body：
 
 ---
 
-#### GET /projects/{project_id}
+#### 旧 GET /projects/{project_id}（已删除）
 
-返回项目完整数据，包含 facts、intents、hints。
-
-响应：
-
-```json
-{
-  "project": {
-    "id": "proj_001",
-    "title": "xx渗透测试",
-    "status": "active",
-    "bootstrap_enabled": true,
-    "created_at": "2026-03-21T10:00:00Z",
-    "reason": {
-      "worker": "dispatcher-worker-A",
-      "trigger": "new_facts",
-      "started_at": "2026-03-21T10:06:00Z",
-      "last_heartbeat_at": "2026-03-21T10:06:03Z"
-    }
-  },
-  "facts": [
-    { "id": "origin", "description": "目标 http://192.168.1.10" },
-    { "id": "goal",   "description": "拿到 flag" },
-    { "id": "f001",   "description": "发现开放端口 22/80/443" }
-  ],
-  "intents": [
-    {
-      "id": "i001",
-      "from": ["origin"],
-      "to": "f001",
-      "description": "nmap 全端口扫描",
-      "creator": "agent-A",
-      "worker": "agent-A",
-      "last_heartbeat_at": "2026-03-21T10:02:00Z",
-      "created_at": "2026-03-21T10:01:00Z",
-      "concluded_at": "2026-03-21T10:02:00Z"
-    },
-    {
-      "id": "i002",
-      "from": ["f001"],
-      "to": null,
-      "description": "http 服务探测与目录扫描",
-      "creator": "agent-A",
-      "worker": "agent-B",
-      "last_heartbeat_at": "2026-03-21T10:04:00Z",
-      "created_at": "2026-03-21T10:03:00Z",
-      "concluded_at": null
-    }
-  ],
-  "hints": [
-    { "id": "h001", "content": "优先看 web 服务", "creator": "human", "created_at": "2026-03-21T10:00:00Z" },
-    { "id": "h002", "content": "注意 80 端口", "creator": "human", "created_at": "2026-03-21T10:00:00Z" }
-  ]
-}
-```
+项目详情使用 `GET /v2/projects/{project_id}`，返回原生 Project/Graph、Facts、Goals、Steps 和 Hints。General 项目默认选择主 Graph；Benchmark 项目未传 `graphId` 时返回 Project 与 Graph 列表，传入非空 `graphId` 时返回该 Graph；空 `?graphId=` 保持现有项目聚合读取行为。旧详情投影不再提供兼容转发；YAML 与 Timeline 导出仍使用各自的导出契约。
 
 ---
 

@@ -198,3 +198,7 @@ Manual HTTP creation uses `POST /v2/projects/:project/steps` and native `sourceI
 ## Project creation (Batch66)
 
 UI and HTTP fixtures create Projects through the single `POST /v2/projects` registration, using native `bootstrap` and the returned Graph's `project.id`. Store owns persisted creation; the HTTP boundary preserves nullable Hint normalization. The old POST and its create-only `bootstrap_enabled` alias are deleted. Legacy list/detail/export metadata fields remain separate consumed read contracts. Form reset, list refresh, navigation, Hint trimming and actor provenance retain their existing UI behavior; creation no longer constructs a discarded legacy graph/Run projection.
+
+## Project detail reads (Batch67)
+
+`GET /v2/projects/:project` is the sole Project detail route and returns the Store-native Graph or Benchmark Project/Graph overview. General defaults to its main Graph; Benchmark absence of `graphId` returns its overview, while a present `graphId` selects through the existing Store view (including the distinct empty-string behavior). The legacy detail GET and `legacyProject()` import in `graph-api.ts` are deleted. `legacyProject()` remains owned by `legacy.ts` for the actual YAML/Timeline export caller in `audit-api.ts`; Project listing, DELETE, and other legacy mutation contracts remain separately owned.

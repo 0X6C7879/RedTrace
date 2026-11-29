@@ -269,3 +269,10 @@
 - **Context:** UI Project creation still used old POST and `bootstrap_enabled`, while consuming only `project.id`. That response discarded Store's native Graph and rebuilt a legacy projection, adding one graph read and one Run-history read. Native POST already returns the required identity and state.
 - **Decision:** Migrate UI and the remaining HTTP fixture to native POST/`bootstrap`; register creation once outside the dual-prefix read/mutation loop and delete old POST plus its creation alias. Keep nullable Hint normalization and the consumed legacy read fields. Reject a forwarding route, compatibility field mapping or second creator.
 - **Consequences:** Project creation has one request vocabulary and one response implementation. Existing UI form/navigation effects, mode, bootstrap, hints and actor provenance remain the behavior boundary. Unknown fields retain the existing schema policy; removing the alias does not introduce a new rejection. Query counters prove removed work, not end-to-end speed or Token gains.
+
+## ADR 0039 — Retire the legacy Project detail GET
+
+- **Status:** accepted
+- **Context:** The bundled UI already reads the native graph route. The old Project detail GET remained only in lifecycle/test fixtures and rebuilt a legacy Intent/Fact projection; the same route path still has separately used DELETE and metadata/lifecycle contracts. `legacyProject()` also has a real YAML/Timeline export caller.
+- **Decision:** Register the existing native `GET /v2/projects/:project` behavior once, delete only `GET /projects/:project`, and migrate the remaining detail-read fixtures/waiters to the native route. Keep the actual export projection in `legacy.ts`; do not forward the retired detail route or merge native overview/Graph shapes.
+- **Consequences:** General and Benchmark `graphId` behavior is unchanged, including the current distinction between absent and empty `graphId`. Old detail reads return 405 while the same path's DELETE remains; deletion waiters read native active/deleting/removed state. No legacy detail response alias remains, while actual YAML/Timeline export callers retain their distinct contract.

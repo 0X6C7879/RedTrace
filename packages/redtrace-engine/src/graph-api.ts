@@ -3,7 +3,7 @@ import type { Todo } from './legion-todos.ts'
 import { Router, body, queryNumber, send } from './http.ts'
 import type { RequestContext } from './http.ts'
 import { Store } from './store.ts'
-import { legacyIntent, legacyProject, legacyProjectInfo, legacySummary } from './legacy.ts'
+import { legacyIntent, legacyProjectInfo, legacySummary } from './legacy.ts'
 import { projectFgs, liveSteps } from './fgs.ts'
 import { HttpError } from './types.ts'
 import type { Json, Step } from './types.ts'
@@ -42,9 +42,9 @@ export function graphRoutes(router: Router, store: Store, planningTodos?: (proje
     const input = await body(c.req, createSchema)
     send(c.res, store.createProject({ ...input, hints: input.hints ?? [] }), 201)
   })
+  router.add('GET', '/v2/projects/:project', c => store.project(p(c)).mode==='benchmark'&&!c.url.searchParams.has('graphId') ? {project:store.project(p(c)),graphs:store.projectGraphs(p(c))} : view(c).graph(p(c)))
   for (const prefix of ['', '/v2']) {
     router.add('GET', `${prefix}/projects`, c => view(c).projects().map(project => prefix ? project : legacySummary(view(c), project)))
-    router.add('GET', `${prefix}/projects/:project`, c => store.project(p(c)).mode==='benchmark'&&!c.url.searchParams.has('graphId') ? {project:prefix?store.project(p(c)):legacyProjectInfo(store.project(p(c))),graphs:store.projectGraphs(p(c))} : prefix ? view(c).graph(p(c)) : legacyProject(view(c), p(c)))
     router.add('PUT', `${prefix}/projects/:project/title`, async c => { const project = view(c).rename(p(c), (await body(c.req, Type.Object({ title: text }))).title); return prefix ? project : legacyProjectInfo(project) })
     router.add('PUT', `${prefix}/projects/:project/status`, async c => { const project = view(c).setStatus(p(c), (await body(c.req, Type.Object({ status: Type.Union([Type.Literal('active'), Type.Literal('stopped')]) }))).status); return prefix ? project : legacyProjectInfo(project) })
     router.add('POST', `${prefix}/projects/:project/hints`, async c => {
