@@ -246,3 +246,7 @@ The direct Workbench route and Commander composition share `projectWorkbench()`.
 ## Audit task-list statistics (Batch74)
 
 `GET /audit/tasks` owns list metadata and three scalar audit statistics. Its Project-indexed aggregate returns count, latest timestamp and running count without projecting full Run JSON into JavaScript. A missing/null timestamp retains the previous list's null result; empty-string and empty-Project behavior remain unchanged. `tokenUsage()` exclusively owns role/cache/campaign accounting, and `/audit/tasks/:project/runs` retains its consumed full metadata reader. List order, Graph-aware detail routes, response shape and errors keep their existing owners; no shared-row cache or second accounting implementation is introduced.
+
+## Scoped Project inventory (Batch75)
+
+`Store.projects()` owns raw Project JSON in ID order. Its existing truthy `projectScope` selects the indexed SQL row before parsing; global and empty-scope inventory remain global. It does not call `project()`, inject legacy fields, count Hints or change `forProject()`'s 403/404 checks. An existing scoped view returns `[]` after deletion. Foreign malformed JSON no longer breaks this scoped read; selected and global malformed JSON still fail. Chief tools and Legion board/campaign callers share this reader without wrappers. Workbench summary's global Token inventory remains separate work.
