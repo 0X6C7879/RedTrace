@@ -27,8 +27,8 @@ test('single-use deletion removes only project data and keeps durable shared res
     const token = (await call(`/projects/${project.id}/deletion/confirmation`, 'POST')).data.confirmationToken
     assert.equal((await call(`/projects/${project.id}`, 'DELETE', { confirmation_token: token, actor: 'human-ui' })).status, 202)
     assert.equal((await call(`/projects/${project.id}`, 'DELETE', { confirmation_token: token, actor: 'human-ui' })).status, 403)
-    for (let i = 0; i < 100 && (await call(`/projects/${project.id}`)).status !== 404; i++) await new Promise(r => setTimeout(r, 10))
-    assert.equal((await call(`/projects/${project.id}`)).status, 404); assert.equal(existsSync(workspace), false); assert.equal(existsSync(sessionDir), false);assert.equal(existsSync(chiefDir),false);assert.equal(existsSync(globalDir),true);assert.throws(()=>engine.chats.get(chief.id),/not found/);assert.equal(engine.chats.get(global.id).id,global.id)
+    for (let i = 0; i < 100 && (await call(`/v2/projects/${project.id}`)).status !== 404; i++) await new Promise(r => setTimeout(r, 10))
+    assert.equal((await call(`/v2/projects/${project.id}`)).status, 404); assert.equal(existsSync(workspace), false); assert.equal(existsSync(sessionDir), false);assert.equal(existsSync(chiefDir),false);assert.equal(existsSync(globalDir),true);assert.throws(()=>engine.chats.get(chief.id),/not found/);assert.equal(engine.chats.get(global.id).id,global.id)
     assert.equal(engine.operations.resource(durable).project_id, null)
     assert.throws(() => engine.operations.resource(disposable), /not found/i)
   } finally { await engine.close(); rmSync(root, { recursive: true, force: true }) }
@@ -85,8 +85,8 @@ test('project ids reuse the smallest free number and deletion leaves no counter 
   const remove = async (id: string) => {
     const token = (await call(`/projects/${id}/deletion/confirmation`, 'POST')).data.confirmationToken
     assert.equal((await call(`/projects/${id}`, 'DELETE', { confirmation_token: token, actor: 'human-ui' })).status, 202)
-    for (let i = 0; i < 100 && (await call(`/projects/${id}`)).status !== 404; i++) await new Promise(r => setTimeout(r, 10))
-    assert.equal((await call(`/projects/${id}`)).status, 404)
+    for (let i = 0; i < 100 && (await call(`/v2/projects/${id}`)).status !== 404; i++) await new Promise(r => setTimeout(r, 10))
+    assert.equal((await call(`/v2/projects/${id}`)).status, 404)
   }
   try {
     const [first, second, third] = [await create(), await create(), await create()]

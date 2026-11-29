@@ -180,7 +180,7 @@ test('FGS refresh uses one native graph and reports failures without switching i
     page.api = async (_method: string, url: string) => {
       urls.push(url)
       if (new URL(url,'http://fixture').pathname.endsWith('/usage')) return { total: 0 }
-      return router.handlers.get(url.startsWith('/v2/') ? 'GET /v2/projects/:project/graph' : 'GET /projects/:project')!({ params: { project: project.id }, url: new URL(url, 'http://fixture') })
+      return router.handlers.get('GET /v2/projects/:project/graph')!({ params: { project: project.id }, url: new URL(url, 'http://fixture') })
     }
     assert.equal(await page.loadProject(project.id), true)
     assert.equal(reads, 1); assert.equal(urls.length, 2)
