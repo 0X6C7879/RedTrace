@@ -1734,6 +1734,74 @@ body .hover\:bg-white:hover {
   background-color: var(--rt-surface) !important;
 }
 
+/* Accent hover variants: the base `.bg-*-50` / `.text-*` utilities are remapped
+   to the dark palette above, but Tailwind's `hover:` variants were not — so
+   accent buttons (delete / stop / resume / reopen / park …) flashed near-white
+   Tailwind defaults and slate buttons dropped to dark, low-contrast text on
+   hover. Keep every hover state inside the dark palette. */
+body .hover\:bg-rose-50:hover,
+body .hover\:bg-red-50:hover,
+body .hover\:bg-red-100:hover {
+  background-color: rgba(239, 154, 150, 0.16) !important;
+}
+body .hover\:bg-amber-50:hover,
+body .hover\:bg-amber-50\/40:hover {
+  background-color: rgba(216, 189, 140, 0.17) !important;
+}
+body .hover\:bg-teal-50:hover {
+  background-color: rgba(154, 198, 173, 0.17) !important;
+}
+body .hover\:bg-sky-50:hover,
+body .hover\:bg-indigo-100:hover {
+  background-color: rgba(147, 183, 211, 0.17) !important;
+}
+body .hover\:bg-violet-50:hover {
+  background-color: rgba(182, 169, 209, 0.17) !important;
+}
+
+body .hover\:text-slate-500:hover,
+body .hover\:text-slate-600:hover,
+body .hover\:text-slate-700:hover {
+  color: var(--rt-text) !important;
+}
+body .hover\:text-rose-500:hover,
+body .hover\:text-rose-600:hover,
+body .hover\:text-red-400:hover,
+body .hover\:text-red-500:hover,
+body .hover\:text-red-600:hover {
+  color: var(--rt-coral-bright) !important;
+}
+body .hover\:text-brand-600:hover,
+body .hover\:text-brand-700:hover,
+body .group:hover .group-hover\:text-brand-600 {
+  color: var(--rt-coral-bright) !important;
+}
+
+body .hover\:border-slate-300:hover {
+  border-color: #555555 !important;
+}
+body .hover\:border-red-200:hover {
+  border-color: rgba(239, 154, 150, 0.62) !important;
+}
+body .group:hover .group-hover\:bg-brand-300 {
+  background-color: var(--rt-coral) !important;
+}
+
+/* Outlined action buttons (snapshot / stop / resume / reopen / delete / park …)
+   were hairline-only at rest, reading as text rather than buttons. A faint fill
+   lifts them off the surface; the accent still comes from border + text, and the
+   hover tint above layers on top. `:not(:hover)` keeps this off during hover so
+   it never overrides the hover feedback. */
+body button.border-slate-200.hover\:bg-slate-50:not(:hover),
+body button.border-rose-200.hover\:bg-rose-50:not(:hover),
+body button.border-red-200.hover\:bg-red-50:not(:hover),
+body button.border-amber-200.hover\:bg-amber-50:not(:hover),
+body button.border-teal-200.hover\:bg-teal-50:not(:hover),
+body button.border-sky-200.hover\:bg-sky-50:not(:hover),
+body button.border-violet-200.hover\:bg-violet-50:not(:hover) {
+  background-color: rgba(255, 255, 255, 0.05) !important;
+}
+
 /* Skills, MCP and Plugins use one calm list-row interaction language. */
 section[x-show="appPage === 'skills'"],
 section[x-show="appPage === 'mcp'"],
@@ -1979,7 +2047,16 @@ body .wb-session[aria-current=page] {
   background: var(--rt-surface-raised);
   box-shadow: inset 0 1px rgba(255,255,255,.035);
 }
-body .wb-composer { background: var(--rt-bg-soft); }
+body .wb-composer {
+  background: var(--rt-bg-soft);
+  transition: border-color 150ms ease, box-shadow 180ms ease;
+}
+/* The composer is the app's primary input but gave no focus feedback on click
+   (its textarea border is zero-width). Light the whole box on focus. */
+body .wb-composer:focus-within {
+  border-color: rgba(216, 139, 131, 0.7) !important;
+  box-shadow: 0 0 0 3px rgba(216, 139, 131, 0.12), 0 4px 20px rgba(0, 0, 0, 0.4) !important;
+}
 body .wb-composer textarea { border-radius: 12px !important; }
 body .wb-composer > button { border-radius: 10px !important; }
 .console-dialog[open], dialog[open] .operations-create-modal {
