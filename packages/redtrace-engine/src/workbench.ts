@@ -64,12 +64,10 @@ export function projectWorkbench(store:Store,legion:LegionStore,id:string,summar
     const activeSteps = new Set(active.map(w => w.stepId))
     const activeGraphs = new Set(active.map(w => w.graphId))
     const titles = new Map(graphs.map(g => [g.id, g.title]))
-    const stepLimit = store.stepLimit()
     const goals=store.nodes<Goal>(id,['goal']),steps=store.nodes<Step>(id,['step'])
     const findings=store.nodes<Finding>(id,['finding'])
-    return {project,graphs,workers,...(summary?{workerNextBefore:nextBefore}:{}),capacity:graphs.map(g=>store.planningCapacity(id,stepLimit,g.id)),planners:graphs.flatMap(g=>g.planner?[g.planner]:[]),usage:tokenUsage(store,id),pendingAgents:steps.filter(s=>s.status==='pending'&&!activeSteps.has(s.id)).map(s=>({stepId:s.id,graphId:s.graphId,role:s.role,specialist:s.specialist,title:s.specialist?.name??s.role??'Soldier',taskTitle:titles.get(s.graphId!),waitingReason:store.stepReady(s)?'等待执行额度':'等待前置证据',mission:s.description})),goals,steps,findings,todos:project.mode==='general'?legion.planningTodos(id).list(graphs[0].id):[],
-      conversations:project.mode==='benchmark'?graphs.filter(g=>g.type==='benchmark_task').map(g=>({id:g.id,title:g.title,graphId:g.id,running:activeGraphs.has(g.id),updatedAt:g.updatedAt})):workers.map(w=>({id:w.id,title:w.label,runId:w.id,graphId:w.graphId,running:w.status==='running',updatedAt:w.endedAt??w.startedAt})),
-      anomalies:workers.filter(w=>['failed','unknown'].includes(w.status)).map(w=>({runId:w.id,label:w.label,error:w.error,status:w.status}))}
+    return {project,graphs,workers,...(summary?{workerNextBefore:nextBefore}:{}),usage:tokenUsage(store,id),pendingAgents:steps.filter(s=>s.status==='pending'&&!activeSteps.has(s.id)).map(s=>({stepId:s.id,graphId:s.graphId,role:s.role,specialist:s.specialist,title:s.specialist?.name??s.role??'Soldier',taskTitle:titles.get(s.graphId!),waitingReason:store.stepReady(s)?'等待执行额度':'等待前置证据',mission:s.description})),goals,steps,findings,todos:project.mode==='general'?legion.planningTodos(id).list(graphs[0].id):[],
+      conversations:project.mode==='benchmark'?graphs.filter(g=>g.type==='benchmark_task').map(g=>({id:g.id,title:g.title,graphId:g.id,running:activeGraphs.has(g.id),updatedAt:g.updatedAt})):workers.map(w=>({id:w.id,title:w.label,runId:w.id,graphId:w.graphId,running:w.status==='running',updatedAt:w.endedAt??w.startedAt}))}
 }
 export function workbenchRoutes(router:Router,store:Store,legion:LegionStore) {
   router.add('GET','/v2/projects/:project/workbench',c=>projectWorkbench(store,legion,c.params.project,c.url.searchParams.get('summary')==='1'))

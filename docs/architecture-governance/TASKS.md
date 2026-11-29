@@ -2,6 +2,7 @@
 
 ## Next
 
+- [x] Delete unread shared Workbench capacity/planners/anomalies projections and their dedicated Step-limit read; retain actual Graph planners, Worker status, board inputs and admission capacity.
 - [x] Delete unused raw `GET /v2/projects` and its dual-prefix loop; retain the sole consumed summary list, all five count semantics, native POST and native detail without a new format or compatibility alias.
 - [x] Migrate the three bundled Project metadata/Hint writers to native routes and delete the old title/status/Hint registrations; keep actual list and lifecycle contracts separate.
 - [x] Complete the finite built-in runtime dependency map with actual generated-module imports, type/value SCC classification and native loader owners; keep external extension boundaries and unexecuted platforms explicit.
