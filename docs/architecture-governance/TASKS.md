@@ -2,7 +2,8 @@
 
 ## Next
 
-- [ ] Give the existing export projector explicit Graph/Run inputs; reuse one Graph and delete unused Timeline Run-history hydration while preserving consumed export shapes.
+- [ ] Complete the finite built-in runtime dependency map with actual generated-module imports, type/value SCC classification and native loader owners; keep external extension boundaries and unexecuted platforms explicit.
+- [x] Give the existing export projector explicit Graph/Run inputs; reuse one Graph and delete unused Timeline Run-history hydration while preserving consumed export shapes.
 - [x] Retire the unused legacy Intent creation route; migrate its remaining test fixtures to native Step creation and mark the historical protocol. Preserve the distinct conclude transaction.
 - [x] Delete unread conversation Worker hydration/payload and reuse the selected Run for event filtering; preserve mailbox scope/window and actual roster/history contracts.
 - [x] Reuse the Project rows already loaded for `/projects` in `legacySummary()` instead of rereading each ID; preserve canonical metadata/count queries and verify populated list responses.
