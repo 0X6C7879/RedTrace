@@ -2,6 +2,8 @@
 
 ## Next
 
+- [ ] Replace `/audit/tasks` discarded full-history statistics hydration with one scalar aggregate; preserve token usage ownership, exact list ordering and admitted missing/null timestamp semantics, then verify through actual HTTP and the bundled UI caller.
+- [x] Reuse the existing bounded Worker reader for Benchmark rich tool rosters, delete the unbounded forwarding export and migrate caller/fixture Graph contexts; preserve General Commander active-only semantics, labels and page-external assignment errors.
 - [x] Delete unread shared Workbench capacity/planners/anomalies projections and their dedicated Step-limit read; retain actual Graph planners, Worker status, board inputs and admission capacity.
 - [x] Delete unused raw `GET /v2/projects` and its dual-prefix loop; retain the sole consumed summary list, all five count semantics, native POST and native detail without a new format or compatibility alias.
 - [x] Migrate the three bundled Project metadata/Hint writers to native routes and delete the old title/status/Hint registrations; keep actual list and lifecycle contracts separate.

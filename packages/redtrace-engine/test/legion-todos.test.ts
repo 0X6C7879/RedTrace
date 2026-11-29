@@ -20,7 +20,7 @@ function fixture(t: any) {
   const tools=(graph=graphs[0],role:'soldier'|'general'|'scout'='general')=>{
     const step=role==='general'?store.addPlanner(p.id,graph.id,{description:'general fixture',sourceIds:[graph.originId]}):store.forGraph(p.id,graph.id).addStep(p.id,{role,taskKey:graph.taskKey!,description:role+' fixture',sourceIds:[graph.originId],goalId:graph.goalId})
     const run=role==='general'?store.forGraph(p.id,graph.id).claim(p.id,'plan',worker):store.claim(p.id,'execute',worker,step.id)
-    return legionTools(store,run.id,p.id,null,()=>{})
+    return legionTools(store.forGraph(p.id,graph.id),run.id,p.id,null,()=>{})
   }
   return {store,p,graphs,legion,tools}
 }
@@ -129,7 +129,7 @@ test('project-detail HTTP snapshot reads current task Graph TodoList without cha
     assert.deepEqual((await request(a)).body.planningTodos,[])
     const step=engine.store.addPlanner(p.id,graphs[0].id,{description:'plan',sourceIds:[graphs[0].originId]})
     const run=engine.store.forGraph(p.id,graphs[0].id).claim(p.id,'plan',worker)
-    const write=legionTools(engine.store,run.id,p.id,null,()=>{}).find(t=>t.name==='TodoWrite')!
+    const write=legionTools(engine.store.forGraph(p.id,graphs[0].id),run.id,p.id,null,()=>{}).find(t=>t.name==='TodoWrite')!
     const before=JSON.stringify(engine.store.forGraph(p.id,graphs[0].id).graph(p.id))
     await write.execute('first',{todos:plan})
     assert.deepEqual((await request(a)).body.planningTodos,plan)

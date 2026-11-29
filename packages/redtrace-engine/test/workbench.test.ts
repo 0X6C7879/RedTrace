@@ -9,14 +9,14 @@ import {promisify} from 'node:util'
 import {Store} from '../src/store.ts'
 import {LegionStore} from '../src/legion-store.ts'
 import {legionTools} from '../src/legion-tools.ts'
-import {workerInstances} from '../src/workbench.ts'
+import {readWorkerInstances} from '../src/workbench.ts'
 
 test('Worker labels restart within each FGS and omit a singleton role suffix',()=>{
  const store=new Store(':memory:');try{
   const p=store.createProject({mode:'benchmark',title:'local numbering',origin:'fixture',goal:'verify'}).project
   const graphs=['A','B'].map(taskKey=>store.createGraph(p.id,{taskKey,title:taskKey,origin:'fixture',goal:'verify'}))
   for(const g of graphs){const scoped=store.forGraph(p.id,g.id);for(const role of ['scout','soldier','soldier'] as const){const step=scoped.addStep(p.id,{role:'soldier',taskKey:g.taskKey!,description:role,sourceIds:[g.originId]}),run=store.claim(p.id,'execute',{name:'fixture',backend:'mock'},step.id);store.finishRun(run.id,'succeeded');if(role==='scout')scoped.saveNode({...scoped.node<Step>(p.id,step.id,'step'),role})}store.addPlanner(p.id,g.id,{description:'plan',sourceIds:[g.originId]});const run=scoped.claim(p.id,'plan',{name:'fixture',backend:'mock'});store.finishRun(run.id,'succeeded')}
-  const workers=workerInstances(store,p.id)
+  const workers=readWorkerInstances(store,p.id).workers
   for(const g of graphs)assert.deepEqual(workers.filter(w=>w.graphId===g.id).map(w=>w.label),['Scout','Soldier1','Soldier2','General'])
   assert.equal(new Set(workers.map(w=>w.id)).size,8,'display labels never replace native Run identity')
  }finally{store.close()}
@@ -35,14 +35,14 @@ for(const mode of ['benchmark','general'] as const)test(mode+(mode==='benchmark'
  assert.throws(()=>spawnTask(legion,p.id,mission),/different angle/)
  if(mode==='general')assert.throws(()=>legion.spawn(p.id,{...mission,specialist:undefined,role:'scout' as never}),/Scout is retired/)
  const r=store.claim(p.id,'execute',worker,a.id);store.addFact(p.id,'first run evidence',{runId:r.id,creator:worker.name});legion.requestHandoff(r.id,'confirmed source and failed angle');store.finishRun(r.id,'cancelled');legion.completeHandoff(p.id,a.id);const successor=store.claim(p.id,'execute',worker,a.id)
- store.addFact(p.id,'second run evidence',{runId:successor.id,creator:worker.name});assert.deepEqual(workerInstances(store,p.id).map(w=>w.facts),[1,1]);assert.equal(successor.predecessorRunId,r.id);assert.deepEqual(store.node<Step>(p.id,a.id,'step').specialist,mode==='benchmark'?specialist:undefined)
- const instances=workerInstances(store,p.id);assert.deepEqual(instances.map(w=>w.label),mode==='benchmark'?['CodeAudit1','CodeAudit2']:['Soldier1','Soldier2']);assert.equal(new Set(instances.map(w=>w.id)).size,2)
+ store.addFact(p.id,'second run evidence',{runId:successor.id,creator:worker.name});assert.deepEqual(readWorkerInstances(store,p.id).workers.map(w=>w.facts),[1,1]);assert.equal(successor.predecessorRunId,r.id);assert.deepEqual(store.node<Step>(p.id,a.id,'step').specialist,mode==='benchmark'?specialist:undefined)
+ const instances=readWorkerInstances(store,p.id).workers;assert.deepEqual(instances.map(w=>w.label),mode==='benchmark'?['CodeAudit1','CodeAudit2']:['Soldier1','Soldier2']);assert.equal(new Set(instances.map(w=>w.id)).size,2)
  legion.park(p.id,'a','verified blocker','new evidence');assert.equal(store.node<Step>(p.id,b.id,'step').status,'parked')
 })
 
 test('Benchmark ownership transfers from Soldier planner to General without duplicating TodoList; General Commander alone plans',async t=>{
  const store=new Store(':memory:');t.after(()=>store.close());const p=store.createProject({mode:'benchmark',title:'fixture',origin:'local',goal:'verify'}).project,legion=new LegionStore(store,p.id),g=store.createGraph(p.id,{taskKey:'a',title:'a',origin:'local',goal:'verify'})
- const spawn=(role:'soldier'|'general',description:string)=>{const step=spawnTask(legion,p.id,{role,taskKey:'a',graphId:g.id,description,sourceIds:[g.originId]});const r=role==='general'?store.forGraph(p.id,g.id).claim(p.id,'plan',worker):store.claim(p.id,'execute',worker,step.id);return legionTools(store,r.id,p.id,null,()=>{})}
+ const spawn=(role:'soldier'|'general',description:string)=>{const step=spawnTask(legion,p.id,{role,taskKey:'a',graphId:g.id,description,sourceIds:[g.originId]});const r=role==='general'?store.forGraph(p.id,g.id).claim(p.id,'plan',worker):store.claim(p.id,'execute',worker,step.id);return legionTools(store.forGraph(p.id,g.id),r.id,p.id,null,()=>{})}
  const first=spawn('soldier','first planner'),todo=first.find(t=>t.name==='TodoWrite')!;await todo.execute('write',{todos:[{content:'verified stage',status:'in_progress'}]})
  assert(!spawn('soldier','different angle').some(t=>t.name==='TodoWrite'))
  const general=spawn('general','complex multi-stage escalation');assert(general.some(t=>t.name==='TodoWrite'));await assert.rejects(todo.execute('stale',{todos:[]}),/ownership transferred/)

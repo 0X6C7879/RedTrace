@@ -11,7 +11,7 @@ import { queryNumber } from './http.ts'
 interface WorkerPageOptions { before?: number; limit: number; includeActive?: boolean; selectedRun?: string }
 
 /** Label every run from its persisted position; load full records only for the requested page. */
-function readWorkerInstances(store: Store, projectId: string, page?: WorkerPageOptions) {
+export function readWorkerInstances(store: Store, projectId: string, page?: WorkerPageOptions) {
   store.project(projectId)
   const scope = store.graphScope
   const planners = new Map(store.db.prepare("SELECT id,json_extract(data,'$.planner') AS planner FROM project_graphs WHERE project_id=? AND json_extract(data,'$.planner') IS NOT NULL").all(projectId)
@@ -51,10 +51,6 @@ function readWorkerInstances(store: Store, projectId: string, page?: WorkerPageO
       elapsedMs: Math.max(0, (run.endedAt ? Date.parse(run.endedAt) : at) - Date.parse(run.startedAt)) }
   })
   return { workers, nextBefore }
-}
-
-export function workerInstances(store: Store, projectId: string) {
-  return readWorkerInstances(store, projectId).workers
 }
 
 export function projectWorkbench(store:Store,legion:LegionStore,id:string,summary=false,selectedRun?:string) {
