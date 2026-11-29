@@ -216,7 +216,9 @@ Body：
 
 #### GET /projects
 
-返回所有项目列表，含元信息和统计摘要，不含图数据。
+唯一项目列表接口，返回所有项目的元信息和统计摘要，不含图数据。统计覆盖整个 Project 的活动节点（含 Benchmark 各 Graph）；`fact_count` 为活动 Fact 数加一个根 Goal 别名，`working_intent_count` 只计 running Step，`unclaimed_intent_count` 只计 pending/paused Step。
+
+未被当前调用方使用的原始 `GET /v2/projects` 已删除，不提供兼容转发；同一路径仍保留原生 POST 创建，因此 GET 返回 405。详情使用 `GET /v2/projects/:project`。
 
 响应：
 
@@ -224,16 +226,13 @@ Body：
 [
   {
     "id": "proj_001",
+    "mode": "general",
     "title": "xx渗透测试",
     "status": "active",
+    "initial_mission_enabled": true,
     "bootstrap_enabled": true,
     "created_at": "2026-03-21T10:00:00Z",
-    "reason": {
-      "worker": "dispatcher-worker-A",
-      "trigger": "new_facts",
-      "started_at": "2026-03-21T10:06:00Z",
-      "last_heartbeat_at": "2026-03-21T10:06:03Z"
-    },
+    "planning_revision": 1,
     "fact_count": 8,
     "intent_count": 5,
     "working_intent_count": 2,
