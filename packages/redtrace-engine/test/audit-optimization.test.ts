@@ -201,19 +201,22 @@ test('FGS refresh uses one native graph and reports failures without switching i
   } finally { store.close() }
 })
 
-test('audit task list reuses each indexed project query and preserves Token totals', () => {
+test('audit task list preserves statistics, missing timestamps and Token totals', () => {
   const { store, project } = fixture()
   try {
-    for (let i = 0; i < 19; i++) store.createProject({ title: `Project ${i}`, origin: 'Synthetic', goal: 'Audit', bootstrap: false })
-    store.audit({ id: 'audit-1', project_id: project.id, task_type: 'explore', input_tokens: 10, output_tokens: 2, cache_read_tokens: 3, cache_write_tokens: 4, status: 'running', started_at: '2026-10-13' }, [])
-    let queries = 0
-    const tracked = { projects: () => store.projects(), db: { prepare(sql: string) { if (sql.startsWith('SELECT data FROM audit_runs WHERE project_id=')) queries++; return store.db.prepare(sql) } } }
-    const router = routes(); auditRoutes(router, tracked, '/unused')
+    const [empty, missing, nullTime] = ['Empty', 'Missing', 'Null'].map(title => store.createProject({ title, origin: 'Synthetic', goal: 'Audit', bootstrap: false }).project)
+    const audit = { id: 'audit-1', project_id: project.id, task_type: 'explore', input_tokens: 10, output_tokens: 2, cache_read_tokens: 3, cache_write_tokens: 4, status: 'running', started_at: '2026-10-13' }
+    store.audit(audit, [])
+    for (const p of [missing, nullTime]) store.audit({ ...audit, id: 'dated-' + p.id, project_id: p.id }, [])
+    store.audit({ id: 'missing-time', project_id: missing.id, status: 'failed' }, [])
+    store.audit({ id: 'null-time', project_id: nullTime.id, status: 'failed', started_at: null }, [])
+    const router = routes(); auditRoutes(router, store, '/unused')
     const results = router.handlers.get('GET /audit/tasks')!()
-    assert.equal(results.length, 20); assert.equal(queries, 20)
-    assert.equal(results.find((row: any) => row.id === project.id).token_total, 19)
-    const plan = store.db.prepare('EXPLAIN QUERY PLAN SELECT data FROM audit_runs WHERE project_id=?').all(project.id)
-    assert.ok(plan.some((row: any) => /SEARCH audit_runs USING INDEX/.test(row.detail)))
+    assert.equal(results.length, 4)
+    assert.deepEqual(results.find((row: any) => row.id === project.id), { id: project.id, title: project.title, status: project.status, created_at: project.createdAt, run_count: 1, last_run_at: '2026-10-13', running_count: 1, token_total: 19 })
+    const counts = (id: string) => { const r = results.find((row: any) => row.id === id); return [r.run_count, r.last_run_at, r.running_count, r.token_total] }
+    assert.deepEqual(counts(empty.id), [0, null, 0, 0])
+    for (const p of [missing, nullTime]) assert.deepEqual(counts(p.id), [2, null, 1, 19])
   } finally { store.close() }
 })
 

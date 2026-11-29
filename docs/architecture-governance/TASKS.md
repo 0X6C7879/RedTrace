@@ -2,7 +2,8 @@
 
 ## Next
 
-- [ ] Replace `/audit/tasks` discarded full-history statistics hydration with one scalar aggregate; preserve token usage ownership, exact list ordering and admitted missing/null timestamp semantics, then verify through actual HTTP and the bundled UI caller.
+- [ ] Push existing `Store.projects()` Project scope into its indexed SQL read and delete post-hydration filtering; preserve global raw rows/order and deleted-scope empty results, with actual scoped tools/HTTP verification.
+- [x] Replace `/audit/tasks` discarded full-history statistics hydration with one scalar aggregate; preserve token usage ownership, exact list ordering and admitted missing/null timestamp semantics, then verify through actual HTTP and the bundled UI caller.
 - [x] Reuse the existing bounded Worker reader for Benchmark rich tool rosters, delete the unbounded forwarding export and migrate caller/fixture Graph contexts; preserve General Commander active-only semantics, labels and page-external assignment errors.
 - [x] Delete unread shared Workbench capacity/planners/anomalies projections and their dedicated Step-limit read; retain actual Graph planners, Worker status, board inputs and admission capacity.
 - [x] Delete unused raw `GET /v2/projects` and its dual-prefix loop; retain the sole consumed summary list, all five count semantics, native POST and native detail without a new format or compatibility alias.
