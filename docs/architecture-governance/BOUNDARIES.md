@@ -225,3 +225,7 @@ UI and HTTP fixtures create Projects through the single `POST /v2/projects` regi
 ## Export projection inputs (Batch68)
 
 The existing `legacyProject(Graph, Run[])` is a pure projection. `audit-api.ts` owns export queries and passes one selected Graph to both the legacy and FGS projections. `legacyIntent.from` owns its projected ID array so reusing a Graph does not add YAML aliases between Intent and FGS fields. YAML retains the selected Run history for heartbeat fields; Timeline passes no Runs because its renderer consumes only Graph/Step fields. Benchmark overview owns its separate per-Graph projection and remains unchanged. No Store-owning overload, cached Graph, compatibility facade or second export implementation remains.
+
+## Project metadata and Hint writers (Batch70)
+
+`PUT /v2/projects/:project/{title,status}` and `POST /v2/projects/:project/hints` are the sole registrations for these writes. The bundled UI and completed-Project Hint fixture use them directly; old registrations and metadata response projection branches are deleted. Title/status return Store's Project and keep `view(c)` evaluation before body parsing. Hints keep body parsing before `commanderInput()`, including General's default Graph, Benchmark selected/overview behavior and the explicit empty-Graph-ID Commander-only branch. Existing UI selected-Graph injection, selection-change behavior, form effects and parallel stop-all remain owned by their current methods. Listing and conclude/complete/reopen have distinct consumed contracts; reopen still uses `legacyProjectInfo()`.

@@ -2,7 +2,7 @@
 
 ## Next
 
-- [ ] Migrate the three bundled Project metadata/Hint writers to native routes and delete the old title/status/Hint registrations; keep actual list and lifecycle contracts separate.
+- [x] Migrate the three bundled Project metadata/Hint writers to native routes and delete the old title/status/Hint registrations; keep actual list and lifecycle contracts separate.
 - [x] Complete the finite built-in runtime dependency map with actual generated-module imports, type/value SCC classification and native loader owners; keep external extension boundaries and unexecuted platforms explicit.
 - [x] Give the existing export projector explicit Graph/Run inputs; reuse one Graph and delete unused Timeline Run-history hydration while preserving consumed export shapes.
 - [x] Retire the unused legacy Intent creation route; migrate its remaining test fixtures to native Step creation and mark the historical protocol. Preserve the distinct conclude transaction.

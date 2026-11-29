@@ -3904,7 +3904,7 @@ function redtraceApp() {
 
     async setProjectStatus(projectId, status, options = {}) {
       const { reload = true, toast = true } = options;
-      const updated = await this.api('PUT', `/projects/${projectId}/status`, { status });
+      const updated = await this.api('PUT', `/v2/projects/${projectId}/status`, { status });
       const projectSummary = this.projects.find(item => item.id === projectId);
       if (projectSummary) {
         projectSummary.status = updated.status;
@@ -3966,7 +3966,7 @@ function redtraceApp() {
       const projectId = this.renameForm.projectId || this.selectedProjectId;
       if (!projectId) return;
       try {
-        const updated = await this.api('PUT', `/projects/${projectId}/title`, {
+        const updated = await this.api('PUT', `/v2/projects/${projectId}/title`, {
           title: this.renameForm.title,
         });
         const projectSummary = this.projects.find(item => item.id === projectId);
@@ -4250,7 +4250,7 @@ function redtraceApp() {
       if (!this.projectCanWriteHints()) return;
       try {
         const actor = this.actorName();
-        await this.api('POST', `/projects/${this.selectedProjectId}/hints`, { content: this.hintForm.content, creator: actor });
+        await this.api('POST', `/v2/projects/${this.selectedProjectId}/hints`, { content: this.hintForm.content, creator: actor });
         this.showHintModal = false;
         this.hintForm = { content:'' };
         await this.loadProjects();
