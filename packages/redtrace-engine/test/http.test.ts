@@ -14,8 +14,9 @@ test('native Step creation and atomic conclude survive reopening the database', 
     return { status: response.status, data: response.status === 204 ? null : await response.json() as any }
   }
   try {
-    assert.equal((await request('/projects', 'POST', {mode:'general', title: '' })).status, 422)
-    const created = await request('/projects', 'POST', {mode:'general', title: 'Test', origin: 'Input', goal: 'Verified result' })
+    assert.equal((await request('/projects', 'POST', {mode:'general', title: 'Retired creation', origin: 'Input', goal: 'Verified result' })).status, 405)
+    assert.equal((await request('/v2/projects', 'POST', {mode:'general', title: '' })).status, 422)
+    const created = await request('/v2/projects', 'POST', {mode:'general', title: 'Test', origin: 'Input', goal: 'Verified result' })
     assert.equal(created.status, 201); const id = created.data.project.id, base = `/projects/${id}`
     assert.equal((await request(`${base}/intents`, 'POST', { from: ['origin'], description: 'Retired creation', creator: 'human' })).status, 404)
     const step = await request(`/v2${base}/steps`, 'POST', { sourceIds: ['origin'], description: 'Check input', creator: 'human' })

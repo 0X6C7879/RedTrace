@@ -37,13 +37,13 @@ export function graphRoutes(router: Router, store: Store, planningTodos?: (proje
     if (claim && step.status === 'pending') return store.claim(id, 'execute', { name: worker, backend: 'dsh' }, sid)
     return store.ownedRun(id, 'execute', worker, sid)
   }
-  const createSchema = Type.Object({ mode:Type.Union([Type.Literal('benchmark'),Type.Literal('general')]), title: text, origin: text, goal: text, bootstrap_enabled: Type.Optional(Type.Boolean()), bootstrap: Type.Optional(Type.Boolean()), hints: Type.Optional(Type.Union([Type.Null(), Type.Array(Type.Object({ content: text, creator: text }))])) })
+  const createSchema = Type.Object({ mode:Type.Union([Type.Literal('benchmark'),Type.Literal('general')]), title: text, origin: text, goal: text, bootstrap: Type.Optional(Type.Boolean()), hints: Type.Optional(Type.Union([Type.Null(), Type.Array(Type.Object({ content: text, creator: text }))])) })
+  router.add('POST', '/v2/projects', async c => {
+    const input = await body(c.req, createSchema)
+    send(c.res, store.createProject({ ...input, hints: input.hints ?? [] }), 201)
+  })
   for (const prefix of ['', '/v2']) {
     router.add('GET', `${prefix}/projects`, c => view(c).projects().map(project => prefix ? project : legacySummary(view(c), project)))
-    router.add('POST', `${prefix}/projects`, async c => {
-      const input = await body(c.req, createSchema), graph = view(c).createProject({ ...input, hints: input.hints ?? [], bootstrap: input.bootstrap ?? input.bootstrap_enabled })
-      send(c.res, prefix ? graph : legacyProject(view(c), graph.project.id), 201)
-    })
     router.add('GET', `${prefix}/projects/:project`, c => store.project(p(c)).mode==='benchmark'&&!c.url.searchParams.has('graphId') ? {project:prefix?store.project(p(c)):legacyProjectInfo(store.project(p(c))),graphs:store.projectGraphs(p(c))} : prefix ? view(c).graph(p(c)) : legacyProject(view(c), p(c)))
     router.add('PUT', `${prefix}/projects/:project/title`, async c => { const project = view(c).rename(p(c), (await body(c.req, Type.Object({ title: text }))).title); return prefix ? project : legacyProjectInfo(project) })
     router.add('PUT', `${prefix}/projects/:project/status`, async c => { const project = view(c).setStatus(p(c), (await body(c.req, Type.Object({ status: Type.Union([Type.Literal('active'), Type.Literal('stopped')]) }))).status); return prefix ? project : legacyProjectInfo(project) })

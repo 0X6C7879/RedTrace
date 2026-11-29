@@ -194,3 +194,7 @@ Conversation polling returns audit/events, cursors, usage, planning state and sc
 ## Manual Step creation (Batch65)
 
 Manual HTTP creation uses `POST /v2/projects/:project/steps` and native `sourceIds`/`executionProfile`; Store owns Step creation and Scheduler owns execution claims. The unused legacy `POST /projects/:project/intents` route and its implicit claim/bootstrap creation conventions are deleted. The separately consumed Intent conclude route retains its atomic claim/evidence/finish transaction and legacy representation. Legacy list/detail/export projections also retain actual consumers; deleting creation does not transfer or remove their responsibilities.
+
+## Project creation (Batch66)
+
+UI and HTTP fixtures create Projects through the single `POST /v2/projects` registration, using native `bootstrap` and the returned Graph's `project.id`. Store owns persisted creation; the HTTP boundary preserves nullable Hint normalization. The old POST and its create-only `bootstrap_enabled` alias are deleted. Legacy list/detail/export metadata fields remain separate consumed read contracts. Form reset, list refresh, navigation, Hint trimming and actor provenance retain their existing UI behavior; creation no longer constructs a discarded legacy graph/Run projection.
