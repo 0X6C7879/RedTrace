@@ -320,9 +320,11 @@ export class Store {
     project.acknowledgedHintSeq ??= 0
     return project
   }
-  projects(): Project[] {
-    return (this.db.prepare('SELECT data FROM projects' + (this.projectScope ? ' WHERE id=?' : '') + ' ORDER BY id')
-      .all(...(this.projectScope ? [this.projectScope] : [])) as { data: string }[]).map(r => JSON.parse(r.data))
+  projects(projectId?: string): Project[] {
+    if (this.projectScope && projectId && this.projectScope !== projectId) return []
+    const id = this.projectScope || projectId
+    return (this.db.prepare('SELECT data FROM projects' + (id ? ' WHERE id=?' : '') + ' ORDER BY id')
+      .all(...(id ? [id] : [])) as { data: string }[]).map(r => JSON.parse(r.data))
   }
   setBenchmarkHosts(id: string, challenge: string, hosts?: string[]) {
     return this.transaction(() => {

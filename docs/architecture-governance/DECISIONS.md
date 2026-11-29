@@ -333,3 +333,10 @@
 - **Context:** Chief tools and Project-scoped Legion views called `Store.projects()`, which fetched and parsed every Project before filtering the selected identity. Production creation/update paths keep SQL and JSON identities equal.
 - **Decision:** Push the existing truthy scope into `WHERE id=?` and delete the post-parse filter. Preserve raw JSON, ID order and global reads. Reject `project()`/`forProject()` substitution, caches, duplicated parsers and compatibility for manually conflicting identities.
 - **Consequences:** Scoped reads hydrate only their own row and stop inheriting foreign JSON parse failures. Selected/global parse errors and scope-validation contracts remain explicit; deleted views still return `[]`. No database write, tool-schema, context or scheduling change.
+
+## ADR 0048 — Select Token usage Projects through the raw inventory owner
+
+- **Status:** accepted
+- **Context:** `tokenUsage(projectId)` parsed the full Project inventory before filtering to one ID, multiplying inventory hydration in task lists and Commander summary polling. The raw inventory owner already enforces Project scope and production SQL/JSON identity.
+- **Decision:** Give `Store.projects()` one optional truthy selector, intersect it with its existing scope, and migrate `tokenUsage()` directly. Delete the JS filter. Reject a normalized `project()` substitution, a second parser, inferred scope for audit SQL, caches and compatibility branches.
+- **Consequences:** Selected usage hydrates only its selected raw Project. Global/empty-selector reads, all four Token buckets and campaign replacement remain separate unchanged contracts. Conflicting selectors yield an empty inventory; selected/global parse errors still propagate while unrelated foreign corruption stops leaking into a selected read. No schema, model input or lifecycle change.
