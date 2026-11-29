@@ -87,7 +87,7 @@ export function auditRoutes(router: Router, store: Store, workspaceRoot: string)
       const graphs=store.projectGraphs(c.params.project).map(g=>{const state=store.forGraph(c.params.project,g.id).graph(c.params.project);return {...g,fgs:{...state,...projectFgs(state)}}})
       c.res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8'});c.res.end(stringify({project:store.project(c.params.project),graphs}));return
     }
-    const format = c.url.searchParams.get('format') ?? 'yaml', view=graphId(c)?store.forGraph(c.params.project,graphId(c)!):store, detail = legacyProject(view, c.params.project), graph = view.graph(c.params.project)
+    const format = c.url.searchParams.get('format') ?? 'yaml', view=graphId(c)?store.forGraph(c.params.project,graphId(c)!):store, graph = view.graph(c.params.project), detail = legacyProject(graph, format === 'timeline' ? [] : view.runs(c.params.project))
     if (!['yaml', 'timeline'].includes(format)) throw new HttpError(400, 'Supported formats: yaml, timeline')
     const resources = (store.db.prepare('SELECT * FROM shared_resources WHERE project_id=? ORDER BY created_at').all(c.params.project) as any[]).map(row => {
       const metadata = JSON.parse(row.metadata_json), secret = JSON.parse(row.secret_json)

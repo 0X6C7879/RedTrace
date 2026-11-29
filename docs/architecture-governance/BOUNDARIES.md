@@ -202,3 +202,7 @@ UI and HTTP fixtures create Projects through the single `POST /v2/projects` regi
 ## Project detail reads (Batch67)
 
 `GET /v2/projects/:project` is the sole Project detail route and returns the Store-native Graph or Benchmark Project/Graph overview. General defaults to its main Graph; Benchmark absence of `graphId` returns its overview, while a present `graphId` selects through the existing Store view (including the distinct empty-string behavior). The legacy detail GET and `legacyProject()` import in `graph-api.ts` are deleted. `legacyProject()` remains owned by `legacy.ts` for the actual YAML/Timeline export caller in `audit-api.ts`; Project listing, DELETE, and other legacy mutation contracts remain separately owned.
+
+## Export projection inputs (Batch68)
+
+The existing `legacyProject(Graph, Run[])` is a pure projection. `audit-api.ts` owns export queries and passes one selected Graph to both the legacy and FGS projections. `legacyIntent.from` owns its projected ID array so reusing a Graph does not add YAML aliases between Intent and FGS fields. YAML retains the selected Run history for heartbeat fields; Timeline passes no Runs because its renderer consumes only Graph/Step fields. Benchmark overview owns its separate per-Graph projection and remains unchanged. No Store-owning overload, cached Graph, compatibility facade or second export implementation remains.

@@ -149,7 +149,7 @@ test('legacy summary uses the listed Project without graph/history reads and pre
       store.db.prepare('UPDATE nodes SET data=? WHERE project_id=? AND id=?').run(JSON.stringify(step), project.id, step.id)
     }
     store.addInput(project.id, 'hint', 'Synthetic hint'); store.addFact(project.id, 'Fact', { creator: 'human' })
-    const detail = legacyProject(store, project.id), listed = store.projects()[0]
+    const detail = legacyProject(store.graph(project.id), store.runs(project.id)), listed = store.projects()[0]
     store.graph = () => { throw new Error('Full graph must not be read by summary') }
     store.runs = () => { throw new Error('Run history must not be read by summary') }
     store.project = () => { throw new Error('Listed Project must not be read again by summary') }
@@ -163,8 +163,8 @@ test('legacy project matches latest Runs with one history pass', () => {
   try {
     for (let i = 0; i < 100; i++) store.addStep(project.id, { description: `Synthetic ${i}`, sourceIds: ['origin'] })
     let reads = 0
-    store.runs = () => Array.from({ length: 100 }, () => new Proxy({ activity: 'execute', stepId: 'missing' }, { get(target, key) { if (key === 'stepId') reads++; return Reflect.get(target, key) } }))
-    assert.equal(legacyProject(store, project.id).intents.length, 100)
+    const runs = Array.from({ length: 100 }, () => new Proxy({ activity: 'execute', stepId: 'missing' }, { get(target, key) { if (key === 'stepId') reads++; return Reflect.get(target, key) } }))
+    assert.equal(legacyProject(store.graph(project.id), runs).intents.length, 100)
     assert.ok(reads <= 200, `Expected one pass, saw ${reads} Run/Step comparisons`)
   } finally { store.close() }
 })
