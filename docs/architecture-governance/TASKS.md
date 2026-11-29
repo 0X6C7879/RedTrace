@@ -2,7 +2,15 @@
 
 ## Next
 
-After Batch78, no additional safe high-value candidate is established by the current task pool and source-backed map. The three unchecked items below require transaction evidence, a product decision or actual platform execution; do not create a replacement abstraction merely to continue batching.
+The source-backed pool closed after Batch78. Live testing then supplied the concrete Session, knowledge-result and General-completion defects below; it does not authorize speculative restructuring. Other unchecked items still require transaction evidence, a product decision or actual platform execution.
+
+- [x] Publish Commander `hasSession` only after the native durability barrier; initialize fresh ownership explicitly, preserve dependency error codes and retain strict recovery for lost recorded history. Reproduce original/fixed/rolled-back behavior offline and retain canonical DSH event assertions.
+- [x] Fix the actual `knowledge_query` lossless-JSON rejection by omitting its absent optional database field at the producer; retain existing missing-data diagnostics and verify the same query at baseline/fix/rollback.
+- [x] Keep unread General reports out of a completed native turn; batch initial mailbox input with the next launch and verify automatic existing-event wake, exactly-once admission, cursor progress and original behavior after rollback. Retain the existing completion guard and runtime idle-message wake semantics.
+- [x] Run actual B02 native PTY and WebShell command checks; verify process teardown and retire the five test-created remote resources. Retain the distinction between endpoint reuse and persistent shell state.
+- [ ] Verify B02 persistent remote SSH and actual C2 Session command continuity with an authenticated existing entrance. Current probes are `AUTH_FAILED`; only a beacon listener/payload was created. Local PTY and seven passing offline protocol/authentication cases cannot close this gate.
+- [ ] Resolve the observed B03/B01 dispatch outside the requested multistage selection without speculative controls or changed benchmark logic. Existing native operator cancellation contained the run; it is not a general fix.
+- [ ] Finish the scoped live TSecBench regression before considering a merge to `main`. All actual Runs and platform instances are settled; B02 remains 2/6 platform flags, and local Goal acceptance is not full benchmark acceptance.
 
 - [x] Replace Graph Events' global Run-ID materialization with correlated existing-primary-key lookup and delete the detail reader's uncalled global-Run branch; preserve full Runs metadata, event projection/paging and actual HTTP errors.
 - [x] Replace `tokenUsage()` optional-OR audit selection with one inline nullish predicate builder, enabling existing Project/Run indexes; preserve empty-string filters, canonical accounting and actual HTTP/UI output.

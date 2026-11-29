@@ -226,6 +226,13 @@ export async function apply(ctx, options) {
       if (handle) {
         const pending = pendingGraphNotice(handle.agent)
         if (pending) handle.agent.inbox.remove(pending.message.id)
+        // concludeTurn drains next-step input; unread reports belong to the next planning activation.
+        if (planning) for (const queued of [...handle.agent.inbox.nextStep]) {
+          const ref = queued.source?.redtraceLegionMessage
+          if (!ref) continue
+          engine.legion.requeueUnread(ref.projectId, run.id, [ref.id])
+          handle.agent.inbox.remove(queued.id)
+        }
       }
     }
     const model = config.providers[worker.provider].models.find(m => m.id === worker.model)
@@ -327,10 +334,10 @@ export async function apply(ctx, options) {
       signal.addEventListener('abort', cancel, { once: true }); if (signal.aborted) { cancel(); return }
       store.checkpoint(run.id, { sessionId: run.id })
       cursor = Math.max(cursor, pendingGraphNotice(handle.agent)?.update.cursor ?? 0)
+      if (!reporting && step?.role) legionMailbox = attachLegionMailbox(ctx, engine.legion, { projectId: run.projectId, actor: run.id, sessionId: run.id, agent: handle.agent, message, closing: () => finished || signal.aborted })
       if (reporting) prompt(JSON.stringify({ ...(resume ? { continue: true } : {}), ...reportContext(store, run, step.reportFindingId??step.sourceIds[0]) }))
       else prompt(resume ? JSON.stringify({continue:true,...(planning ? launchContext(store,run.id,context.currentMaxSteps?context.currentMaxSteps():config.maxSteps,true) : step ? taskPlanningContext(store, step) : {})}) : JSON.stringify(launchContext(store, run.id,
         context.currentMaxSteps ? context.currentMaxSteps() : config.maxSteps)))
-       if (!reporting && step?.role) legionMailbox = attachLegionMailbox(ctx, engine.legion, { projectId: run.projectId, actor: run.id, sessionId: run.id, agent: handle.agent, message, closing: () => finished || signal.aborted })
       // Changes committed during activation remain in the event log until this scan.
       steer(run.projectId)
       const limits = activityLimits(config, step,store.project(run.projectId).mode)

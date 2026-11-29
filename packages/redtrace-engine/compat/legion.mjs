@@ -19,14 +19,14 @@ import { legionMission } from '../src/legion-missions.ts'
 import { activateAgent, resolveReasoningEffort } from '../../redtrace-dsh/lib/agent.js'
 import { load } from '../../redtrace-dsh/lib/loader.js'
 
-/** Queue != admit. Idle Agents need steer; inject alone cannot wake them. */
+/** Initial input joins the caller's launch; later messages must also wake idle Agents. */
 export function attachLegionMailbox(ctx, legion, { projectId, actor, sessionId, agent, message, closing = () => false }) {
-  const deliver = (project, receiver) => {
+  const deliver = (project, receiver, wake = true) => {
     if (receiver !== actor || projectId && project !== projectId || closing()) return
     for (const record of legion.messages(project, actor).filter(m => m.status === 'pending')) {
       const native = message(record.content, { redtraceLegionMessage: { projectId: project, receiver: actor, id: record.id, type: record.type, sender: record.sender } },record.attachments??[])
       try {
-        if (agent.status === 'idle') agent.steer(native)
+        if (wake && agent.status === 'idle') agent.steer(native)
         else agent.inject(native)
         legion.delivery(project, actor, record.id, 'queued')
       } catch (error) {
@@ -41,7 +41,7 @@ export function attachLegionMailbox(ctx, legion, { projectId, actor, sessionId, 
     if (ref?.receiver === actor) legion.delivery(ref.projectId, actor, ref.id, 'admitted')
   })
   legion.store.changes.on('legion-message', deliver)
-  try { for (const project of projectId ? [projectId] : legion.store.projects().map(p => p.id)) deliver(project, actor) }
+  try { for (const project of projectId ? [projectId] : legion.store.projects().map(p => p.id)) deliver(project, actor, false) }
   catch (error) { admitted(); legion.store.changes.off('legion-message', deliver); throw error }
   return () => { admitted(); legion.store.changes.off('legion-message', deliver) }
 }
@@ -151,6 +151,7 @@ export async function runCommander(ctx, engine, worker, signal, projectId) {
         refreshDomains()
       }
       handle=await activateAgent(ctx.get('agents'),SessionId(campaign.sessionId),cwd,{agentOptions:{provider:worker.provider,model:worker.model,...(effort?{reasoningEffort:effort}:{})},setup},resume)
+      await ctx.get('sessions').flush(handle.agent.session)
       resident.handle=handle;residents?.set(projectId,resident);legion.saveCampaign({...legion.campaign(),hasSession:true})
     }
     signal.addEventListener('abort',cancel,{once:true});signal.throwIfAborted()
@@ -168,7 +169,7 @@ export async function runCommander(ctx, engine, worker, signal, projectId) {
     if(cycle.failure&&!resident.relaySummary&&!stopped)throw cycle.failure
     if(!cycle.finished&&!resident.relaySummary)throw new Error(periodic?'Commander ended without legion_wait':'Commander ended without legion_finish and saved STATE')
   }catch(error){
-    legion.saveCampaign({...legion.campaign(),status:'stopped',failureCode:signal.aborted?(signal.reason?.name==='TimeoutError'?'TIMEOUT':'ABORTED'):cycle.failure?.code??(handle?'PROCESS_EXIT':undefined),nextInspectionAt:Date.now()+modelRecoveryDelay((legion.campaign().restarts??0)+1),error:error instanceof Error?error.message:String(error)})
+    legion.saveCampaign({...legion.campaign(),status:'stopped',failureCode:signal.aborted?(signal.reason?.name==='TimeoutError'?'TIMEOUT':'ABORTED'):(cycle.failure??error)?.code??(handle?'PROCESS_EXIT':undefined),nextInspectionAt:Date.now()+modelRecoveryDelay((legion.campaign().restarts??0)+1),error:error instanceof Error?error.message:String(error)})
     throw error
   }finally{
     signal.removeEventListener('abort',cancel);mailbox?.()
