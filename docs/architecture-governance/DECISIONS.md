@@ -326,3 +326,10 @@
 - **Context:** `/audit/tasks` parsed every audit Run and allocated/sorted/filter arrays solely for three statistics. The separate canonical `tokenUsage()` ledger still needs audit rows for role/cache buckets and campaign replacement; the Run-detail route genuinely consumes full metadata.
 - **Decision:** Replace only the list statistics with one Project-indexed scalar aggregate in the existing handler. Preserve missing/null timestamp behavior using the count comparison, keep final list ordering and all response fields, and retain the detail reader and single usage implementation. Reject cached-row parameters, a parallel usage total, a new facade and compatibility branches.
 - **Consequences:** Statistics stop returning full metadata rows to JavaScript. SQL still scans that Project's audit entries, and usage still reads its own ledger; this does not remove all history work or establish an end-to-end latency gain. The existing list case now asserts actual Store output rather than SQL string counts.
+
+## ADR 0047 — Select scoped Project inventory before JSON hydration
+
+- **Status:** accepted
+- **Context:** Chief tools and Project-scoped Legion views called `Store.projects()`, which fetched and parsed every Project before filtering the selected identity. Production creation/update paths keep SQL and JSON identities equal.
+- **Decision:** Push the existing truthy scope into `WHERE id=?` and delete the post-parse filter. Preserve raw JSON, ID order and global reads. Reject `project()`/`forProject()` substitution, caches, duplicated parsers and compatibility for manually conflicting identities.
+- **Consequences:** Scoped reads hydrate only their own row and stop inheriting foreign JSON parse failures. Selected/global parse errors and scope-validation contracts remain explicit; deleted views still return `[]`. No database write, tool-schema, context or scheduling change.
