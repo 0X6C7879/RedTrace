@@ -43,7 +43,7 @@ export function graphRoutes(router: Router, store: Store, planningTodos?: (proje
     send(c.res, store.createProject({ ...input, hints: input.hints ?? [] }), 201)
   })
   router.add('GET', '/v2/projects/:project', c => store.project(p(c)).mode==='benchmark'&&!c.url.searchParams.has('graphId') ? {project:store.project(p(c)),graphs:store.projectGraphs(p(c))} : view(c).graph(p(c)))
-  for (const prefix of ['', '/v2']) router.add('GET', `${prefix}/projects`, c => view(c).projects().map(project => prefix ? project : legacySummary(view(c), project)))
+  router.add('GET', '/projects', c => view(c).projects().map(project => legacySummary(view(c), project)))
   router.add('PUT', '/v2/projects/:project/title', async c => view(c).rename(p(c), (await body(c.req, Type.Object({ title: text }))).title))
   router.add('PUT', '/v2/projects/:project/status', async c => view(c).setStatus(p(c), (await body(c.req, Type.Object({ status: Type.Union([Type.Literal('active'), Type.Literal('stopped')]) }))).status))
   router.add('POST', '/v2/projects/:project/hints', async c => {

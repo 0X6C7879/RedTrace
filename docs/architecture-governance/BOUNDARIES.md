@@ -202,7 +202,7 @@ The workspace uses `PATCH /v2/projects/:project/steps/:node` with native `execut
 
 ## Project metadata responses (Batch62)
 
-`Store.rename()` and `Store.setStatus()` return the authoritative updated Project. Their native routes return that value directly; legacy routes use the existing `legacyProjectInfo()` metadata projector. Reopen keeps its native transaction and Hint, then projects only the Project record. `legacyProject()` remains a full graph/history projection for callers that actually return facts, intents and hints; metadata-only responses do not call it. No separate mutation mapper or graph cache is required.
+`Store.rename()` and `Store.setStatus()` return the authoritative updated Project directly through their sole native routes; Batch70 deleted the legacy writers. Reopen keeps its native transaction and Hint, then projects only the Project record with `legacyProjectInfo()`. `legacyProject()` remains a full Graph/Run projection for the actual export caller; metadata-only responses do not call it. No separate mutation mapper or graph cache is required.
 
 The project list likewise passes each authoritative `Store.projects()` row into `legacySummary()`; that helper owns count aggregation and uses `legacyProjectInfo()` for metadata, without refetching a supplied Project (Batch63).
 
@@ -229,3 +229,7 @@ The existing `legacyProject(Graph, Run[])` is a pure projection. `audit-api.ts` 
 ## Project metadata and Hint writers (Batch70)
 
 `PUT /v2/projects/:project/{title,status}` and `POST /v2/projects/:project/hints` are the sole registrations for these writes. The bundled UI and completed-Project Hint fixture use them directly; old registrations and metadata response projection branches are deleted. Title/status return Store's Project and keep `view(c)` evaluation before body parsing. Hints keep body parsing before `commanderInput()`, including General's default Graph, Benchmark selected/overview behavior and the explicit empty-Graph-ID Commander-only branch. Existing UI selected-Graph injection, selection-change behavior, form effects and parallel stop-all remain owned by their current methods. Listing and conclude/complete/reopen have distinct consumed contracts; reopen still uses `legacyProjectInfo()`.
+
+## Project list (Batch71)
+
+`GET /projects` is the sole list route. `Store.projects()` owns ordered Project rows; `legacySummary()` projects metadata and the existing active-node aggregation without rereading each Project or hydrating Graphs/Runs. The bundled UI consumes five counts and `created_at`. `fact_count` includes the root Goal alias; running counts only running Steps, and unclaimed counts pending/paused Steps. Counts span the whole Project, including Benchmark Graphs. The unused raw `GET /v2/projects` and dual-prefix loop are deleted; native POST on that path still creates a Graph, and native detail retains its separate shape. No new response mapper, compatibility alias or per-Project request is required.
