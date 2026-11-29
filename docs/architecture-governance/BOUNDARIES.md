@@ -237,3 +237,7 @@ The existing `legacyProject(Graph, Run[])` is a pure projection. `audit-api.ts` 
 ## Workbench projection ownership (Batch72)
 
 The direct Workbench route and Commander composition share `projectWorkbench()`. Its consumed records own Graph planners and Worker history/status; `LegionStore.board(snapshot)` reads only Project, Graphs, Goals and Steps. The unused top-level `capacity`, `planners` and `anomalies` projections and their dedicated Step-limit read are deleted. Store admission and planning-context callers retain the canonical `planningCapacity()` capability. Summary paging, selected/active Worker retention, labels, conversations, usage, pending agents and board composition keep their existing owners. No cache, payload switch or parallel response implementation is required.
+
+## Bounded tool roster (Batch73)
+
+`readWorkerInstances()` is the shared Worker history reader for Workbench, history paging and Benchmark rich rosters; the unbounded forwarding export is deleted. Rich rosters use its existing 100-item page without active-Run expansion. Complete scoped position indexing still owns numbering and assignment validation before detail paging, so old active Runs do not displace recent rows and page-external missing assignments still fail. Production `graphTools()` supplies the task General's Graph Store; Commander retains its Project Store. Five old fixtures now use the same known Graph context. General-mode Commander's active-only roster remains a separate consumed contract, not a compatibility implementation.

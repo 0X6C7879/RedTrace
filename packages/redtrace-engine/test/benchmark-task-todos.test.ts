@@ -34,7 +34,7 @@ function fixture(t: any, filename = ':memory:') {
   const graph = store.createGraph(p.id, { taskKey: 'A', title: 'A', origin: 'local', goal: 'verify A' })
   t.after(() => store.close())
   const add = (role: 'general' | 'soldier' | 'scout', extra: Pick<Step, 'specialist'> = {}) => spawnTask(legion,p.id, { graphId: graph.id, taskKey: 'A', role:role as never, description: role + ' ' + store.nodes(p.id, ['step']).length, sourceIds: [graph.originId], ...extra })
-  const tools = (step: TaskAssignment) => { const run = step.role==='general'?store.forGraph(p.id,graph.id).claim(p.id,'plan',worker):store.claim(p.id, 'execute', worker, step.id); return { run, tools: legionTools(store, run.id, p.id, null, () => {}) } }
+  const tools = (step: TaskAssignment) => { const run = step.role==='general'?store.forGraph(p.id,graph.id).claim(p.id,'plan',worker):store.claim(p.id, 'execute', worker, step.id); return { run, tools: legionTools(store.forGraph(p.id,graph.id), run.id, p.id, null, () => {}) } }
   const todos = () => legion.planningTodos(p.id).list(graph.id)
   const owners = () => [...store.projectGraphs(p.id).flatMap(g=>g.planner?[g.planner]:[]),...store.nodes<Step>(p.id, ['step'])].filter(s => taskTodoOwner(s, store))
   const row = () => store.db.prepare('SELECT data FROM commander_todos WHERE project_id=? AND graph_id=?').get(p.id, graph.id)

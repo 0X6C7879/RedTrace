@@ -2,7 +2,7 @@ import { recoverableModelFailure } from './model-recovery.ts'
 import {readRunTrace} from './run-trace.ts'
 import { coordinatorRole, executionRole } from '../../redtrace-dsh/src/roles.ts'
 import { specialistSchema } from './graph-contracts.ts'
-import { workerInstances } from './workbench.ts'
+import { readWorkerInstances } from './workbench.ts'
 import { TASK_PLANNING_TOOLS, taskTodoOwner, type CommanderTodos } from './legion-todos.ts'
 import { LegionExperience } from './legion-experience.ts'
 import { ProjectEvidence } from './project-evidence.ts'
@@ -42,7 +42,7 @@ export function legionTools(store: Store, actor: string, projectId: string | und
   const text = Type.String({ minLength: 1 })
   const experience=()=>{if(!config)throw new Error('Runtime configuration unavailable');return new LegionExperience(commander?store:store.forGraph(projectId!,store.run(actor).graphId!),config.workspaceRoot)}
   const assignment = { specialist:Type.Optional(specialistSchema), escalationReason:Type.Optional(text) }
-  const roster = tool('legion_roster',"读真实 Worker Run、specialist、性能、前任和状态；按每分钟/Token 的确证成效互补编队或 STATE 接力，不把自述作 Fact。",Type.Object(commander&&!benchmark?{projectId:text}:{},{additionalProperties:false}),()=>workerInstances(store,projectId!).filter(w=>commander||w.graphId===step?.graphId).slice(-100).map(w=>({runId:w.id,label:w.label,stepId:w.stepId,role:w.role,specialist:w.specialist,taskKey:w.taskKey,status:w.status,worker:w.worker,facts:w.facts,tokens:w.tokens,elapsedMs:w.elapsedMs,predecessorRunId:w.predecessorRunId,error:w.error})))
+  const roster = tool('legion_roster',"读真实 Worker Run、specialist、性能、前任和状态；按每分钟/Token 的确证成效互补编队或 STATE 接力，不把自述作 Fact。",Type.Object(commander&&!benchmark?{projectId:text}:{},{additionalProperties:false}),()=>readWorkerInstances(store,projectId!,{limit:100}).workers.filter(w=>commander||w.graphId===step?.graphId).map(w=>({runId:w.id,label:w.label,stepId:w.stepId,role:w.role,specialist:w.specialist,taskKey:w.taskKey,status:w.status,worker:w.worker,facts:w.facts,tokens:w.tokens,elapsedMs:w.elapsedMs,predecessorRunId:w.predecessorRunId,error:w.error})))
   const inspection = commander && !benchmark ? [
     tool('legion_evidence_read',"分页读本 Project 留存且校验 hash 的 Artifact；二进制为 base64，不依赖 producer Run/Session。",Type.Object({...(!benchmark?scope:{}),artifactId:text,offset:Type.Optional(Type.Integer({minimum:0})),length:Type.Optional(Type.Integer({minimum:1,maximum:7600}))},{additionalProperties:false}),args=>{if(!config)throw new Error('Runtime configuration unavailable');return new ProjectEvidence(store,config.workspaceRoot).read(project(args),args.artifactId,args.offset,args.length)}),
     tool('legion_read_run',"先读 Audit 摘要索引；query 搜索，after/before 分页，eventId 展开单条原文。默认不含 Thinking/重复参数。",Type.Object({...(!benchmark?scope:{}),runId:text,after:Type.Optional(Type.Integer({minimum:0})),before:Type.Optional(Type.Integer({minimum:1})),limit:Type.Optional(Type.Integer({minimum:1,maximum:100})),query:Type.Optional(text),eventId:Type.Optional(Type.Integer({minimum:1})),includeThinking:Type.Optional(Type.Boolean())},{additionalProperties:false}),args=>readRunTrace(store,project(args),args.runId,args,undefined)),

@@ -69,7 +69,7 @@ for (const mode of ['general','benchmark'] as const) test(mode+' Goal acceptance
       store.addPlanner(p.id,graph.id,{description:'plan',sourceIds:[graph.originId]})
       actor = scoped.claim(p.id,'plan',{name:'fixture',backend:'mock'}).id
     } else new LegionStore(store,p.id).claimCommand()
-    const tools = legionTools(store,actor,p.id,null,()=>{},config)
+    const tools = legionTools(mode==='benchmark'?scoped:store,actor,p.id,null,()=>{},config)
     const accept = (goal:Goal,evidenceIds:string[]) => mode==='general'
       ? tools.find(t=>t.name==='legion_accept')!.execute('accept',{projectId:p.id,goalId:goal.id,expectedVersion:goal.version,evidenceIds})
       : tools.find(t=>t.name==='legion_update_goal')!.execute('accept',{id:goal.id,expectedVersion:goal.version,status:'achieved',evidenceIds})
