@@ -250,3 +250,7 @@ The direct Workbench route and Commander composition share `projectWorkbench()`.
 ## Scoped Project inventory (Batch75)
 
 `Store.projects()` owns raw Project JSON in ID order. Its existing truthy `projectScope` selects the indexed SQL row before parsing; global and empty-scope inventory remain global. It does not call `project()`, inject legacy fields, count Hints or change `forProject()`'s 403/404 checks. An existing scoped view returns `[]` after deletion. Foreign malformed JSON no longer breaks this scoped read; selected and global malformed JSON still fail. Chief tools and Legion board/campaign callers share this reader without wrappers. Workbench summary's global Token inventory remains separate work.
+
+## Project selection for Token usage (Batch76)
+
+`Store.projects(projectId?)` owns the existing raw inventory and optional truthy Project selection. A truthy selector intersects the Store Project scope; a conflict returns `[]`. Absent/empty selectors retain the existing inventory behavior and raw JSON decoder. `tokenUsage()` calls this reader directly and deletes its full-inventory JS filter. Its audit selection, role/cache buckets and coordinator campaign replacement remain unchanged; Graph/Run selection and scope do not gain implicit filters. Explicit valid Project usage no longer parses foreign malformed Project JSON; selected/global malformed rows still fail. No alternate ledger, compatibility query or validation layer is added.
