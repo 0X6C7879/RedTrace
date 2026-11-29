@@ -248,7 +248,7 @@ export class Store {
       if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign'").get()) this.db.exec('ALTER TABLE campaign RENAME TO campaign_archive')
       const projects=this.projects()
       for(const project of projects){
-        const saved=projects.length===1&&legacyCampaign ? JSON.parse(String(legacyCampaign.data)) : {sessionId:'command-'+randomUUID(),status:'idle',state:'',cursors:{}}
+        const saved=projects.length===1&&legacyCampaign ? JSON.parse(String(legacyCampaign.data)) : {sessionId:'command-'+randomUUID(),status:'idle',hasSession:false,state:'',cursors:{}}
         saved.projectId=project.id; saved.cursors=Object.fromEntries(Object.entries(saved.cursors??{}).filter(([id])=>id===project.id))
         this.db.prepare('INSERT INTO project_campaigns VALUES (?,?)').run(project.id,JSON.stringify(saved))
       }
@@ -491,7 +491,7 @@ export class Store {
       const p: Project = { id, title, objective:goal, mode:input.mode ?? 'general', status: 'active', bootstrap: input.bootstrap ?? false, createdAt, revision: 0, planningRevision: 0, decidedRevision: 0, retryAfter: 0,
         factSeq: 0, endedSeq: 0, acknowledgedFactSeq: 0, acknowledgedEndedSeq: 0, evidenceSeq: 0, acknowledgedEvidenceSeq: 0, hintSeq: 0, acknowledgedHintSeq: 0, initialPlanningPending: true, planningRetryPending: false }
       this.db.prepare('INSERT INTO projects VALUES (?,?)').run(id, JSON.stringify(p))
-      this.db.prepare('INSERT INTO project_campaigns VALUES (?,?)').run(id,JSON.stringify({projectId:id,sessionId:'command-'+randomUUID(),status:'idle',state:'',cursors:{}}))
+      this.db.prepare('INSERT INTO project_campaigns VALUES (?,?)').run(id,JSON.stringify({projectId:id,sessionId:'command-'+randomUUID(),status:'idle',hasSession:false,state:'',cursors:{}}))
       if (p.mode==='general') {
         const graph: ProjectGraph = {id:'main-'+id, projectId:id, type:'main', taskKey:null, title, status:'active', originId:'origin', goalId:'goal', createdAt, updatedAt:createdAt, revision:0, factSeq:0, evidenceSeq:0, hintSeq:0, endedSeq:0}
         this.db.prepare('INSERT INTO project_graphs VALUES (?,?,?)').run(graph.id,id,JSON.stringify(graph))

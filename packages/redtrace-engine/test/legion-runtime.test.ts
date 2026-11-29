@@ -59,13 +59,14 @@ test('native mailbox steers idle, injects running, and records admission separat
   let onEvent: any, injected = 0, steered = 0, native: any
   const ctx = { on(_name: string, listener: any) { onEvent = listener; return () => { onEvent = undefined } } }
   const agent = { status: 'idle', steer(message: any) { steered++; native = message }, inject(message: any) { injected++; native = message } }
+  const first = legion.message(project.id, 'commander', 'commander', 'MESSAGE', 'initial launch input')
   const detach = attachLegionMailbox(ctx, legion, { actor: 'commander', sessionId: 'command-fixture', agent, message: (content: string, source: any) => ({ content, source }) })
-  const first = legion.message(project.id, 'commander', 'commander', 'MESSAGE', 'idle wake')
-  assert.equal(steered, 1); assert.equal(legion.messages(project.id, 'commander')[0].status, 'queued')
+  assert.equal(steered, 0); assert.equal(injected, 1); assert.equal(native.source.redtraceLegionMessage.id, first.id); assert.equal(legion.messages(project.id, 'commander')[0].status, 'queued')
   onEvent({ id: 'command-fixture' }, { type: 'user/message', data: native })
   assert.equal(legion.messages(project.id, 'commander')[0].status, 'admitted')
+  legion.message(project.id, 'commander', 'commander', 'MESSAGE', 'idle wake'); assert.equal(steered, 1)
   agent.status = 'running'; legion.message(project.id, 'commander', 'commander', 'MESSAGE', 'running supplemental input')
-  assert.equal(injected, 1); detach(); assert.equal(store.changes.listenerCount('legion-message'), 0)
+  assert.equal(injected, 2); detach(); assert.equal(store.changes.listenerCount('legion-message'), 0)
 })
 
 test('Commander completion holds the existing campaign claim until native flush/disposal', async t => {

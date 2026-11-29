@@ -26,6 +26,7 @@ test('local FTS search returns five source-hashed snippets and bounded source re
     const context = { store, run, worker, config: { workspaceRoot: path.join(root, 'workspaces') } as EngineConfig, signal: new AbortController().signal }
     const tools = knowledgeTools('', context), search = tools.find(tool => tool.name === 'knowledge_search')!, read = tools.find(tool => tool.name === 'knowledge_read')!, match = tools.find(tool => tool.name === 'knowledge_match')!
     const found = await search.execute('search', { query: 'CSRF hidden token' })
+    assert.deepEqual(found, JSON.parse(JSON.stringify(found)))
     const results = (found as { details: { results: { id: string; path: string; sha256: string; snippet: string }[] } }).details.results
     assert.ok(results.length <= 5)
     const csrf = results.find(result => result.path === 'skills/web/csrf.md')!

@@ -28,6 +28,7 @@ const config = (root: string): EngineConfig => ({ workers: [worker], providers: 
 test('Campaign is a singleton control record, not a Project; acknowledgements cannot skip delivery', t => {
   const { store, legion, project } = fixture(t)
   const campaign = legion.campaign()
+  assert.equal(campaign.hasSession, false)
   assert.equal(legion.campaign().sessionId, campaign.sessionId)
   assert.equal(store.projects().length, 1)
   legion.claimCommand(); assert.throws(() => legion.claimCommand(), /not idle/)

@@ -356,3 +356,24 @@
 - **Context:** Graph Events materialized Run IDs by scanning all audit Runs before selecting an event page. The local Run-detail reader also retained an uncalled global branch, although its sole caller always supplies the validated Project.
 - **Decision:** Use one correlated `EXISTS` predicate on the existing Run primary key, retain the original binding tuple and delete the optional Project/global Runs branch. Reject a second implementation, new index/cache/helper and the Project-filtered `IN` alternative: it still materializes Run IDs and measured worse on the fixture's dominant Project. Keep the real full-metadata Runs contract rather than imposing a new page.
 - **Consequences:** Five actual populated Graph pages retain exact raw responses and ordered event rows while fullscan steps change 1,016→0→1,016 across baseline/modification/rollback. Scope checks, event paging/projection, schema, model input and concurrency remain unchanged. This is measured SQLite work on a fixed fixture, not a universal latency claim.
+
+## ADR 0051 — Publish Session ownership after native durability
+
+- **Status:** accepted
+- **Context:** JSONL Session creation is lazy. Live first activation failed to load the external runtime's native flock addon after RedTrace had already published `hasSession:true`, leaving no durable history and correctly blocking historical-session recovery.
+- **Decision:** Initialize newly created Campaigns with `hasSession:false`; await the existing native Session flush before publishing `true`. Preserve the thrown dependency error code. Keep recovery's refusal to recreate missing recorded history; repair only the observed zero-execution record as an explicit operator action. Build missing runtime artifacts through the existing upstream build, without fallback or a second builder.
+- **Consequences:** One native durability barrier per fresh activation, no extra model input or concurrency control. Real offline failure/fix/rollback verifies ownership and recovery with zero model requests. The Commander concurrency fixture uses only canonical `workspace-root/change`, retaining cwd and Session continuity assertions.
+
+## ADR 0052 — Omit absent knowledge fields at their producer
+
+- **Status:** accepted
+- **Context:** The real local `knowledge_query` returned an explicit `database:undefined` when its optional offline data package was absent. JSON text omitted it, while the native DSH result snapshot correctly rejected the raw non-JSON value.
+- **Decision:** Omit the absent optional property in `vulnerabilitySearch()` and keep the existing missing-data diagnostic. Reject a bridge-wide serialization round trip, fallback, retry or second result implementation.
+- **Consequences:** The same local production-tool query fails/passes/fails at baseline/fix/executable rollback. One assertion in the existing FTS test covers the JSON boundary; schemas, role prompts, concurrency and configuration are unchanged.
+
+## ADR 0053 — Admit queued reports at the owning planning activation
+
+- **Status:** accepted
+- **Context:** Native `concludeTurn` drains next-step input. A report arriving during General completion therefore started extra model steps after RedTrace had marked the activation finished. Merely requeuing the report also exposed a first-launch ordering defect: it could miss the first native claim and remain pending behind an acknowledged event.
+- **Decision:** Requeue only unread Legion references at planning completion, remove their native queued copies, and attach the mailbox before constructing the next launch. The initial scan injects without waking; the caller's one launch claims that input. Later idle/running delivery keeps its existing steer/inject behavior. Retain the completion guard, message identity and original event/cursor ownership; reject new queues, polling, wake events, prompts and compatibility paths.
+- **Consequences:** The actual offline Host, Scheduler and DSH reproduce four/two/four model requests and one/zero/one post-completion rejections at baseline/fix/executable rollback. One report is admitted once in the next activation's first step, using the same Run/Session and original event. Existing mailbox tests and independent cursor-order review pass. No live speedup or new remote-session capability is claimed.

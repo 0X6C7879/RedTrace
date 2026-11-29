@@ -46,7 +46,7 @@ try{
  const until=async predicate=>{const deadline=Date.now()+12000;while(!predicate()){if(Date.now()>deadline)throw Error('Concurrent Commander fixture did not settle '+JSON.stringify(legion.campaigns()));await new Promise(r=>setTimeout(r,10))}}
  await until(()=>legion.campaigns().every(c=>c.status==='idle'&&c.state.includes(c.projectId)))
  const recorded=await ctx.get('sessionPersistence').open(SessionId(old.sessionId),'read')
- try{assert((await recorded.read(0,1000)).events.some(e=>e.type==='working-directory/change'&&realpathSync(e.data.cwd)===realpathSync(path.join(configuration.workspaceRoot,projects[0].id))))}finally{await recorded.close()}
+ try{assert((await recorded.read(0,1000)).events.some(e=>e.type==='workspace-root/change'&&realpathSync(e.data.cwd)===realpathSync(path.join(configuration.workspaceRoot,projects[0].id))))}finally{await recorded.close()}
  assert.equal(legion.campaign(projects[0].id).sessionId,old.sessionId)
  assert(overlap);assert.notEqual(legion.campaign(projects[0].id).sessionId,legion.campaign(projects[1].id).sessionId)
  const before=requests.get(projects[1].id);store.addInput(projects[0].id,'hint','A-only event')

@@ -97,7 +97,7 @@ function python(config: EngineConfig) { return knowledgeEnvironment(config).REDT
 export async function vulnerabilitySearch(_evidenceRoot: string, context: TaskContext, args: VulnerabilityQuery): Promise<VulnerabilityPage> {
   let data: ReturnType<typeof knowledgeData>
   try { data = knowledgeData(context.config) } catch (error) { return { results: [], total: 0, nextOffset: null, diagnostics: [{ status: 'corrupt', error: String(error) }] } }
-  const location = { dataRoot: data.root, database: data.database }
+  const location = { dataRoot: data.root, ...(data.database ? { database: data.database } : {}) }
   if (!data.database || !existsSync(data.database)) return { ...location, results: [], total: 0, nextOffset: null, diagnostics: [{ status: 'missing', action: 'Explicitly import/build the offline data package; runtime never downloads' }] }
   if (!args.query && !args.component && !args.cpe) throw new Error('Provide query, component or cpe')
   const state = statSync(data.database), key = hash(JSON.stringify([data.database, state.size, state.mtimeMs, args]))
