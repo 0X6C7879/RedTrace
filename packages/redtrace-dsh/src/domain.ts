@@ -28,6 +28,8 @@ export function mcpSignature(configs: Array<Record<string, Json>>): string {
   return JSON.stringify(canonical(configs))
 }
 
+const commonEnvOriginals = new WeakMap<NodeJS.ProcessEnv, Map<string, string | undefined>>()
+
 /** Forward worker-facing common_env into worker shells. Values land in the
  * runtime's environment and their names in the DSH_FORWARD_ENV allowlist,
  * because the subprocess credential scrub drops credential-shaped ambient
@@ -36,13 +38,23 @@ export function applyCommonEnv(
   commonEnv: Record<string, string> | undefined,
   env: NodeJS.ProcessEnv = process.env,
 ): void {
+  let originals = commonEnvOriginals.get(env)
+  if (!originals) { originals = new Map(); commonEnvOriginals.set(env, originals) }
   const previous = (env.DSH_FORWARD_ENV ?? '').split(',').filter(name => name !== '')
   const entries = Object.entries(commonEnv ?? {})
   const names = new Set(entries.map(([name]) => name))
   for (const name of previous) {
-    if (!names.has(name)) delete env[name]
+    if (!names.has(name)) {
+      const original = originals.get(name)
+      if (original === undefined) delete env[name]
+      else env[name] = original
+      originals.delete(name)
+    }
   }
-  for (const [name, value] of entries) env[name] = value
+  for (const [name, value] of entries) {
+    if (!originals.has(name)) originals.set(name, env[name])
+    env[name] = value
+  }
   env.DSH_FORWARD_ENV = [...names].sort().join(',')
 }
 

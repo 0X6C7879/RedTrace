@@ -22,6 +22,6 @@ RUN npm ci --prefix packages/redtrace-engine \
     && ./build-dsh.sh
 
 ENV HOME=/root TZ=Asia/Shanghai \
-    REDTRACE_BENCHMARK_PYTHON=/opt/redtrace/benchmark-venv/bin/python3
+    PATH=/opt/redtrace/benchmark-venv/bin:$PATH
 EXPOSE 8000
 CMD ["sh", "-c", "host=\"$(node scripts/container-host.mjs)\" && exec ./start-redtrace.sh --config /redtrace/redtrace.yaml --host \"$host\" --port 8000"]

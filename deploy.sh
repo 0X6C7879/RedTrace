@@ -39,22 +39,6 @@ die() { printf '[RedTrace] ERROR: %s\n' "$*" >&2; exit 1; }
 has() { command -v "$1" >/dev/null 2>&1; }
 
 mkdir -p "$TMP_DIR"
-export REDTRACE_ROOT="$PROJECT_DIR"
-export TMPDIR="$TMP_DIR"
-export TMP="$TMP_DIR"
-export TEMP="$TMP_DIR"
-export XDG_CACHE_HOME="$PROJECT_DIR/.redtrace/cache"
-export XDG_CONFIG_HOME="$PROJECT_DIR/.redtrace/config"
-export XDG_DATA_HOME="$PROJECT_DIR/.redtrace/data"
-export UV_CACHE_DIR="$PROJECT_DIR/.redtrace/cache/uv"
-export NPM_CONFIG_CACHE="$PROJECT_DIR/.redtrace/cache/npm"
-export NPM_CONFIG_PREFIX="$RUNTIME_DIR/npm"
-export PLAYWRIGHT_BROWSERS_PATH="$RUNTIME_DIR/playwright"
-export GOPATH="$RUNTIME_DIR/go"
-export GOBIN="$BIN_DIR"
-export CARGO_HOME="$RUNTIME_DIR/cargo"
-export GEM_HOME="$RUNTIME_DIR/gems"
-export PATH="$BIN_DIR:$NPM_CONFIG_PREFIX/bin:$GOBIN:$GEM_HOME/bin:$TOOL_VENV/bin:$PATH"
 
 if [[ "$OS" == "Darwin" ]]; then
   case "$(uname -m)" in
@@ -431,7 +415,6 @@ install_skill_python_dependencies() {
     'pycparser==2.23|pycparser' 'angr==9.2.193|angr'
     'frida-tools==14.8.0|frida' 'requests==2.32.5|requests'
     'httpx==0.28.1|httpx' 'beautifulsoup4==4.14.3|bs4' 'websockets==17.2|websockets'
-    'tsec-benchmark==0.1.2|tsec_benchmark'
     'flask-unsign==1.2.1|flask_unsign' 'sqlmap==1.10.3|sqlmap' 'ropper==1.13.13|ropper'
     'ROPgadget==7.7|ropgadget' 'volatility3==2.27.0|volatility3' 'yara-python==4.5.4|yara'
     'pefile==2024.8.26|pefile' 'capstone==5.0.3|capstone' 'oletools==0.60.2|oletools'
@@ -674,6 +657,22 @@ setup_linux() {
   ensure_java
 }
 
+(
+export REDTRACE_ROOT="$PROJECT_DIR"
+export TMPDIR="$TMP_DIR"
+export TMP="$TMP_DIR"
+export TEMP="$TMP_DIR"
+export XDG_CONFIG_HOME="$PROJECT_DIR/.redtrace/config"
+export XDG_DATA_HOME="$PROJECT_DIR/.redtrace/data"
+export UV_CACHE_DIR="$PROJECT_DIR/.redtrace/cache/uv"
+export NPM_CONFIG_CACHE="$PROJECT_DIR/.redtrace/cache/npm"
+export NPM_CONFIG_PREFIX="$RUNTIME_DIR/npm"
+export GOPATH="$RUNTIME_DIR/go"
+export GOBIN="$BIN_DIR"
+export CARGO_HOME="$RUNTIME_DIR/cargo"
+export GEM_HOME="$RUNTIME_DIR/gems"
+export PATH="$BIN_DIR:$NPM_CONFIG_PREFIX/bin:$GOBIN:$GEM_HOME/bin:$TOOL_VENV/bin:$PATH"
+
 if [[ "$OS" == "Darwin" ]]; then
   setup_macos
 else
@@ -703,17 +702,18 @@ if [[ "${REDTRACE_SKIP_OPTIONAL_TOOLS:-0}" != "1" ]]; then
 else
   log "skipping optional Python and Ruby security tools"
 fi
+)
+
+PYTHON_IS_VENV="$(python3 -c 'import sys; print(sys.prefix != sys.base_prefix)')"
+if [[ "$PYTHON_IS_VENV" == "True" ]]; then
+  python3 -m pip install -r "$PROJECT_DIR/skills/tsecbench-api/requirements.txt"
+else
+  python3 -m pip install --user --break-system-packages -r "$PROJECT_DIR/skills/tsecbench-api/requirements.txt"
+fi
 
 prepare_local_config
 
 mkdir -p "$RUN_DIR" "$LOG_DIR" "$PROJECT_DIR/workspaces" "$PROJECT_DIR/output/webshell" "$PROJECT_DIR/output/c2"
-GEM_BIN="$GEM_HOME/bin"
-if [[ "$OS" == "Darwin" ]]; then
-  WORKER_PATH="$JAVA_HOME/bin:$BIN_DIR:$NPM_CONFIG_PREFIX/bin:$TOOL_VENV/bin:$GOBIN:$GEM_BIN:$(brew --prefix)/bin:$(brew --prefix)/sbin"
-else
-  WORKER_PATH="$BIN_DIR:$NPM_CONFIG_PREFIX/bin:$TOOL_VENV/bin:$GOBIN:$GEM_BIN"
-fi
-export REDTRACE_LOCAL_PATH_PREPEND="$WORKER_PATH"
 
 start_component redtrace \
   "$PROJECT_DIR/start-redtrace.sh" --config "$CONFIG_PATH" \

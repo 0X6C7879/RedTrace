@@ -4,7 +4,7 @@ import { Capabilities } from '../src/capabilities.ts'
 import { test } from 'node:test'
 import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { Store } from '../src/store.ts'
@@ -66,28 +66,22 @@ for bypass in ({'NO_PROXY': 'localhost', 'no_proxy': 'localhost'}, {}):
   }
 })
 
-test('TSecBench uses the configured Python even when python3 is absent from Worker PATH', async () => {
+test('TSecBench uses Python from inherited PATH', async () => {
   const python = execFileSync('python3', ['-c', 'import sys;print(sys.executable)'], { encoding: 'utf8' }).trim()
   const root = mkdtempSync(path.join(os.tmpdir(), 'tsecbench-python-'))
   const skill = path.join(root, 'skills', 'tsecbench-api')
   mkdirSync(path.join(skill, 'scripts'), { recursive: true })
+  symlinkSync(python, path.join(root, 'python3'))
   writeFileSync(path.join(skill, 'SKILL.md'), 'fixture')
-  writeFileSync(path.join(skill, 'scripts', 'tsecbench.py'), 'import json,sys\nprint(json.dumps({"args":sys.argv[1:]}))\n')
-  const store = new Store(':memory:')
-  const worker: Worker = { name: 'fixture', backend: 'mock', provider: 'mock', model: '', enabled: true, reason: true, explore: false, bootstrap: false, maxRunning: 1, priority: 0 }
-  const previous = process.env.REDTRACE_BENCHMARK_PYTHON
+  writeFileSync(path.join(skill, 'scripts', 'tsecbench.py'), 'import json,sys\nprint(json.dumps({"args":sys.argv[1:],"executable":sys.executable}))\n')
+  const previous = process.env.PATH
   try {
-    process.env.REDTRACE_BENCHMARK_PYTHON = python
-    const id = store.createProject({ title: 'Interpreter', origin: 'TSecBench', goal: 'Use configured interpreter' }).project.id
-    const run = store.claim(id,'execute',worker,store.addStep(id,{description:'Read SDK fixture',sourceIds:['origin']}).id)
-    const config: EngineConfig = { workers: [worker], providers: {}, maxProjectWorkers: 1, maxRunningProjects: 1, maxSteps: null, decideTimeout: 30, executeTimeout: 30, concludeTimeout: 5, bootstrapTimeout: 30, bootstrapConcludeTimeout: 5, workspaceRoot: path.join(root, 'workspaces'), commonEnv: { PATH: root } }
-    assert.deepEqual(await tsecbenchQuery(config, ['list']), { args: ['list'] })
-    delete process.env.REDTRACE_BENCHMARK_PYTHON
-    config.commonEnv!.REDTRACE_BENCHMARK_PYTHON = python
-    assert.deepEqual(await tsecbenchQuery(config, ['list']), { args: ['list'] })
+    process.env.PATH = root
+    const config = { workspaceRoot: path.join(root, 'workspaces') } as EngineConfig
+    assert.deepEqual(await tsecbenchQuery(config, ['list']), { args: ['list'], executable: path.join(root, 'python3') })
   } finally {
-    if (previous === undefined) delete process.env.REDTRACE_BENCHMARK_PYTHON
-    else process.env.REDTRACE_BENCHMARK_PYTHON = previous
-    store.close(); rmSync(root, { recursive: true, force: true })
+    if (previous === undefined) delete process.env.PATH
+    else process.env.PATH = previous
+    rmSync(root, { recursive: true, force: true })
   }
 })
