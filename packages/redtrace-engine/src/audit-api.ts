@@ -29,7 +29,8 @@ export function auditRoutes(router: Router, store: Store, workspaceRoot: string)
   const runs = (id?: string, graph?:string|null): Record<string, any>[] => (id ? store.db.prepare('SELECT data FROM audit_runs WHERE project_id=?'+(graph?" AND json_extract(data,'$.graph_id')=?":'')).all(...(graph?[id,graph]:[id])) : store.db.prepare('SELECT data FROM audit_runs').all()).map(r => JSON.parse(String(r.data)))
   router.add('GET','/audit/usage',()=>tokenUsage(store))
   router.add('GET', '/audit/tasks', () => store.projects().map(p => {
-    const r = runs(p.id); return { id: p.id, title: p.title, status: p.status, created_at: p.createdAt, run_count: r.length, last_run_at: r.map(r => r.started_at).sort().at(-1) ?? null, running_count: r.filter(r => r.status === 'running').length, token_total: tokenUsage(store,p.id).total }
+    const r = store.db.prepare("SELECT COUNT(*) AS run_count,CASE WHEN COUNT(*)=COUNT(json_extract(data,'$.started_at')) THEN MAX(json_extract(data,'$.started_at')) END AS last_run_at,COUNT(*) FILTER(WHERE json_extract(data,'$.status')='running') AS running_count FROM audit_runs WHERE project_id=?").get(p.id)!
+    return { id: p.id, title: p.title, status: p.status, created_at: p.createdAt, run_count: r.run_count, last_run_at: r.last_run_at, running_count: r.running_count, token_total: tokenUsage(store,p.id).total }
   }).sort((a, b) => String(b.last_run_at ?? b.created_at).localeCompare(String(a.last_run_at ?? a.created_at))))
   router.add('GET', '/audit/tasks/:project/usage', c => { store.project(c.params.project); return tokenUsage(store,c.params.project,graphId(c)??undefined) })
   router.add('GET', '/audit/tasks/:project/costs', c => {

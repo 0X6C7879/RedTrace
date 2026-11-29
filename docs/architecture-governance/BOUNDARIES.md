@@ -241,3 +241,8 @@ The direct Workbench route and Commander composition share `projectWorkbench()`.
 ## Bounded tool roster (Batch73)
 
 `readWorkerInstances()` is the shared Worker history reader for Workbench, history paging and Benchmark rich rosters; the unbounded forwarding export is deleted. Rich rosters use its existing 100-item page without active-Run expansion. Complete scoped position indexing still owns numbering and assignment validation before detail paging, so old active Runs do not displace recent rows and page-external missing assignments still fail. Production `graphTools()` supplies the task General's Graph Store; Commander retains its Project Store. Five old fixtures now use the same known Graph context. General-mode Commander's active-only roster remains a separate consumed contract, not a compatibility implementation.
+
+
+## Audit task-list statistics (Batch74)
+
+`GET /audit/tasks` owns list metadata and three scalar audit statistics. Its Project-indexed aggregate returns count, latest timestamp and running count without projecting full Run JSON into JavaScript. A missing/null timestamp retains the previous list's null result; empty-string and empty-Project behavior remain unchanged. `tokenUsage()` exclusively owns role/cache/campaign accounting, and `/audit/tasks/:project/runs` retains its consumed full metadata reader. List order, Graph-aware detail routes, response shape and errors keep their existing owners; no shared-row cache or second accounting implementation is introduced.
