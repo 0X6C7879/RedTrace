@@ -348,3 +348,11 @@
 - **Context:** Optional-OR predicates forced Project/Run usage reads to scan all audit history despite existing indexes. The canonical ledger and its accumulation order remain necessary.
 - **Decision:** Replace the optional-OR statement with one inline nullish predicate builder. Preserve empty-string filters, raw row order and the existing decoder/accounting. Reject new indexes, caches, helpers and compatibility scans for unrelated malformed JSON.
 - **Consequences:** Actual task-list audit fullscan steps fall from 7,112 to zero; global reads still scan their required rows. No response, schema, lifecycle, model input or concurrency change, and no end-to-end speed claim.
+
+
+## ADR 0050 — Resolve audit-event Graph membership by the existing Run key
+
+- **Status:** accepted
+- **Context:** Graph Events materialized Run IDs by scanning all audit Runs before selecting an event page. The local Run-detail reader also retained an uncalled global branch, although its sole caller always supplies the validated Project.
+- **Decision:** Use one correlated `EXISTS` predicate on the existing Run primary key, retain the original binding tuple and delete the optional Project/global Runs branch. Reject a second implementation, new index/cache/helper and the Project-filtered `IN` alternative: it still materializes Run IDs and measured worse on the fixture's dominant Project. Keep the real full-metadata Runs contract rather than imposing a new page.
+- **Consequences:** Five actual populated Graph pages retain exact raw responses and ordered event rows while fullscan steps change 1,016→0→1,016 across baseline/modification/rollback. Scope checks, event paging/projection, schema, model input and concurrency remain unchanged. This is measured SQLite work on a fixed fixture, not a universal latency claim.

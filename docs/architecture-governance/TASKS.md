@@ -2,7 +2,9 @@
 
 ## Next
 
-- [ ] Bound Graph event Run selection to its existing Project owner and delete the detail reader's uncalled global-Run branch; preserve full Runs metadata, event projection/paging and actual HTTP errors.
+After Batch78, no additional safe high-value candidate is established by the current task pool and source-backed map. The three unchecked items below require transaction evidence, a product decision or actual platform execution; do not create a replacement abstraction merely to continue batching.
+
+- [x] Replace Graph Events' global Run-ID materialization with correlated existing-primary-key lookup and delete the detail reader's uncalled global-Run branch; preserve full Runs metadata, event projection/paging and actual HTTP errors.
 - [x] Replace `tokenUsage()` optional-OR audit selection with one inline nullish predicate builder, enabling existing Project/Run indexes; preserve empty-string filters, canonical accounting and actual HTTP/UI output.
 - [x] Reuse the canonical raw Project inventory reader for `tokenUsage()` Project selection; delete repeated global enumeration while preserving scope intersection, campaign replacement and all Token buckets.
 - [x] Push existing `Store.projects()` Project scope into its indexed SQL read and delete post-hydration filtering; preserve global raw rows/order and deleted-scope empty results, with actual scoped tools/HTTP verification.

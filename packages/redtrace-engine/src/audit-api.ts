@@ -26,7 +26,7 @@ export async function workspacePath(workspaces: string, projectId: string, relat
 }
 export function auditRoutes(router: Router, store: Store, workspaceRoot: string) {
   const graphId=(c:RequestContext)=>{const id=c.url.searchParams.get('graphId');if(id)store.projectGraph(c.params.project,id);return id}
-  const runs = (id?: string, graph?:string|null): Record<string, any>[] => (id ? store.db.prepare('SELECT data FROM audit_runs WHERE project_id=?'+(graph?" AND json_extract(data,'$.graph_id')=?":'')).all(...(graph?[id,graph]:[id])) : store.db.prepare('SELECT data FROM audit_runs').all()).map(r => JSON.parse(String(r.data)))
+  const runs = (id: string, graph?:string|null): Record<string, any>[] => store.db.prepare('SELECT data FROM audit_runs WHERE project_id=?'+(graph?" AND json_extract(data,'$.graph_id')=?":'')).all(...(graph?[id,graph]:[id])).map(r => JSON.parse(String(r.data)))
   router.add('GET','/audit/usage',()=>tokenUsage(store))
   router.add('GET', '/audit/tasks', () => store.projects().map(p => {
     const r = store.db.prepare("SELECT COUNT(*) AS run_count,CASE WHEN COUNT(*)=COUNT(json_extract(data,'$.started_at')) THEN MAX(json_extract(data,'$.started_at')) END AS last_run_at,COUNT(*) FILTER(WHERE json_extract(data,'$.status')='running') AS running_count FROM audit_runs WHERE project_id=?").get(p.id)!
@@ -40,7 +40,7 @@ export function auditRoutes(router: Router, store: Store, workspaceRoot: string)
   router.add('GET', '/audit/tasks/:project/runs', c => { store.project(c.params.project); return runs(c.params.project,graphId(c)).sort((a, b) => String(b.started_at).localeCompare(a.started_at)) })
   router.add('GET', '/audit/tasks/:project/events', c => {
     store.project(c.params.project)
-    const graph=graphId(c),filter=graph?" AND run_id IN (SELECT id FROM audit_runs WHERE json_extract(data,'$.graph_id')=?)":''
+    const graph=graphId(c),filter=graph?" AND EXISTS (SELECT 1 FROM audit_runs WHERE id=audit_events.run_id AND json_extract(data,'$.graph_id')=?)":''
     return store.db.prepare('SELECT id,data FROM audit_events WHERE project_id=?'+filter+' AND id<? ORDER BY id DESC LIMIT ?').all(c.params.project,...(graph?[graph]:[]), queryNumber(c.url, 'before_id', Number.MAX_SAFE_INTEGER), queryNumber(c.url, 'limit', 200, 1, 500))
       .flatMap(r => conversationAuditEvents({ ...JSON.parse(String(r.data)), id: Number(r.id) })).sort((a, b) => String(a.timestamp ?? '').localeCompare(String(b.timestamp ?? '')) || Number(a.run_sequence ?? 0) - Number(b.run_sequence ?? 0) || Number(a.id) - Number(b.id))
   })
