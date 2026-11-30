@@ -52,7 +52,12 @@ export class Configuration {
       try { const s = statSync(file, { bigint: true }); return `${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}` }
       catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'missing'; throw error }
     }).join('|')
-    if (this.cached?.signature !== signature) { const value = this.read(); const config = this.resolve(value.raw); this.cached = { signature, ...value, config } }
+    if (this.cached?.signature !== signature) {
+      const value = this.read(), config = this.resolve(value.raw)
+      const sourceRoot=path.resolve(process.env.REDTRACE_SOURCE_ROOT||path.resolve(import.meta.dirname,'../../..'))
+      config.runFingerprint = {sourceRoot,configHash:hash(JSON.stringify({raw:value.raw,config}))}
+      this.cached = { signature, ...value, config }
+    }
     return this.cached
   }
   constructor(root: string, filename = path.join(root, '.redtrace/redtrace.yaml')) {

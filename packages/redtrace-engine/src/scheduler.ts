@@ -36,9 +36,9 @@ export class Scheduler {
   private cursor = 0
   private readonly changed = () => this.wake()
   private readonly selectWorker: SelectWorker
-  constructor(store: Store, config: EngineConfig, execute: RunTask, selectWorker: SelectWorker = worker => worker) { this.store = store; this.legion = new LegionStore(store); this.config = config; this.execute = execute; this.selectWorker = selectWorker; this.store.stepLimit = () => this.config.maxSteps }
+  constructor(store: Store, config: EngineConfig, execute: RunTask, selectWorker: SelectWorker = worker => worker) { this.store = store; this.legion = new LegionStore(store); this.config = config; this.store.runFingerprint = config.runFingerprint; this.execute = execute; this.selectWorker = selectWorker; this.store.stepLimit = () => this.config.maxSteps }
   start() { if (!this.closed) return; this.closed = false; this.store.recover(); this.store.changes.on('change', this.changed); this.wake() }
-  update(config: EngineConfig) { this.config = config; this.wake() }
+  update(config: EngineConfig) { this.config = config; this.store.runFingerprint = config.runFingerprint; this.wake() }
   get activeRuns() { return this.store.runsByStatus('running') }
   get commanderRunning() { return this.legion.campaigns().some(c=>c.status==='running') }
   wake() { if (this.closed || this.scheduled) return; this.scheduled = true; queueMicrotask(() => { this.scheduled = false; if (!this.closed) this.dispatch() }) }
@@ -117,7 +117,7 @@ export class Scheduler {
             status = error ? 'unknown' : (this.closed || project.status === 'stopped') && ['execute','plan'].includes(run.activity) ? 'paused' : 'cancelled'
           }
           if (this.store.run(run.id).pendingTools.length) { status = 'unknown'; error = 'Activity stopped with an unconfirmed tool result; verify before retrying' }
-          this.store.finishRun(run.id, status, error)
+          this.store.finishRun(run.id, status, error, abort.signal.aborted ? String(abort.signal.reason) : null)
           const step = this.store.assignment(run) as Step
           if(run.activity==='plan'){if(this.store.project(run.projectId).mode==='benchmark')this.legion.completeBenchmark(run.projectId);return}
           if (step.handoffPending && status==='cancelled' && this.store.project(run.projectId).status==='active') this.resumeHandoff(run.projectId,step)

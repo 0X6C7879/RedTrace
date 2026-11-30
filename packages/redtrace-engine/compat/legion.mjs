@@ -100,11 +100,11 @@ export async function runCommander(ctx, engine, worker, signal, projectId) {
   const residents=periodic?engine.commanderSessions:undefined,route=worker.name+':'+worker.provider+':'+worker.model+':'+(campaign.reasoning??'configured')
   let resident=residents?.get(projectId)
   if(resident&&(resident.sessionId!==campaign.sessionId||resident.route!==route)){await resident.handle.dispose();residents.delete(projectId);resident=undefined}
-  resident??={sessionId:campaign.sessionId,route,pendingCalls:new Set(campaign.pendingTools??[]),accounting:{sessionId:campaign.sessionId,usage:campaign.usage}}
+  const priorAudit=store.db.prepare('SELECT data FROM audit_runs WHERE id=?').get(campaign.sessionId),savedAudit=priorAudit?JSON.parse(priorAudit.data):undefined
+  resident??={sessionId:campaign.sessionId,route,pendingCalls:new Set(campaign.pendingTools??[]),accounting:{sessionId:campaign.sessionId,usage:{inputTokens:savedAudit?.input_tokens??0,outputTokens:savedAudit?.output_tokens??0,cacheReadTokens:savedAudit?.cache_read_tokens??0,cacheWriteTokens:savedAudit?.cache_write_tokens??0}}}
   const cycle={finished:false,failure:undefined,signal};resident.cycle=cycle
   const model=config.providers[worker.provider]?.models.find(m=>m.id===worker.model),pendingCalls=resident.pendingCalls,unread=[]
-  const priorAudit=store.db.prepare('SELECT data FROM audit_runs WHERE id=?').get(campaign.sessionId)
-  const auditMetadata={id:campaign.sessionId,project_id:projectId,graph_id:periodic?null:store.projectGraphs(projectId)[0].id,task_type:role,worker:worker.name,provider:worker.provider,model:worker.model,session_id:campaign.sessionId,phase:'decide',started_at:(priorAudit?JSON.parse(priorAudit.data).started_at:undefined)??new Date().toISOString()}
+  const auditMetadata={id:campaign.sessionId,project_id:projectId,graph_id:periodic?null:store.projectGraphs(projectId)[0].id,task_type:role,worker:worker.name,provider:worker.provider,model:worker.model,session_id:campaign.sessionId,phase:'decide',started_at:savedAudit?.started_at??new Date().toISOString()}
   let handle=resident.handle,mailbox
   const cancel=()=>handle?.agent.cancel({kind:'hook',reason:'Commander cancelled or timed out'})
   try{
@@ -123,9 +123,15 @@ export async function runCommander(ctx, engine, worker, signal, projectId) {
         scoped.on('session/event',(_session,event)=>{
           const data=event.data??{}
           const projected=eventProjection(resident.accounting,event)
-          if(projected.length)store.audit(auditMetadata,projected)
+          const usage=event.type==='assistant/message'&&data.usage!=null
+          if(usage){
+            accumulateUsage(resident.accounting,event)
+            const current=legion.campaign();accumulateUsage(current,event);legion.saveCampaign(current)
+            const tokens=resident.accounting.usage
+            Object.assign(auditMetadata,{input_tokens:tokens.inputTokens,output_tokens:tokens.outputTokens,cache_read_tokens:tokens.cacheReadTokens,cache_write_tokens:tokens.cacheWriteTokens})
+          }
+          if(projected.length||usage)store.audit(auditMetadata,projected)
           if(event.type==='user/message')for(const id of data.source?.redtraceLegionMessages??[])legion.delivery(projectId,'commander',id,'admitted')
-          if(event.type==='assistant/message'&&data.usage){accumulateUsage(resident.accounting,event);legion.saveCampaign({...legion.campaign(),usage:resident.accounting.usage})}
           if(event.type==='tool/call')pendingCalls.add(String(data.callId))
           if(event.type==='tool/result'&&data.message?.source?.callId)pendingCalls.delete(String(data.message.source.callId))
           if(event.type==='tool/call'||event.type==='tool/result')legion.saveCampaign({...legion.campaign(),pendingTools:[...pendingCalls]})
@@ -201,7 +207,7 @@ export async function recoverLegion(ctx,engine,resumeStopped=false,projectId,inc
     if(run.pendingTools.length||run.error!=='Process stopped before run completion'||(!run.stepId&&run.activity!=='plan')||store.project(run.projectId).status!=='active')continue
     const step=store.assignment(run);if(!step?.role)continue
     if(run.activity==='plan'){try{await proveStopped(run.id);run.status='paused';run.endedAt=null;store.saveRun(run);step.status='paused';store.savePlanner(step);recovered.push(run.id)}catch(error){unresolved.push({actor:run.id,reason:String(error)})}continue}
-    try{await proveStopped(run.id);step.failureCount=(step.failureCount??0)+1;run.status='cancelled';store.saveRun(run);step.status='parked';step.predecessorRunId=run.id;step.handoffPending=true;step.handoff=JSON.stringify({source:'confirmed-stopped-native-session',confirmedState:step.handoff??'',taskKey:step.taskKey,goalId:step.goalId,sourceIds:step.sourceIds,factIds:step.factIds});store.saveNode(step);legion.completeHandoff(run.projectId,step.id);recovered.push(run.id)}
+    try{await proveStopped(run.id);step.failureCount=(step.failureCount??0)+1;run.status='cancelled';run.cancelReason='confirmed_stopped_session';store.saveRun(run);step.status='parked';step.predecessorRunId=run.id;step.handoffPending=true;step.handoff=JSON.stringify({source:'confirmed-stopped-native-session',confirmedState:step.handoff??'',taskKey:step.taskKey,goalId:step.goalId,sourceIds:step.sourceIds,factIds:step.factIds});store.saveNode(step);legion.completeHandoff(run.projectId,step.id);recovered.push(run.id)}
     catch(error){unresolved.push({actor:run.id,reason:String(error)})}
   }
   return{recovered,unresolved}
