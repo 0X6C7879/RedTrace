@@ -8,10 +8,6 @@ pub struct NativePlanGuard {
     turn_version: f64,
 }
 #[napi]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "N-API methods keep their scalar JS contract without allocating an argument wrapper"
-)]
 impl NativePlanGuard {
     #[napi(constructor)]
     pub fn new(turn_version: f64) -> Self {
@@ -33,8 +29,6 @@ impl NativePlanGuard {
         &mut self,
         name: String,
         root_call_id: Utf16String,
-        plan_required: bool,
-        plan_ready: bool,
         plan_version: f64,
         bound_version: f64,
         step_json_id: String,
@@ -48,17 +42,6 @@ impl NativePlanGuard {
                 | "submit_fact"
                 | "submit_finding"
         );
-        if plan_required
-            && !plan_ready
-            && !safe
-            && !name.starts_with("legion_")
-            && name != "TodoWrite"
-        {
-            return Some(
-                "执行前由任务 Planner 用 TodoWrite 写实际阶段/验收标准；初始 Goal 占位不算计划。"
-                    .into(),
-            );
-        }
         let version = self
             .roots
             .entry(root_call_id.to_vec())
@@ -84,8 +67,6 @@ mod tests {
                 .check(
                     "bash".into(),
                     root(),
-                    false,
-                    true,
                     1.0,
                     1.0,
                     "\"step\"".into()
@@ -98,8 +79,6 @@ mod tests {
                 .check(
                     "bash".into(),
                     root(),
-                    false,
-                    true,
                     2.0,
                     2.0,
                     "\"step\"".into()
@@ -111,8 +90,6 @@ mod tests {
                 .check(
                     "read_graph".into(),
                     root(),
-                    false,
-                    true,
                     2.0,
                     2.0,
                     "\"step\"".into()
@@ -125,8 +102,6 @@ mod tests {
                 .check(
                     "bash".into(),
                     root(),
-                    false,
-                    true,
                     2.0,
                     2.0,
                     "\"step\"".into()

@@ -30,7 +30,7 @@ export function efficiencyToolAvailable(context: TaskContext, name: string) {
   return !name.startsWith('knowledge_') || !context.featureAvailable || context.featureAvailable('redtrace-knowledge')
 }
 
-export function graphTools(context: TaskContext, finish: () => void): AgentTool[] {
+export function graphTools(context: TaskContext, finish: (error?: string) => void): AgentTool[] {
   const { run, worker, config, signal } = context
   const store = run.graphId ? context.store.forGraph(run.projectId,run.graphId) : context.store.forProject(run.projectId)
   if (!['execute','plan'].includes(run.activity)) throw new HttpError(410, 'Independent Reason execution was replaced by Commander')
@@ -104,13 +104,12 @@ export function graphTools(context: TaskContext, finish: () => void): AgentTool[
         return store.addFact(run.projectId, args.description, { title: args.title, doc, runId: run.id, evidence, creator: worker.name })
       }),
       tool('submit_finding', "仅注册本目标已触发且验证的漏洞，不凭版本/CVE/猜测。title 名称、type 类别、description 摘要，severity/assetIds/factIds 保留。Benchmark 仅存结构化 Finding；General 仅按 Planner 请求在原 Worker Session 写报告，不自动建报告 Agent。新 Finding 经 FGS 增量通知调度者。", Type.Object({ title: Type.String(), description: Type.String(), type: Type.String(), severity: Type.Union(['critical','high','medium','low'].map(v => Type.Literal(v))), assetIds: Type.Array(Type.String()), factIds: refs }), args => store.addFinding(run.projectId, { ...args, creator: worker.name, runId: run.id })),
-      tool('finish_step', (step && 'bootstrap' in step && step.bootstrap)
-        ? '发布确证 Fact 后才结束 Soldier 初始 Mission；Goal 由任务 Planner 验收。'
-        : '先提交至少一条有真实证据的 Fact，再汇总结果/实测失败/阻塞并 finish_step；纯文本汇总不能完成 Step。', Type.Object({ summary: Type.String() }), args => {
+    )
+    if (!planning) tools.push(
+      tool('finish_step', '结束所分配的 Step：默认 succeeded，须有真实 Fact；模型/API/工具故障且无目标证据时传 status=failed，summary 保留故障原因，不伪造 Fact。Goal 由 Planner 验收。', Type.Object({ summary: Type.String({minLength:1}), status: Type.Optional(Type.Union([Type.Literal('succeeded'),Type.Literal('failed')])) }), args => {
           const current = store.node<Step>(run.projectId, run.stepId!, 'step')
-          if(store.project(run.projectId).mode==='benchmark'&&current.role==='soldier'&&taskTodoOwner(current,store)&&store.node<Goal>(run.projectId,current.goalId,'goal').status==='open')throw new HttpError(409,'Task Goal is still open: continue your TodoList, accept from verified Facts, or explicitly stop with legion_task_stop. finish_step cannot silently retire the task Planner.')
-          if (!current.factIds.length) throw new Error('Legion Worker must submit at least one Fact before finishing')
-          store.runEvent(run.id, 'step.summary', json(args)); finish(); return { saved: true }
+          if (args.status !== 'failed' && !current.factIds.length) throw new Error('Legion Worker must submit at least one Fact before finishing')
+          store.runEvent(run.id, 'step.summary', json(args)); finish(args.status === 'failed' ? args.summary : undefined); return { saved: true, status: args.status ?? 'succeeded' }
         }, true),
     )
   }

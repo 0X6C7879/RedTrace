@@ -36,14 +36,15 @@ Common installation paths:
 
 ## Workflow
 
-1. For localhost work, detect running servers before writing a URL:
+1. Use a supplied target URL directly. For localhost work without a target URL,
+   detect running servers:
 
    ```bash
    node -e "require('$SKILL_DIR/lib/helpers').detectDevServers().then(s => console.log(JSON.stringify(s)))"
    ```
 
-   Use the only result automatically. Ask which URL to use when there are
-   multiple results. Ask for a URL or offer to start a server when none exist.
+   Use the sole result. Ask which URL only if discovery returns multiple results;
+   if none, ask for a URL or offer to start a server.
 2. Write reusable scripts to `$TMP_DIR/playwright-test-*.js` unless the user
    asks to save them in the project. Use `PW_SCRIPT_DIR` to preserve scripts.
 3. Use `headless: true` by default for unattended Workers and containers.

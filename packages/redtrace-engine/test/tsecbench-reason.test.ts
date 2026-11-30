@@ -66,6 +66,37 @@ for bypass in ({'NO_PROXY': 'localhost', 'no_proxy': 'localhost'}, {}):
   }
 })
 
+test('TSecBench VPN healthcheck bypasses the public proxy without clearing API proxy settings', () => {
+  const script = path.resolve(import.meta.dirname, '../../../skills/tsecbench-api/scripts/tsecbench.py')
+  execFileSync('python3', ['-c', `
+import argparse, contextlib, importlib.util, io, os, sys, urllib.request
+spec = importlib.util.spec_from_file_location('tsecbench', sys.argv[1])
+cli = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cli)
+proxies = {key: 'http://127.0.0.1:1' for key in ('HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy')}
+os.environ.update(proxies)
+class Client:
+    def __enter__(self): return self
+    def __exit__(self, *args): pass
+    def check_vpn(self):
+        return {'status': 'ok'}
+class SDK:
+    @staticmethod
+    def TSecBenchmark(**kwargs):
+        assert urllib.request.proxy_bypass_environment('10.0.100.58')
+        assert urllib.request.proxy_bypass_environment('localhost') == bool(bypass)
+        assert not urllib.request.proxy_bypass_environment('tsecbench.zc.tencent.com')
+        assert all(os.environ[key] == value for key, value in proxies.items())
+        return Client()
+cli.load_sdk = lambda: SDK
+for bypass in ({}, {'NO_PROXY': 'localhost'}, {'no_proxy': 'localhost'}, {'NO_PROXY': 'ignored.invalid', 'no_proxy': 'localhost'}):
+    for key in ('NO_PROXY', 'no_proxy'): os.environ.pop(key, None)
+    os.environ.update(bypass)
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert cli.command_vpn(argparse.Namespace(base_url='https://fixture.invalid', token='fixture')) == 0
+`, script], { env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } })
+})
+
 test('TSecBench uses Python from inherited PATH', async () => {
   const python = execFileSync('python3', ['-c', 'import sys;print(sys.executable)'], { encoding: 'utf8' }).trim()
   const root = mkdtempSync(path.join(os.tmpdir(), 'tsecbench-python-'))

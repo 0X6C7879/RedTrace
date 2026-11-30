@@ -109,6 +109,10 @@ def command_config(args: argparse.Namespace) -> int:
 
 
 def command_vpn(args: argparse.Namespace) -> int:
+    # The VPN-only healthcheck must not be sent to the inherited public proxy.
+    bypass = ",".join(filter(None, (os.environ.get("no_proxy", os.environ.get("NO_PROXY", "")), "10.0.100.58")))
+    for name in ("NO_PROXY", "no_proxy"):
+        os.environ[name] = bypass
     _, client = client_context(args)
     with client:
         result = client.check_vpn()

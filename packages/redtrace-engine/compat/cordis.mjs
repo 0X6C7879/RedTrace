@@ -221,8 +221,9 @@ export async function apply(ctx, options) {
     const cwd = run.workspaceRoot ?? path.join(config.workspaceRoot, run.projectId); await mkdir(cwd, { recursive: true })
     let finished = false, concludeOnly = false, handle, legionMailbox
     let refreshLiveTools = () => {}
-    const finishActivity = () => {
+    const finishActivity = error => {
       finished = true
+      if (error) task.failure = new Error(error)
       if (handle) {
         const pending = pendingGraphNotice(handle.agent)
         if (pending) handle.agent.inbox.remove(pending.message.id)
@@ -342,14 +343,16 @@ export async function apply(ctx, options) {
       steer(run.projectId)
       const limits = activityLimits(config, step,store.project(run.projectId).mode)
       await wait(limits.timeout)
-      if(task.failure&&!signal.aborted)throw task.failure
-      if (!finished && !signal.aborted) {
+      if (!finished && !task.failure && !signal.aborted) {
         concludeOnly = true
         prompt(rewriteToolNames(planning ? '结束本轮规划：检查新 Fact、Worker Trace 和 Output，保持未获证据的 Todo 未完成，保存 STATE 并调用 legion_plan_done；不要等待 Worker，不要伪造 Fact。' : reporting ? '已进入超时收尾。只根据已读取的真实证据完成本漏洞报告，缺失内容明确标注未提供或未验证，调用 update_finding_report 保存；不得重新探测或伪造证据。' : run.activity === 'execute'
-          ? '已进入超时收尾，必须调用 submit_fact 提交至少一条已有证据支持的汇总结论，再调用 finish_step。题目未解决时保留容器；没有成功成果时只提交有真实测试证据的否定结论，明确对象、方法、范围和观察结果；API、工具或执行故障不是攻击失败，没有证据时不得伪造 Fact，由系统按执行故障结算。'
+          ? taskTodoOwner(step,store)
+            ? '已进入超时收尾：保存已有确证和 STATE；任务 Goal 已获证明时调用 legion_accept，否则用 legion_task_stop 如实记录未完成原因。题目未解决时保留容器，不伪造 Fact 或宣称成功。'
+            : '已进入超时收尾：成功完成 Step 时提交已有真实证据支持的 Fact，再调用 finish_step；API、工具或执行故障且没有目标证据时，用 finish_step({status:"failed",summary:真实故障原因}) 结束，不伪造 Fact。题目未解决时保留容器。'
           : '仅处理已交付证据、保存 STATE 并结束本轮，不再执行外部操作。'))
         await wait(limits.concludeTimeout)
       }
+      if(task.failure&&!signal.aborted)throw task.failure
       if (!finished && !signal.aborted) { const current=store.run(run.id);current.failureCode=concludeOnly?'TIMEOUT':'PROCESS_EXIT';store.saveRun(current);throw new Error(concludeOnly ? 'Activity ended without a structured completion' : 'Agent execution failed') }
     } finally {
       signal.removeEventListener('abort', cancel); legionMailbox?.()

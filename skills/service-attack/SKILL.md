@@ -9,7 +9,7 @@ description: "直连网络服务攻击链。用于已经识别/枚举的非专�
 >
 > 本模块是**利用模块**，不是 Recon 的第二遍。目标是 credential、server-side execution、**shell**、host/device control。高影响/破坏性原语不删除，标 Impact 和恢复，由操作者决定是否执行——不要畏手畏脚改成只读验证。
 
-工具安装参阅 `../shared/tools.md`。CVE 有精确版本才 `../shared/cve-enrichment.md`。禁止开局把下面配方全读：先看端口/协议，再 Read **一份**（§3–5）。设备固件门控：走到 CVE 时才 `references/vulnerability-intelligence.md`。
+按端口/协议只读当前链路需要的配方（§3–5），不在开局全读。仅走 CVE 路线且缺少适用性证据时，按需读 `references/vulnerability-intelligence.md`。
 
 ---
 
@@ -18,7 +18,7 @@ description: "直连网络服务攻击链。用于已经识别/枚举的非专�
 读取当前 Step 契约、引用的 Fact 与已有证据文件，只按已验证通道和凭据继续；按当前链路只加载必要 reference。
 监听、权限或认证失败时核对反馈与前置条件，尝试授权范围内的有效替代路径；不等待操作者选择模块，也不伪造成功。
 将关键命令、输出和可复用进展保存到工作目录证据文件；关键突破及时 `fgs_publish (action=fact)`。当前目标仍有可执行路径时自动继续，跨题调度交给 Commander，同题协作交给 General。
-Step 结束前必须提交至少一条有真实证据的汇总 Fact；无突破则汇总已验证失败、限制和阻塞，再调用 `finish_step({summary})`。可交付成果通过 `fgs_publish (action=finding)` 引用 Fact。
+收尾遵循当前 Mission 和可见工具。可交付成果用 `fgs_publish (action=finding)` 引用 Fact。
 
 ---
 ## 0. 工作方式
@@ -35,17 +35,7 @@ Current evidence
 → restore / cleanup when state was changed
 ```
 
-**禁止从产品名直接跳到 exploit。** 必须先验证：
-
-```text
-version / firmware
-platform/OS/architecture
-current identity
-current privilege
-feature/module/config
-network reachability
-public PoC/tool compatibility when CVE-dependent
-```
+复用 Fact 中的版本、身份/权限、配置与连通性，只补当前原语缺失前提。仅走 CVE 时补版本/平台与 PoC 兼容证据，不能凭产品名判定适用。
 
 ### Impact 标签
 
@@ -64,16 +54,7 @@ DESTRUCTIVE 格式化、擦除、恢复出厂、断电、批量业务破坏等
 
 ## 0.4 自动漏洞库 / CVE Candidate Enrichment
 
-从 `/recon` 接到 `product/version/firmware/CPE` 后，真正 exploit 前再按 `../shared/cve-enrichment.md` 做一次：
-
-```text
-exact version/firmware
-→ cvemap/vulnx
-→ KEV/EPSS
-→ PoC/Nuclei
-→ vendor fixed-version gate
-→ protocol/feature/auth prerequisite
-```
+仅 CVE 路线缺适用性/兼容证据时，按 `references/vulnerability-intelligence.md` 查询厂商版本范围和 PoC 前提；KEV/EPSS 只用于候选排序。已有证据复用，认证/配置/协议利用不必查库。
 
 ```bash
 cvemap -p '<product>' -s critical,high -f age,kev,epss,poc,template

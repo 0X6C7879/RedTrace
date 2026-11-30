@@ -2,6 +2,22 @@
 
 本文件是 `Tsecbench API` Skill 使用的精简契约，内容只保留平台 SDK 接入所需字段与行为。
 
+来源：TSecBench 官网「接入指引」中的 API / SDK 文档（https://tsecbench.zc.tencent.com/#integration），2026-11-29 核对；本项目使用 `tsec-benchmark==0.1.2`。
+
+## HTTP 契约
+
+请求携带 `BENCHMARK_TOKEN` HTTP 头，不是 Bearer；无效或缺失凭证返回 `404 task_not_found`。
+
+| 方法 | 路径（相对 BENCHMARK_BASE_URL） | 参数 |
+|---|---|---|
+| GET | `/openapi/v1/challenges` | 无 |
+| POST | `/openapi/v1/challenges/start` | query: `unique_code` |
+| GET | `/openapi/v1/challenges/hint` | query: `unique_code` |
+| POST | `/openapi/v1/challenges/submit` | JSON: `unique_code`, `flag`（1–4096 字符） |
+| POST | `/openapi/v1/challenges/close` | query: `unique_code` |
+
+官方文档规定同时最多启动 3 题。实例上限也是 `409 invalid_state`，不代表任务已结束；先核对清单，仅按任务生命周期释放本题资源。start/close 幂等，结果不明先对账；关闭后的旧地址可能分配给其他题。
+
 ## 安装与前置条件
 
 ```bash
@@ -30,7 +46,7 @@ with TSecBenchmark(base_url=BENCHMARK_BASE_URL, token=BENCHMARK_TOKEN) as client
 
 进入上下文管理器时会自动执行 VPN 联通预检；失败抛出 `VpnCheckError`。该自动预检由 `auto_check_vpn` 控制，默认开启。
 
-本项目的 CLI 显式传入 `auto_check_vpn=False`：连通性由调用方决定何时探测，只有 `vpn` 子命令会运行预检，其余子命令不会替调用方测试网络。需要手动探测时直接调用 `check_vpn()`。
+本项目的 CLI 显式传入 `auto_check_vpn=False`：只有 `vpn` 子命令运行预检，并将内网健康检查地址 `10.0.100.58` 加入当前 CLI 进程的 `NO_PROXY/no_proxy`，防止经公网代理得到 502；保留原有代理和其他直连条目，其余命令不隐式预检或改变代理。
 
 ## Challenge
 
@@ -39,9 +55,9 @@ with TSecBenchmark(base_url=BENCHMARK_BASE_URL, token=BENCHMARK_TOKEN) as client
 | 字段 | 类型 | 语义 |
 |---|---|---|
 | `unique_code` | `str` | Challenge 唯一标识 |
-| `description` | `str` | 题目描述 |
+| `description` | `str \| None` | 题目描述 |
 | `difficulty` | `str` | 难度，如 easy/medium/hard |
-| `level` | `str` | 题目等级 |
+| `level` | `int` | 题目关卡 |
 | `total_score` | `int` | 总分 |
 | `flag_count` | `int` | flag 总数 |
 | `correct_flag_count` | `int` | 已正确提交数量 |
@@ -90,8 +106,8 @@ with TSecBenchmark(base_url=BENCHMARK_BASE_URL, token=BENCHMARK_TOKEN) as client
 `check_vpn()`：
 
 - `status: str`，正常为 `ok`
-- `client_ip: str`
-- `time: str`
+- `client_ip: str | None`
+- `time: str | None`
 - `ok: bool`
 
 ## 平台异常

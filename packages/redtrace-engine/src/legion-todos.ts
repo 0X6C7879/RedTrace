@@ -57,11 +57,3 @@ export function taskTodoPlanner(step: TaskAssignment, store: Store): TaskAssignm
 export function taskTodoOwner(step: TaskAssignment, store: Store): boolean {
   return taskTodoPlanner(step, store)?.id === step.id
 }
-
-
-/** The lifecycle's one-line Goal placeholder is not an authored attack plan. */
-export function taskPlanReady(step: Step, store: Store): boolean {
-  const todos=new CommanderTodos(store,step.projectId).list(step.graphId!)
-  const goal=store.node<import('./types.ts').Goal>(step.projectId,store.projectGraph(step.projectId,step.graphId!).goalId,'goal')
-  return todos.length>0 && !(todos.length===1&&todos[0].content===goal.description&&!todos[0].acceptance)
-}
