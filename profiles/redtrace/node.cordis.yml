@@ -1,5 +1,5 @@
 # Existing Cordis services, hosted by the Node FGS engine.
-- id: web-server
+- id: webserver
   name: '../../vendor/deepseek-harness/packages/host/webserver/lib/index.js'
   config:
     host: !!js process.env.REDTRACE_DSH_WEB_HOST ?? '127.0.0.1'

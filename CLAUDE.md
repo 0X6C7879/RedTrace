@@ -1,7 +1,5 @@
 # CLAUDE.md
 
-@/Users/L/.codex/gpt-6.1-sol-v1-rc2.md
-
 @AGENTS.md
 
 ## RedTrace 项目约定

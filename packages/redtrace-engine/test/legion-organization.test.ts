@@ -24,8 +24,13 @@ test('historical classification is an observation, never a task admission gate',
  assert.equal(l.tactics(p.id)[0].classification.difficulty,'hard')
 })
 
-test('submission and ended budget phases do not spawn new Missions',t=>{
- const{legion,project}=fixture(t);legion.setDeadline(Date.now()+3600000);assert.equal(legion.budget().phase,'campaign');assert.equal(legion.budget(Date.now()+50*60000).phase,'submission');const c=legion.campaign();legion.saveCampaign({...c,deadline:Date.now()+1000});assert.throws(()=>spawnTask(legion,project.id,{role:'soldier',taskKey:'a',description:'late',sourceIds:['origin']}),/submission-only/);assert.equal(legion.budget(Date.now()+2000).phase,'ended')
+for(const mode of ['general','benchmark'] as const)test(`${mode} permits new Missions with ten minutes left and rejects them after the deadline`,t=>{
+ const{store}=fixture(t),project=store.createProject({mode,title:'budget',origin:'fixture',goal:'verify'}).project,legion=new LegionStore(store,project.id)
+ if(mode==='benchmark')store.createGraph(project.id,{taskKey:'a',title:'a',origin:'fixture',goal:'verify'})
+ legion.setDeadline(Date.now()+10*60000);assert.equal(legion.budget().phase,'submission')
+ assert.equal(spawnTask(legion,project.id,{role:'soldier',taskKey:'a',description:'still useful',sourceIds:['origin']}).role,'soldier')
+ legion.saveCampaign({...legion.campaign(),deadline:Date.now()-1});assert.equal(legion.budget().phase,'ended')
+ assert.throws(()=>spawnTask(legion,project.id,{role:'soldier',taskKey:'a',description:'late',sourceIds:['origin']}),/Campaign has ended/)
 })
 test('instance close rejects live, pending and unknown task execution, then uses the actual SDK process',async t=>{
  const{root,store,legion,project}=fixture(t),dir=path.join(root,'skills/tsecbench-api/scripts');mkdirSync(dir,{recursive:true});writeFileSync(path.join(dir,'tsecbench.py'),"import sys,json\na=sys.argv[1];c=sys.argv[2] if len(sys.argv)>2 else '';print(json.dumps({'ok':True,a:({'unique_code':c,'container_addr':['127.0.0.1:9090']} if a=='start' else {'unique_code':c,'closed':True})}))\n")

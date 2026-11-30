@@ -7,7 +7,7 @@ import {LegionStore,executionTime} from '../src/legion-store.ts'
 import {tokenUsage} from '../src/token-usage.ts'
 import {createPlanGuard} from '../src/plan-guard.ts'
 import {graphTools} from '../src/runner.ts'
-import type {EngineConfig,Run} from '../src/types.ts'
+import type {EngineConfig,Run,Step} from '../src/types.ts'
 
 function fixture(t:any){const store=new Store(':memory:'),p=store.createProject({mode:'benchmark',title:'fixture',origin:'local',goal:'proof'}).project,g=store.createGraph(p.id,{taskKey:'A',title:'A',origin:'local',goal:'proof A'});t.after(()=>store.close());const scoped=store.forGraph(p.id,g.id),step=scoped.addStep(p.id,{role:'soldier',taskKey:'A',description:'solve A',sourceIds:[g.originId]}),worker={name:'fixture',backend:'mock' as const},run=store.claim(p.id,'execute',worker,step.id);return{store,p,g,scoped,step,worker,run}}
 
@@ -28,23 +28,46 @@ test('coordinator campaign usage replaces its duplicate audit subtotal; task rol
  assert.equal(global.total,335);assert.equal(global.breakdown.commander.total,112);assert.equal(task.total,223);assert.equal(task.breakdown.soldier.cacheRead,200);assert.equal(task.breakdown.commander.total,0)
 })
 
-test('Soldier can author a durable plan, but initialized Goal alone cannot authorize attack execution',t=>{
+test('FGS planner owns Todos without gating tools; Step revisions and stopped activities still block execution',t=>{
  const f=fixture(t),guard=createPlanGuard(f.store,f.run.id);guard.beginTurn()
- assert.match(guard.check({name:'bash',rootCallId:'before'})!,/TodoWrite/)
- assert.equal(guard.check({name:'TodoWrite',rootCallId:'plan'}),undefined)
- f.store.db.prepare('UPDATE commander_todos SET data=? WHERE graph_id=?').run(JSON.stringify([{content:'proof A',status:'completed'}]),f.g.id)
- assert.match(guard.check({name:'bash',rootCallId:'legacy-placeholder'})!,/TodoWrite/)
- new LegionStore(f.store,f.p.id).planningTodos(f.p.id).replace(f.g.id,[{content:'inspect entry',status:'in_progress',acceptance:'retained service response'},{content:'verify objective',status:'pending'}])
- assert.equal(guard.check({name:'bash',rootCallId:'after'}),undefined)
+ for(const name of ['skill','bash'])assert.equal(guard.check({name,rootCallId:'placeholder-'+name}),undefined)
+ new LegionStore(f.store,f.p.id).planningTodos(f.p.id).replace(f.g.id,[])
+ for(const name of ['skill','bash'])assert.equal(guard.check({name,rootCallId:'empty-'+name}),undefined)
+ const step=f.scoped.node<Step>(f.p.id,f.step.id);step.planVersion=(step.planVersion??1)+1;f.scoped.saveNode(step)
+ for(const name of ['skill','bash'])assert.match(guard.check({name,rootCallId:'stale-'+name})!,/Plan changed/)
+ const run=f.store.run(f.run.id);run.boundStepVersion=step.planVersion;f.store.saveRun(run);guard.beginTurn()
+ for(const name of ['skill','bash'])assert.equal(guard.check({name,rootCallId:'synced-'+name}),undefined)
+ f.store.finishRun(f.run.id,'cancelled')
+ assert.equal(guard.check({name:'skill',rootCallId:'stopped'}),'Activity has stopped')
 })
 
-test('unfinished autonomous Soldier cannot silently retire as a completed Step; explicit task exhaustion remains possible',async t=>{
+test('autonomous Soldier uses task acceptance or stop without an Executor completion tool',async t=>{
  const f=fixture(t);f.scoped.addFact(f.p.id,'partial verified result',{runId:f.run.id,evidence:[{description:'local fixture'}]})
  const tools=graphTools({store:f.scoped,run:f.run,worker:f.worker as any,config:{maxSteps:null,workspaceRoot:'/tmp'} as EngineConfig,signal:new AbortController().signal},()=>{})
- await assert.rejects(tools.find(t=>t.name==='finish_step')!.execute('finish',{summary:'partial task only'}),/Task Goal is still open/)
+ assert(!tools.some(t=>t.name==='finish_step'))
+ assert(tools.some(t=>t.name==='legion_accept'))
  assert.equal(f.store.run(f.run.id).status,'running')
  await tools.find(t=>t.name==='legion_task_stop')!.execute('stop',{reason:'tested directions exhausted',state:'partial proof retained'})
  assert.equal(f.scoped.node<any>(f.p.id,f.g.goalId).status,'cancelled')
+})
+
+test('Executor can report a known failure without a Fact while successful completion still requires evidence',async t=>{
+ const store=new Store(':memory:');t.after(()=>store.close())
+ const project=store.createProject({title:'failure fixture',origin:'local',goal:'proof'}).project
+ const step=store.addStep(project.id,{description:'assigned Step',sourceIds:['origin']})
+ const worker={name:'fixture',backend:'mock' as const},run=store.claim(project.id,'execute',worker,step.id)
+ const completion:{called:boolean;error?:string}={called:false}
+ const tools=graphTools({store,run,worker:worker as any,config:{maxSteps:null,workspaceRoot:'/tmp'} as EngineConfig,signal:new AbortController().signal},error=>{completion.called=true;completion.error=error})
+ const finish=tools.find(t=>t.name==='finish_step')!
+ await assert.rejects(finish.execute('unproven',{summary:'no evidence'}),/at least one Fact/)
+ assert.equal(completion.called,false)
+ const reason='Platform API unavailable; no target observations'
+ const result=await finish.execute('failed',{status:'failed',summary:reason})
+ assert.equal(result.terminate,true);assert.deepEqual(completion,{called:true,error:reason})
+ const ended=store.finishRun(run.id,'failed',completion.error)
+ assert.equal(ended.status,'failed');assert.equal(ended.error,reason)
+ assert.equal(store.node<Step>(project.id,step.id).status,'blocked')
+ assert.equal(store.node<Step>(project.id,step.id).factIds.length,0)
 })
 
 test('conversation token rows reflect selected task roles and cannot leak Commander or another task',()=>{

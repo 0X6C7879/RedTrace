@@ -289,7 +289,7 @@ export class LegionStore {
     if (String(mission.role) === 'scout') throw new HttpError(422, 'Scout is retired')
     return this.store.transaction(() => {
       this.active(projectId)
-      if (['submission','ended'].includes(this.budget(Date.now(),projectId).phase)) throw new HttpError(409, 'Campaign is in submission-only or ended phase; no new Missions')
+      if (this.budget(Date.now(),projectId).phase === 'ended') throw new HttpError(409, 'Campaign has ended; no new Missions')
       if (this.store.project(projectId).mode === 'general') {
         if (mission.role !== 'soldier' || mission.parentRunId || mission.escalationReason) throw new HttpError(422, 'General mode uses General-assigned Soldier or custom Executor Steps')
       }

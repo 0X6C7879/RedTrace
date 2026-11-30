@@ -3,7 +3,8 @@ import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, copyFileSync, syml
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
+import { createServer } from 'node:net'
 import { runInNewContext } from 'node:vm'
 import { pathToFileURL } from 'node:url'
 import { parse } from 'yaml'
@@ -29,6 +30,36 @@ test('platform launchers use the native DSH host without Python', () => {
   const cordis = readFileSync(path.join(root, 'packages/redtrace-engine/compat/cordis.mjs'), 'utf8')
   assert.match(cordis, /database: options\.database/)
   assert.match(cordis, /sessionRoot: path\.join\(managed, 'sessions'\)/)
+})
+
+test('native launcher fails on an occupied port without reporting ready', { timeout: 30_000 }, async t => {
+  const root = path.resolve(import.meta.dirname, '../../..'), work = mkdtempSync(path.join(os.tmpdir(), 'redtrace-port-'))
+  const server = createServer()
+  let child: ReturnType<typeof spawn> | undefined, closed: Promise<void> | undefined
+  t.after(async () => {
+    if (child?.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+    await closed
+    if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()))
+    rmSync(work, { recursive: true, force: true })
+  })
+  await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve) })
+  const address = server.address(); assert.ok(address && typeof address === 'object')
+  child = spawn(process.execPath, [path.join(root, 'scripts/run-redtrace-node.mjs'), '--root', work, '--host', '127.0.0.1', '--port', String(address.port), '--mock'], {
+    cwd: work, env: { ...process.env, REDTRACE_SOURCE_ROOT: root, REDTRACE_DSH_ROOT: root, REDTRACE_DATA_ROOT: path.join(work, '.redtrace') },
+    signal: t.signal, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let stdout = '', stderr = '', code: number | null = null, signal: NodeJS.Signals | null = null, error: Error | undefined
+  child.stdout!.on('data', chunk => { stdout += chunk; if (stdout.includes('RedTrace ready at')) child!.kill('SIGKILL') })
+  child.stderr!.on('data', chunk => { stderr += chunk })
+  child.once('error', reason => { error = reason })
+  closed = new Promise(resolve => child!.once('close', (exitCode, exitSignal) => { code = exitCode; signal = exitSignal; resolve() }))
+  await closed
+  assert.ifError(error)
+  assert.match(stdout + stderr, /EADDRINUSE/)
+  assert.doesNotMatch(stdout + stderr, /RedTrace ready at/)
+  assert.equal(signal, null, stderr)
+  assert.notEqual(code, null)
+  assert.notEqual(code, 0, stderr)
 })
 
 test('launcher keeps native build, host and session code in the selected runtime with separate source assets', t => {

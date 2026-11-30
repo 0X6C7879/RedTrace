@@ -115,7 +115,7 @@ export interface PluginView {
 
 const KERNEL: readonly KernelEntry[] = [
   {
-    id: 'web-server', label: 'Web Server', description: 'HTTP 服务与 API 反代入口',
+    id: 'webserver', label: 'Web Server', description: 'HTTP 服务与 API 反代入口',
     intro: '内置 HTTP 服务,托管 Web UI 的静态资源,并把未匹配的请求反代给后端 API。插件管理接口也注册在这台服务上。',
   },
   {
