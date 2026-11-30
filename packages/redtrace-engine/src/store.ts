@@ -4,16 +4,18 @@ import { TOOL_DOMAINS } from '../../redtrace-dsh/src/tool-domains.ts'
 import { parseExitStatus } from '../../../vendor/deepseek-harness/packages/shell/shell/src/render.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { CommanderTodos, taskTodoPlanner } from './legion-todos.ts'
-import { mkdirSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync } from 'node:fs'
 import path from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { CONTEXT_FACT_SQL, factTitle, nodeContent } from './graph-content.ts'
 import { activeEvidence, HttpError, integer, now, requiredText, isScopeId } from './types.ts'
-import type { Activity, Evidence, Fact, Finding, Goal, Graph, GraphEvent, GraphNode, Input, Json, LegionAssignment, Project, ProjectGraph, Run, Step, Worker, GraphPlanner, TaskAssignment } from './types.ts'
+import type { Activity, Evidence, Fact, Finding, Goal, Graph, GraphEvent, GraphNode, Input, Json, LegionAssignment, Project, ProjectGraph, Run, Step, Worker, GraphPlanner, TaskAssignment, EngineConfig } from './types.ts'
 import { conversationAuditEvents } from './audit-projection.ts'
 
 export const ACTIVE_NODE_SQL = "COALESCE(json_extract(data,'$.deleted'),0)=0"
+export const STATE_EVENT_SQL = "type NOT IN ('run.fingerprint','run.completed','step.completed','task.started','task.completed')"
 const toolAliases=new Map<string,[string,string]>([...Object.entries(TOOL_DOMAINS).flatMap(([name,actions])=>Object.entries(actions).map(([action,original])=>[original,[name,action]] as [string,[string,string]])),['http_batch',['http_session','batch']],['http_replay',['http_session','replay']]])
 // Native calls retain arguments as JSON text; older callers supply an object.
 const auditArguments = (alias: string) => `(CASE WHEN json_valid(json_extract(${alias}.data,'$.arguments')) THEN json_extract(${alias}.data,'$.arguments') END)`
@@ -24,10 +26,10 @@ function commandOutcome(content: unknown, background: unknown) {
 export interface StepUpdate { description?: string; sourceIds?: string[]; goalId?: string; priority?: number; status?: 'cancelled' | 'pending'; executionProfile?: Step['executionProfile']; expectedVersion?: number; mode?: 'amend' | 'replace' }
 
 // Graph events carry delivery metadata, never a second copy of graph state.
-function graphEventPayload(payload: unknown): Record<string, Json> {
+function graphEventPayload(payload: unknown, observation = false): Record<string, Json> {
   if (!payload || typeof payload !== 'object') return {}
   const values = payload as Record<string, unknown>, result: Record<string, Json> = {}
-  for (const key of ['runId', 'targetId', 'reason', 'mode', 'graphId', 'goalId', 'factSeq', 'endedSeq', 'evidenceSeq', 'hintSeq', 'criticalSeq', 'baseRevision', 'retryAfter', 'version', 'planVersion', 'taskKey', 'difficulty', 'messageId', 'type', 'sender', 'receiver']) {
+  for (const key of ['runId', 'targetId', 'reason', 'mode', 'graphId', 'goalId', 'factSeq', 'endedSeq', 'evidenceSeq', 'hintSeq', 'criticalSeq', 'baseRevision', 'retryAfter', 'version', 'planVersion', 'taskKey', 'difficulty', 'messageId', 'type', 'sender', 'receiver', ...(observation ? ['projectId', 'stepId', 'commit', 'dirty', 'treeHash', 'skillsHash', 'configHash', 'profileHash', 'recordedAt', 'status', 'failureCode', 'cancelReason', 'timedOut', 'endedAt', 'accepted', 'observedAt'] : [])]) {
     const value = values[key]
     if (value === null || ['string', 'number', 'boolean'].includes(typeof value)) result[key] = value as Json
   }
@@ -38,6 +40,7 @@ export class Store {
   readonly db: DatabaseSync
   readonly changes = new EventEmitter()
   stepLimit: () => number | null = () => null
+  runFingerprint?: EngineConfig['runFingerprint']
   readonly projectScope?: string
   readonly graphScope?: string
   forProject(projectId: string): Store {
@@ -388,7 +391,7 @@ export class Store {
     const node = this.nodeWithArchivedProducer(projectId, id)
     return { ...nodeContent(node, detail), ...(node.kind === 'finding' ? { facts: node.factIds.map(id => nodeContent(this.node<Fact>(projectId, id, 'fact'), detail)) } : {}) }
   }
-  saveNode(node: GraphNode) {
+  saveNode(node: GraphNode, cancelReason: string | null = null) {
     if (node.kind === 'fact') node.title ??= factTitle(node.description)
     if(this.graphScope){
       const resolve=(id:string)=>id==='origin'?this.originId(node.projectId):id==='goal'?this.rootGoalId(node.projectId):id
@@ -416,6 +419,10 @@ export class Store {
     node.version = prior ? (previous!.version ?? 1) + 1 : 1
     this.db.prepare('INSERT INTO nodes(project_id,id,kind,data,graph_id) VALUES (?,?,?,?,?) ON CONFLICT(project_id,id) DO UPDATE SET data=excluded.data')
       .run(node.projectId, node.id, node.kind, JSON.stringify(node), node.graphId ?? null)
+    if (node.kind === 'step' && previous?.kind === 'step' && previous.status !== node.status && (['done','cancelled'].includes(node.status) || node.status === 'blocked' && node.endedAt !== null)) {
+      const run = this.latestRun(node.projectId,node.id)
+      this.event(node.projectId,'step.completed',node,{stepId:node.id,runId:run?.id??null,status:node.status,failureCode:run?.failureCode??null,cancelReason:cancelReason??run?.cancelReason??null,timedOut:run?.timedOut??run?.failureCode==='TIMEOUT',endedAt:node.endedAt??now()})
+    }
   }
   graph(id: string): Graph {
     const project = this.project(id)
@@ -425,6 +432,13 @@ export class Store {
       hints: all.filter((n): n is Input => n.kind === 'hint' && !n.deleted), observations: all.filter((n): n is Input => n.kind === 'observation' && !n.deleted) }
   }
   event(id: string, type: string, node: GraphNode | null, payload: unknown) {
+    // Observations do not advance graph state or wake the scheduler/Agent inbox.
+    if (['run.fingerprint','run.completed','step.completed','task.started','task.completed'].includes(type)) {
+      const data=graphEventPayload(payload,true),graphId=node?.graphId??data.graphId??this.graphScope??null
+      const revision=typeof graphId==='string'?this.projectGraph(id,graphId).revision:this.project(id).revision
+      this.db.prepare('INSERT INTO events(project_id,revision,type,node_id,data,created_at,graph_id) VALUES (?,?,?,?,?,?,?)').run(id,revision,type,node?.id??null,JSON.stringify(data),now(),graphId as string|null)
+      return
+    }
     const planning = ['project.created', 'fact.added', 'execute.succeeded', 'execute.failed', 'project.active', 'project.reopened'].includes(type)
     const p = this.project(id); p.revision++; if (planning) p.planningRevision++
     if (type === 'fact.added') p.factSeq++
@@ -448,11 +462,12 @@ export class Store {
     this.pending.add(id)
     if (node?.kind === 'step') this.pendingSteps.add(`step:${id}:${node.id}`)
   }
-  events(projectId: string, after = 0, limit = 500, stepId?: string): GraphEvent[] {
+  events(projectId: string, after = 0, limit = 500, stepId?: string, excludeObservations = false): GraphEvent[] {
     this.project(projectId)
+    const stateFilter=excludeObservations?' AND '+STATE_EVENT_SQL:''
     const rows = stepId === undefined
-      ? this.db.prepare('SELECT * FROM events WHERE project_id=? AND id>?'+this.graphFilter()+' ORDER BY id LIMIT ?').all(projectId, after, limit)
-      : this.db.prepare('SELECT * FROM events WHERE project_id=? AND node_id=? AND id>?'+this.graphFilter()+' ORDER BY id LIMIT ?').all(projectId, stepId, after, limit)
+      ? this.db.prepare('SELECT * FROM events WHERE project_id=? AND id>?'+this.graphFilter()+stateFilter+' ORDER BY id LIMIT ?').all(projectId, after, limit)
+      : this.db.prepare('SELECT * FROM events WHERE project_id=? AND node_id=? AND id>?'+this.graphFilter()+stateFilter+' ORDER BY id LIMIT ?').all(projectId, stepId, after, limit)
     return rows.map((row) => ({
       id: Number(row.id), projectId, graphId: row.graph_id as string | null, revision: Number(row.revision), type: String(row.type), nodeId: row.node_id as string | null,
       payload: JSON.parse(String(row.data)), createdAt: String(row.created_at),
@@ -541,7 +556,7 @@ export class Store {
   }
   updateGoal(id: string, goalId: string, input: { description?: string; status?: Goal['status']; evidenceIds?: string[]; expectedVersion?: number; mode?: 'amend' | 'replace' }): Goal {
     return this.transaction(() => {
-      this.writable(id); const goal = this.node<Goal>(id, goalId, 'goal')
+      this.writable(id); const goal = this.node<Goal>(id, goalId, 'goal'), previousStatus=goal.status
       if (input.mode !== undefined && !['amend', 'replace'].includes(input.mode)) throw new HttpError(422, 'Invalid revision mode')
       this.checkVersion(goal, input.expectedVersion)
       const descriptionChanged = input.description !== undefined && input.description.trim() !== goal.description
@@ -580,7 +595,11 @@ export class Store {
         goal.evidenceIds = this.evidenceIds(id, goal.evidenceIds)
       }
       this.saveNode(goal); this.event(id, 'goal.updated', goal, goal)
-      if(this.project(id).mode==='benchmark'){const task=this.projectGraphs(id).find(g=>g.goalId===goal.id);if(task){task.status=goal.status==='achieved'?'completed':'active';this.db.prepare('UPDATE project_graphs SET data=? WHERE project_id=? AND id=?').run(JSON.stringify(task),id,task.id)}}
+      if(this.project(id).mode==='benchmark'){const task=this.projectGraphs(id).find(g=>g.goalId===goal.id);if(task){
+        const completed=previousStatus!==goal.status&&goal.status!=='open'
+        task.status=goal.status==='achieved'?'completed':'active';this.db.prepare('UPDATE project_graphs SET data=? WHERE project_id=? AND id=?').run(JSON.stringify(task),id,task.id)
+        if(completed)this.event(id,'task.completed',null,{projectId:id,graphId:task.id,taskKey:task.taskKey,accepted:null,observedAt:now()})
+      }}
       if (goal.status !== 'open') {
         // Closing a goal closes its open descendants: a cancelled parent is abandoned, and an
         // achieved parent makes its remaining subgoals moot. This keeps the invariant that an
@@ -591,7 +610,7 @@ export class Store {
           descendants.add(child.id)
           if (child.status === 'open') { child.status = 'cancelled'; this.saveNode(child); this.event(id, 'goal.updated', child, child) }
         }
-        for (const step of graph.steps.filter(s => !isReportStep(s) && descendants.has(s.goalId) && !['done', 'cancelled'].includes(s.status))) this.updateStep(id, step.id, { status: 'cancelled' })
+        for (const step of graph.steps.filter(s => !isReportStep(s) && descendants.has(s.goalId) && !['done', 'cancelled'].includes(s.status))) this.updateStep(id, step.id, { status: 'cancelled' }, goal.status==='achieved'?'goal_achieved':'goal_cancelled')
       }
       if (goal.id === 'goal' && goal.status === 'achieved') {
         const p = this.project(id); p.status = 'completed'; this.saveProject(p); this.event(id, 'project.completed', goal, goal)
@@ -660,7 +679,7 @@ export class Store {
   private checkVersion(node: GraphNode, expected?: number) {
     if (expected !== undefined && integer(expected, 'expectedVersion', 1) !== (node.version ?? 1)) throw new HttpError(409, 'Node version conflict', { current: node })
   }
-  updateStep(id: string, stepId: string, input: StepUpdate): Step {
+  updateStep(id: string, stepId: string, input: StepUpdate, cancelReason = 'step_cancelled'): Step {
     return this.transaction(() => {
       this.writable(id); const step = this.node<Step>(id, stepId, 'step')
       this.checkVersion(step, input.expectedVersion)
@@ -688,12 +707,12 @@ export class Store {
         const replacement = this.addStep(id, { description: next.description, sourceIds: next.sourceIds, goalId: next.goalId, priority: next.priority, executionProfile: next.executionProfile, creator: step.creator, dependsOn:step.dependsOn, plannerId:step.plannerId, role:step.role, taskKey:step.taskKey, parentStepId:step.parentStepId, specialist:step.specialist })
         replacement.replaces = step.id; replacement.replacementPending = true; replacement.status = 'blocked'
         step.status = 'cancelled'; step.replacedBy = replacement.id; step.endedAt = now()
-        this.saveNode(step); this.event(id, 'step.updated', step, step)
+        this.saveNode(step,'step_replaced'); this.event(id, 'step.updated', step, step)
         this.saveNode(replacement); this.event(id, 'step.replacement', replacement, replacement)
         const prior = this.latestRun(id, step.id)
         if (prior?.status === 'paused') {
           prior.status = prior.pendingTools.length ? 'unknown' : 'cancelled'
-          prior.endedAt = now(); this.saveRun(prior)
+          prior.cancelReason='step_replaced'; prior.endedAt = now(); this.saveRun(prior)
           this.event(id, `execute.${prior.status}`, step, { runId: prior.id, reason: 'Paused Step replaced' })
         }
         if (!prior || !['running', 'paused', 'unknown'].includes(prior.status)) this.releaseReplacement(step)
@@ -707,8 +726,8 @@ export class Store {
       }
       if (JSON.stringify(next) === JSON.stringify(step)) return step
       if (definition) next.planVersion = (step.planVersion ?? 1) + 1
-      if(input.status==='cancelled'){const prior=this.latestRun(id,step.id);if(prior?.status==='paused'){prior.status=prior.pendingTools.length?'unknown':'cancelled';prior.endedAt=now();this.saveRun(prior);this.event(id,`execute.${prior.status}`,next,{runId:prior.id})}}
-      this.saveNode(next); this.initializeTaskTodos(next); this.event(id, definition ? 'step.revised' : 'step.updated', next, next); return next
+      if(input.status==='cancelled'){const prior=this.latestRun(id,step.id);if(prior?.status==='paused'){prior.status=prior.pendingTools.length?'unknown':'cancelled';prior.cancelReason=cancelReason;prior.endedAt=now();this.saveRun(prior);this.event(id,`execute.${prior.status}`,next,{runId:prior.id})}}
+      this.saveNode(next,input.status==='cancelled'?cancelReason:null); this.initializeTaskTodos(next); this.event(id, definition ? 'step.revised' : 'step.updated', next, next); return next
     })
   }
   private releaseReplacement(step: Step) {
@@ -723,12 +742,12 @@ export class Store {
       const run = this.run(runId); this.writable(run.projectId)
       if (run.status !== 'unknown') throw new HttpError(409, 'Run is not unknown')
       requiredText(resolution, 'resolution')
-      run.status = 'cancelled'; run.pendingTools = []; run.error = resolution; this.saveRun(run)
+      run.status = 'cancelled'; run.cancelReason='unknown_resolved'; run.pendingTools = []; run.error = resolution; this.saveRun(run)
       this.event(run.projectId, 'execute.resolved', null, { runId, resolution })
       if(run.activity==='plan'){const planner=this.assignment(run) as GraphPlanner;planner.status='pending';this.savePlanner(planner);this.forGraph(run.projectId,run.graphId!).event(run.projectId,'hint.added',null,{reason:resolution})}
       if (run.stepId) {
         const step=this.node<Step>(run.projectId,run.stepId,'step')
-        if(step.status==='blocked'&&this.latestRun(run.projectId,step.id)?.id===run.id){step.status='cancelled';this.saveNode(step);this.event(run.projectId,'step.cancelled',step,{runId,resolution})}
+        if(step.status==='blocked'&&this.latestRun(run.projectId,step.id)?.id===run.id){step.status='cancelled';this.saveNode(step,'unknown_resolved');this.event(run.projectId,'step.cancelled',step,{runId,resolution})}
         this.releaseReplacement(step)
       }
       return run
@@ -767,7 +786,7 @@ export class Store {
     })
   }
   graphDelta(projectId: string, after = 0, limit = 100, runId?: string) {
-    const events = this.events(projectId, integer(after, 'after'), Math.min(100, integer(limit, 'limit', 1))).map(event => ({ ...event, payload: graphEventPayload(event.payload) }))
+    const events = this.events(projectId, integer(after, 'after'), Math.min(100, integer(limit, 'limit', 1)),undefined,true).map(event => ({ ...event, payload: graphEventPayload(event.payload) }))
     const cursor = events.at(-1)?.id ?? after
     const changed = [...new Set(events.map(e => e.nodeId).filter((id): id is string => id !== null))]
     const evidenceSeq = events.reduce((seq, e) => Math.max(seq, Number((e.payload as Record<string, Json>)?.evidenceSeq) || 0), 0)
@@ -780,7 +799,7 @@ export class Store {
     const current = changed.length ? this.db.prepare(`SELECT id,data FROM nodes WHERE project_id=? AND id IN (${changed.map(() => '?').join(',')}) AND ${ACTIVE_NODE_SQL} AND ${CONTEXT_FACT_SQL}`).all(projectId, ...changed, projectId, projectId) : []
     const byId = new Map(current.map(row => [String(row.id), nodeContent({ version: 1, ...JSON.parse(String(row.data)) } as GraphNode)]))
     const nodes = changed.flatMap(id => byId.has(id) ? [byId.get(id)!] : [])
-    const hasMore = !!this.db.prepare('SELECT 1 FROM events WHERE project_id=? AND id>?'+this.graphFilter()+' LIMIT 1').get(projectId, cursor)
+    const hasMore = !!this.db.prepare('SELECT 1 FROM events WHERE project_id=? AND id>?'+this.graphFilter()+' AND '+STATE_EVENT_SQL+' LIMIT 1').get(projectId, cursor)
     return { events, nodes, cursor, hasMore, evidenceSeq, hintSeq }
   }
   addFact(id: string, description: string, options: { title?: string; doc?: Evidence; runId?: string; stepId?: string; creator?: string; evidence?: Evidence[] } = {}): Fact {
@@ -948,7 +967,7 @@ export class Store {
     this.audit({ id: run.id, project_id: run.projectId, intent_id: run.stepId, task_type: run.activity === 'plan' ? 'general' : step?.role ?? executorRole(this.project(run.projectId).mode), phase: run.activity,
       graph_id:run.graphId??null, worker: run.worker, provider: run.provider ?? run.backend, engine: run.backend, model: run.model ?? null, execution_profile: step?.executionProfile ?? 'direct', session_id: run.id,
       workspace_kind: 'local', workspace_ref: '', workspace_root: run.workspaceRoot ?? '', status: run.status === 'succeeded' ? 'completed' : run.status,
-      started_at: run.startedAt, ended_at: run.endedAt, error: run.error, exit_code: run.status === 'succeeded' ? 0 : null, timed_out: false, cancelled: run.status === 'cancelled',
+      started_at: run.startedAt, ended_at: run.endedAt, error: run.error, exit_code: run.status === 'succeeded' ? 0 : null, run_status:run.status, failure_code:run.failureCode??null, cancel_reason:run.cancelReason??null, timed_out:run.timedOut??run.failureCode==='TIMEOUT', cancelled: run.status === 'cancelled',
       input_tokens: run.inputTokens, output_tokens: run.outputTokens, cache_read_tokens: run.cacheReadTokens, cache_write_tokens: run.cacheWriteTokens }, [])
   }
   audit(metadata: { [key: string]: Json }, events: { [key: string]: Json }[]) {
@@ -965,11 +984,49 @@ export class Store {
       }
       const encoded = JSON.stringify(result)
       if (row?.data !== encoded) this.db.prepare('INSERT INTO audit_runs VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(id, projectId, encoded)
+      if (!saved) {
+        const fingerprint:Record<string,Json>={commit:null,dirty:null,treeHash:null,skillsHash:null,configHash:this.runFingerprint?.configHash??null,profileHash:null}
+        if(this.runFingerprint){
+          const {sourceRoot}=this.runFingerprint,skillsRoot=path.join(sourceRoot,'skills'),tree=createHash('sha256'),skills=createHash('sha256')
+          const content=(file:string)=>lstatSync(file).isSymbolicLink()?Buffer.from(readlinkSync(file)):readFileSync(file)
+          const skillFiles=readdirSync(skillsRoot,{recursive:true,withFileTypes:true}).filter(entry=>entry.isFile()||entry.isSymbolicLink()).map(entry=>path.join(entry.parentPath,entry.name)).sort()
+          for(const file of skillFiles)skills.update(content(file))
+          fingerprint.skillsHash=skills.digest('hex')
+          fingerprint.profileHash=createHash('sha256').update(Buffer.concat(['node.cordis.yml','dsh-packages.json'].map(file=>readFileSync(path.join(sourceRoot,'profiles/redtrace',file))))).digest('hex')
+          if(existsSync(path.join(sourceRoot,'.git'))){
+            const options={cwd:sourceRoot,maxBuffer:Infinity}
+            fingerprint.commit=execFileSync('git',['rev-parse','HEAD'],options).toString('utf8').trim()
+            const diff=execFileSync('git',['diff','HEAD','--binary','--no-ext-diff','--no-textconv'],options)
+            const untracked=execFileSync('git',['ls-files','--others','-z','--','skills/','profiles/'],options).toString('utf8').split('\0').filter(Boolean).sort()
+            fingerprint.dirty=diff.length>0||untracked.length>0
+            tree.update(diff)
+            for(const file of untracked)tree.update(content(path.join(sourceRoot,file)))
+          }else{
+            // Hash source files, excluding installed dependencies and generated runtime state.
+            const excluded=new Set(['.git','node_modules','.redtrace','.redtrace-secrets','.codegraph','.fast','workspaces','datas','logs','output','__pycache__','.venv','venv'])
+            const files:string[]=[],directories=[sourceRoot]
+            for(const directory of directories)for(const entry of readdirSync(directory,{withFileTypes:true})){
+              const file=path.join(directory,entry.name),relative=path.relative(sourceRoot,file).replaceAll('\\','/')
+              if(excluded.has(entry.name)||entry.name.startsWith('.venv-')||entry.name==='.env'||entry.name.startsWith('.env.')||entry.name.endsWith('.tsbuildinfo')||['redtrace.yaml','redtrace.local.yaml','packages/redtrace-dsh/lib','packages/redtrace-engine/src/native/target','packages/redtrace-engine/src/native/redtrace_native.node','packages/redtrace-engine/src/native/build.sha256'].includes(relative)||/^vendor\/deepseek-harness\/.*\/lib$/.test(relative))continue
+              if(entry.isDirectory())directories.push(file)
+              else if(entry.isFile()||entry.isSymbolicLink())files.push(file)
+            }
+            for(const file of files.sort())tree.update(content(file))
+          }
+          fingerprint.treeHash=tree.digest('hex')
+        }
+        this.event(projectId,'run.fingerprint',null,{runId:id,graphId:result.graph_id,...fingerprint,recordedAt:now()})
+        if(project.mode==='benchmark'&&typeof result.graph_id==='string'){
+          const graph=this.projectGraph(projectId,result.graph_id)
+          if(graph.type==='benchmark_task'&&!this.db.prepare("SELECT 1 FROM events WHERE project_id=? AND type='task.started' AND (graph_id=? OR json_extract(data,'$.taskKey')=?) LIMIT 1").get(projectId,graph.id,graph.taskKey))this.event(projectId,'task.started',null,{projectId,graphId:graph.id,taskKey:graph.taskKey,accepted:null,observedAt:now()})
+        }
+      }
+      if(saved?.status!==result.status&&['completed','failed','unknown','cancelled'].includes(String(result.status)))this.event(projectId,'run.completed',null,{runId:id,graphId:result.graph_id,status:result.run_status??result.status,failureCode:result.failure_code??null,cancelReason:result.cancel_reason??null,timedOut:result.timed_out===true,endedAt:result.ended_at??now()})
       const role=project.mode==='general'?(LEGACY_GENERAL_ROLES[String(result.task_type)]??result.task_type??null):result.task_type==='reporter'?'soldier':result.task_type??null
       if(saved&&(saved.task_type!==result.task_type||saved.graph_id!==result.graph_id))this.db.prepare("UPDATE tool_calls SET role=?,graph_id=COALESCE(?,(SELECT json_extract(data,'$.graph_id') FROM audit_events WHERE id=tool_calls.start_id),(SELECT json_extract(data,'$.graph_id') FROM audit_events WHERE id=tool_calls.end_id)) WHERE run_id=?").run(role as string|null,result.graph_id as string|null,id)
       // Run rows are the durable state; publish transitions through the existing audit stream.
       if (saved?.status !== result.status && ['running','paused','completed','failed','unknown','cancelled'].includes(String(result.status))) {
-        this.pendingAudit.push({ projectId, data: { event_uid: 'run-state-' + randomUUID(), timestamp: now(), kind: result.status === 'running' ? 'run.started' : 'run.completed', run_id: id, project_id: projectId, graph_id:result.graph_id, task_type: result.task_type, worker: result.worker, status: result.status, error: result.error ?? null, exit_code: result.exit_code ?? null } })
+        this.pendingAudit.push({ projectId, data: { event_uid: 'run-state-' + randomUUID(), timestamp: now(), kind: result.status === 'running' ? 'run.started' : 'run.completed', run_id: id, project_id: projectId, graph_id:result.graph_id, task_type: result.task_type, worker: result.worker, status: result.status, error: result.error ?? null, exit_code: result.exit_code ?? null, failureCode:result.failure_code??null, cancelReason:result.cancel_reason??null, timedOut:result.timed_out===true, endedAt:result.ended_at??null } })
       }
       for (const data of events) {
         const event: { [key: string]: Json } = { ...data, graph_id:result.graph_id, project_id: projectId, run_id: id, task_type: data.task_type ?? metadata.task_type, worker: data.worker ?? metadata.worker, provider: data.provider ?? metadata.provider }
@@ -1049,11 +1106,11 @@ export class Store {
     })
   }
   plannerEvents(planner: GraphPlanner, after = planner.cursor.acknowledged, limit = 100) {
-    const rows=this.db.prepare('SELECT * FROM events WHERE project_id=? AND (graph_id=? OR graph_id IS NULL) AND id>? ORDER BY id LIMIT ?').all(planner.projectId,planner.graphId,after,limit)
+    const rows=this.db.prepare('SELECT * FROM events WHERE project_id=? AND (graph_id=? OR graph_id IS NULL) AND id>? AND '+STATE_EVENT_SQL+' ORDER BY id LIMIT ?').all(planner.projectId,planner.graphId,after,limit)
     const events=rows.map(row=>({id:Number(row.id),graphId:row.graph_id,projectId:planner.projectId,type:String(row.type),nodeId:row.node_id,createdAt:String(row.created_at),payload:JSON.parse(String(row.data))}))
     const cursor=events.at(-1)?.id??after
     planner.cursor.delivered=Math.max(planner.cursor.delivered,cursor);this.savePlanner(planner)
-    return {events:events.map(event=>({...event,...(event.type==='legion.message'?{message:this.db.prepare('SELECT data FROM legion_messages WHERE project_id=? AND id=?').get(planner.projectId,event.payload.messageId)?.data}:{} )})),cursor,hasMore:!!this.db.prepare('SELECT 1 FROM events WHERE project_id=? AND (graph_id=? OR graph_id IS NULL) AND id>? LIMIT 1').get(planner.projectId,planner.graphId,cursor),acknowledged:planner.cursor.acknowledged}
+    return {events:events.map(event=>({...event,...(event.type==='legion.message'?{message:this.db.prepare('SELECT data FROM legion_messages WHERE project_id=? AND id=?').get(planner.projectId,event.payload.messageId)?.data}:{} )})),cursor,hasMore:!!this.db.prepare('SELECT 1 FROM events WHERE project_id=? AND (graph_id=? OR graph_id IS NULL) AND id>? AND '+STATE_EVENT_SQL+' LIMIT 1').get(planner.projectId,planner.graphId,cursor),acknowledged:planner.cursor.acknowledged}
   }
 
   completePlanning(runId: string, through: number, state: string) {
@@ -1083,7 +1140,7 @@ export class Store {
     const previous=this.forGraph(id,graph.id).runs(id,{activity:'plan',limit:1})[0]
     const reusable=previous&&previous.worker===worker.name&&previous.status!=='cancelled'?previous:undefined
     const run:Run=paused??reusable??{id:'run-'+randomUUID(),projectId:id,graphId:graph.id,stepId:null,activity:'plan',worker:worker.name,backend:worker.backend,status:'running',startedAt:now(),endedAt:null,baseRevision:graph.revision,checkpoint:null,pendingTools:[],error:null,inputTokens:0,outputTokens:0,cacheReadTokens:0,cacheWriteTokens:0,...(previous?{predecessorRunId:previous.id}:{}),handoff:planner.handoff}
-    delete run.processedGraphCursor;delete run.failureCode;run.error=null;run.status='running';run.endedAt=null;planner.status='running';this.savePlanner(planner);this.saveRun(run)
+    delete run.processedGraphCursor;delete run.failureCode;delete run.cancelReason;delete run.timedOut;run.error=null;run.status='running';run.endedAt=null;planner.status='running';this.savePlanner(planner);this.saveRun(run)
     this.event(id,'planner.started',null,{runId:run.id})
     return run
   }
@@ -1119,17 +1176,23 @@ export class Store {
         ...(step?.predecessorRunId ? { predecessorRunId: step.predecessorRunId, handoff: step.handoff } : {}),
         baseRevision: p.planningRevision, deliveredGraphCursor: Number(this.db.prepare('SELECT COALESCE(MAX(id),0) AS value FROM events WHERE project_id=?').get(id)?.value ?? 0), checkpoint: null, pendingTools: [], error: null, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0,
         boundStepVersion: step?.planVersion ?? 1 }
-      run.status = 'running'; run.endedAt = null
+      run.status = 'running'; run.endedAt = null; delete run.cancelReason; delete run.timedOut
       run.deliveredGraphCursor ??= Number(this.db.prepare('SELECT COALESCE(MAX(id),0) AS value FROM events WHERE project_id=?').get(id)?.value ?? 0)
       this.saveRun(run)
       if (step) { step.status = 'running'; step.worker = worker.name; if (!paused) step.attempts++; this.saveNode(step) }
       this.event(id, `${activity}.started`, step ?? null, { runId: run.id, factSeq: run.planningFactSeq, endedSeq: run.planningEndedSeq, criticalSeq: run.planningCriticalSeq }); return run
     })
   }
-  finishRun(runId: string, status: Run['status'], error: string | null = null) {
+  finishRun(runId: string, status: Run['status'], error: string | null = null, cancelReason: string | null = null) {
     return this.transaction(() => {
       const run = this.run(runId)
       if (run.status !== 'running') return run
+      run.timedOut=run.timedOut===true||run.failureCode==='TIMEOUT'
+      if(status==='cancelled'||cancelReason!==null){
+        const assignment=this.assignment(run),goal=assignment?this.node<Goal>(run.projectId,assignment.goalId,'goal'):undefined
+        const stoppedStep=run.stepId&&assignment?.status==='cancelled'?this.db.prepare("SELECT json_extract(data,'$.cancelReason') AS reason FROM events WHERE project_id=? AND node_id=? AND type='step.completed' ORDER BY id DESC LIMIT 1").get(run.projectId,run.stepId)?.reason:null
+        run.cancelReason=typeof stoppedStep==='string'?stoppedStep:assignment&&('handoffPending'in assignment&&assignment.handoffPending||assignment.role==='general'&&assignment.status==='parked')?'handoff':goal&&goal.status!=='open'?'goal_'+goal.status:cancelReason
+      }
       if (run.activity === 'plan') {
         const planner = this.assignment(run) as GraphPlanner
         if(status==='succeeded'&&run.processedGraphCursor!==undefined)planner.cursor.acknowledged=Math.max(planner.cursor.acknowledged,run.processedGraphCursor)

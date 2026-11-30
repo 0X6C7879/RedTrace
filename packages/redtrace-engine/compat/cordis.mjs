@@ -219,7 +219,7 @@ export async function apply(ctx, options) {
       worker: worker.name, sessionId: run.id, server: options.server, executionProfile: step?.executionProfile ?? 'direct' }
     if (!shared.presets.has(task.type)) throw new Error(`Cordis task preset ${task.type} is disabled`)
     const cwd = run.workspaceRoot ?? path.join(config.workspaceRoot, run.projectId); await mkdir(cwd, { recursive: true })
-    let finished = false, concludeOnly = false, handle, legionMailbox
+    let finished = false, concludeOnly = false, timedOut = false, handle, legionMailbox
     let refreshLiveTools = () => {}
     const finishActivity = error => {
       finished = true
@@ -326,7 +326,7 @@ export async function apply(ctx, options) {
     }
     const unlistenGraph = listenGraphChanges(store, run, steer)
     const wait = async seconds => {
-      const timer = setTimeout(() => { concludeOnly = true; handle.agent.cancel({ kind: 'hook', reason: 'Activity execution timeout' }) }, seconds * 1000)
+      const timer = setTimeout(() => { timedOut = true; concludeOnly = true; handle.agent.cancel({ kind: 'hook', reason: 'Activity execution timeout' }) }, seconds * 1000)
       try { await handle.agent.whenIdle() } finally { clearTimeout(timer) }
     }
     try {
@@ -356,7 +356,7 @@ export async function apply(ctx, options) {
       if (!finished && !signal.aborted) { const current=store.run(run.id);current.failureCode=concludeOnly?'TIMEOUT':'PROCESS_EXIT';store.saveRun(current);throw new Error(concludeOnly ? 'Activity ended without a structured completion' : 'Agent execution failed') }
     } finally {
       signal.removeEventListener('abort', cancel); legionMailbox?.()
-      try { if (handle) { cancel(); await handle.agent.whenIdle(); await handle.dispose(); store.checkpoint(run.id, { sessionId: run.id }) } }
+      try { if (handle) { cancel(); await handle.agent.whenIdle(); await handle.dispose(); if(timedOut){const current=store.run(run.id);current.timedOut=true;store.saveRun(current)} store.checkpoint(run.id, { sessionId: run.id }) } }
       finally { sessionRefresh.delete(run.id); unlisten(); unlistenGraph(); shared.tasks.delete(run.id) }
     }
   }

@@ -82,7 +82,7 @@ export function graphRoutes(router: Router, store: Store, planningTodos?: (proje
   router.add('POST', '/v2/projects/:project/goals', async c => { const b = await body(c.req, Type.Object({ description: text, parentId: Type.Optional(text), creator: Type.Optional(text) })); send(c.res, view(c).addGoal(p(c), b.description, b.parentId, b.creator), 201) })
   router.add('PATCH', '/v2/projects/:project/goals/:node', async c => view(c).updateGoal(p(c), c.params.node, await body(c.req, goalUpdateSchema)))
   router.add('POST', '/v2/projects/:project/steps', async c => send(c.res, view(c).addStep(p(c), await body(c.req, stepSchema)), 201))
-  router.add('PATCH', '/v2/projects/:project/steps/:node', async c => view(c).updateStep(p(c), c.params.node, await body(c.req, stepUpdateSchema)))
+  router.add('PATCH', '/v2/projects/:project/steps/:node', async c => view(c).updateStep(p(c), c.params.node, await body(c.req, stepUpdateSchema), 'user_cancelled'))
   router.add('POST', '/v2/projects/:project/facts', async c => {
     const b = await body(c.req, Type.Object({ title: Type.Optional(text), description: text, doc: Type.Optional(text), creator: Type.Optional(text), evidence: Type.Array(Type.Object({ description: text, path: Type.Optional(text), artifactId: Type.Optional(text), runId: Type.Optional(text), toolCallId: Type.Optional(text) })) }))
     let doc, evidence = b.evidence

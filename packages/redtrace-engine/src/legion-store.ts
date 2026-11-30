@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import type { SQLInputValue } from 'node:sqlite'
 import { CommanderTodos } from './legion-todos.ts'
 import { benchmarkPlatformView } from './benchmark-metadata.ts'
-import { Store, ACTIVE_NODE_SQL } from './store.ts'
+import { Store, ACTIVE_NODE_SQL, STATE_EVENT_SQL } from './store.ts'
 import { HttpError, now, requiredText } from './types.ts'
 import type { Step, Goal, Run, LegionRole, Project, ProjectGraph } from './types.ts'
 
@@ -191,9 +191,9 @@ export class LegionStore {
     return this.store.transaction(()=>{
       const c=this.campaign(projectId),cursor=c.cursors[projectId]??{delivered:0,acknowledged:0},start=after??cursor.acknowledged
       if(!Number.isSafeInteger(start)||start<0||start>cursor.delivered)throw new HttpError(422,'Cannot skip undelivered project events')
-      const events=this.store.events(projectId,start,limit),through=events.at(-1)?.id??start,graphs=this.store.projectGraphs(projectId),runs=new Map(this.store.runs(projectId).map(r=>[r.id,r]))
+      const events=this.store.events(projectId,start,limit,undefined,true),through=events.at(-1)?.id??start,graphs=this.store.projectGraphs(projectId),runs=new Map(this.store.runs(projectId).map(r=>[r.id,r]))
       cursor.delivered=Math.max(cursor.delivered,through);c.cursors[projectId]=cursor;this.saveCampaign(c)
-      return{events:events.map(e=>{const payload=e.payload as Record<string,unknown>,runId=typeof payload.runId==='string'?payload.runId:undefined,graphId=e.graphId??(runId?runs.get(runId)?.graphId:undefined);return{id:e.id,type:e.type,taskKey:graphs.find(g=>g.id===graphId)?.taskKey??payload.taskKey??null,...(runId?{runId}:{}),...(e.nodeId?{nodeId:e.nodeId}:{}),createdAt:e.createdAt}}),cursor:through,hasMore:this.store.events(projectId,through,1).length>0}
+      return{events:events.map(e=>{const payload=e.payload as Record<string,unknown>,runId=typeof payload.runId==='string'?payload.runId:undefined,graphId=e.graphId??(runId?runs.get(runId)?.graphId:undefined);return{id:e.id,type:e.type,taskKey:graphs.find(g=>g.id===graphId)?.taskKey??payload.taskKey??null,...(runId?{runId}:{}),...(e.nodeId?{nodeId:e.nodeId}:{}),createdAt:e.createdAt}}),cursor:through,hasMore:this.store.events(projectId,through,1,undefined,true).length>0}
     })
   }
   boardSummary(taskKey?:string) {
@@ -368,7 +368,7 @@ export class LegionStore {
       if(planner){planner.status='pending';this.store.savePlanner(planner);this.store.forGraph(projectId,graph!.id).event(projectId,'hint.added',null,{reason})}
       for (const step of steps) {
         step.status = completed?'cancelled':'pending'; delete step.parkReason; delete step.resumeCondition
-        this.store.saveNode(step); this.store.event(projectId, completed?'step.cancelled':'step.reactivated', step, { reason })
+        this.store.saveNode(step,completed?'platform_completed':null); this.store.event(projectId, completed?'step.cancelled':'step.reactivated', step, { reason })
       }
       return steps
     })
@@ -419,7 +419,7 @@ export class LegionStore {
       if (!step.handoffPending || step.status !== 'parked' || !step.predecessorRunId) throw new HttpError(409, 'No pending handoff')
       const old = this.store.run(step.predecessorRunId)
       if (['running', 'unknown'].includes(old.status) || old.pendingTools.length) throw new HttpError(409, 'Previous execution is not confirmed stopped')
-      if (old.status === 'paused') { old.status = 'cancelled'; old.endedAt = now(); this.store.saveRun(old) }
+      if (old.status === 'paused') { old.status = 'cancelled'; old.cancelReason='handoff'; old.endedAt = now(); this.store.saveRun(old) }
       step.status = 'pending'; step.worker = null; step.handoffPending = false; step.failure = null; step.endedAt = null
       this.store.saveNode(step); this.store.event(projectId, 'step.handoff_ready', step, { runId: old.id })
       return step
@@ -474,7 +474,7 @@ export class LegionStore {
       const changed = (id?: string) => {
         if (id && id !== projectId) return
         if (signal?.aborted) { abort(); return }
-        const cursor = Number(this.store.db.prepare('SELECT COALESCE(MAX(id),0) AS cursor FROM events WHERE project_id=? AND (? IS NULL OR graph_id=?)').get(projectId,this.store.graphScope??null,this.store.graphScope??null)!.cursor)
+        const cursor = Number(this.store.db.prepare('SELECT COALESCE(MAX(id),0) AS cursor FROM events WHERE project_id=? AND (? IS NULL OR graph_id=?) AND '+STATE_EVENT_SQL).get(projectId,this.store.graphScope??null,this.store.graphScope??null)!.cursor)
         const messages = this.messages(projectId, receiver).filter(m => m.status === 'pending' || m.status === 'queued').map(m => String(m.id))
         if (cursor > after || messages.length) { cleanup(); resolve({ cursor, messages }) }
       }

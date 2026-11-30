@@ -74,7 +74,7 @@ export interface Run {
   processedGraphCursor?: number
   deliveredGraphCursor?: number
   inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number
-  failureCode?: string; heartbeatAt?: string; trigger?: string
+  failureCode?: string; cancelReason?: string | null; timedOut?: boolean; heartbeatAt?: string; trigger?: string
   provider?: string; model?: string; workspaceRoot?: string
   contextPressure?: { source: 'dsh-token-meter'; tokens: number; capacity: number; ratio: number; inputTokens?: number; reservedOutputTokens?: number; sample?: 'request-header' | 'provider-usage'; sampledAt?: string }
   predecessorRunId?: string; handoff?: string
@@ -93,6 +93,7 @@ export interface Provider {
 }
 export interface LlmPolling { enabled: boolean; models: Record<string, string[]> }
 export interface EngineConfig {
+  runFingerprint?: {sourceRoot:string;configHash:string}
   llmPolling?: LlmPolling
   commanderInspection?: {active:number;idle:number}
   maxBenchmarkTasks?: number | null
