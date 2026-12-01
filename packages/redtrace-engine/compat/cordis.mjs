@@ -25,7 +25,7 @@ import { activateAgent, resolveReasoningEffort } from '../../redtrace-dsh/lib/ag
 import { state } from '../../redtrace-dsh/lib/state.js'
 import { apply as applyDomain, applyCommonEnv, mcpSignature } from '../../redtrace-dsh/lib/domain.js'
 import { recordRunEvent } from './run-audit.mjs'
-import { providerProfiles } from '../src/models.ts'
+import { providerProfiles, modelRouteName } from '../src/models.ts'
 import { probeModel, admitToolImages } from './llm.mjs'
 
 export const name = 'redtrace-node'
@@ -49,7 +49,7 @@ export function executionEvidenceReadGuard(directory, cwd) {
   }
 }
 
-export { providerProfiles } from '../src/models.ts'
+export { providerProfiles, modelRouteName } from '../src/models.ts'
 
 export function mountActivityPrompt(scoped, store, run, step) {
   scoped.systemPrompt.section({ name: 'redtrace:fgs', order: 0, text: () => activityPrompt(step, store.project(run.projectId).mode, !!step && taskTodoOwner(step,store)) })
@@ -237,7 +237,11 @@ export async function apply(ctx, options) {
       }
     }
     const model = config.providers[worker.provider].models.find(m => m.id === worker.model)
-    const effort = await resolveReasoningEffort(ctx.get('llm'), { provider: worker.provider, model: worker.model, reasoning: model.reasoning ?? 'auto_max' })
+    const route = modelRouteName(worker.provider, worker.model, config.providers[worker.provider].api)
+    const effort = await resolveReasoningEffort(ctx.get('llm'), { provider: route, model: worker.model, reasoning: worker.reasoning ?? model.reasoning ?? 'auto_max' })
+    run.reasoningEffort = effort ?? null
+    run.thinkingBudget = null
+    store.saveRun(run)
     const checkpoint = store.run(run.id).checkpoint, resume = !!checkpoint?.sessionId
     if (resume && !await ctx.get('sessionPersistence').stat(SessionId(run.id))) throw new Error('Execute checkpoint session is missing; refusing a new session')
     const { sessionDir } = await load('vendor/deepseek-harness/packages/spill/spill-local/lib/index.js')
@@ -331,7 +335,7 @@ export async function apply(ctx, options) {
     }
     try {
       shared.tasks.set(run.id, task)
-      handle = await activateAgent(ctx.get('agents'), SessionId(run.id), cwd, { agentOptions: { provider: worker.provider, model: worker.model, ...(effort ? { reasoningEffort: effort } : {}) }, setup }, resume)
+      handle = await activateAgent(ctx.get('agents'), SessionId(run.id), cwd, { agentOptions: { provider: route, model: worker.model, ...(effort ? { reasoningEffort: effort } : {}) }, setup }, resume)
       signal.addEventListener('abort', cancel, { once: true }); if (signal.aborted) { cancel(); return }
       store.checkpoint(run.id, { sessionId: run.id })
       cursor = Math.max(cursor, pendingGraphNotice(handle.agent)?.update.cursor ?? 0)

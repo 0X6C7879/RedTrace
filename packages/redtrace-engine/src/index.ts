@@ -1,4 +1,5 @@
 import { executionRole } from '../../redtrace-dsh/src/roles.ts'
+import { parkResumeWhenSchema } from './graph-contracts.ts'
 import { HttpError } from './types.ts'
 import { Type } from 'typebox'
 import { LegionExperience } from './legion-experience.ts'
@@ -28,6 +29,7 @@ import type { RuntimeCatalog } from './console-api.ts'
 import { dshUpdateRoutes } from './dsh-update.ts'
 
 export { Store, Scheduler, Configuration, Router, LegionStore, ProjectEvidence }
+export { refreshGatewayCapabilities, setGatewayCapabilities, modelRouteName } from './models.ts'
 export type * from './types.ts'
 export type { ProbeModel } from './config-api.ts'
 export type { StepUpdate } from './store.ts'
@@ -41,6 +43,9 @@ export async function createEngine(options: { root: string; database?: string; c
   configuration.initialize()
   // Reject an invalid configuration before the scheduler starts.
   const config = configuration.resolvedSnapshot().config
+  // Populate gateway-discovered model capabilities (reasoning levels, native endpoints).
+  const { refreshGatewayCapabilities: refresh } = await import('./models.ts')
+  await refresh(config)
   const store = new Store(options.database ?? path.join(root, '.redtrace/engine.db'))
   const legion = new LegionStore(store), evidence = new ProjectEvidence(store, configuration.workspaceRoot)
   const adapterGate = options.adapterAvailability?.()
@@ -78,7 +83,7 @@ export async function createEngine(options: { root: string; database?: string; c
       return store.commanderInput(b.projectId,b.content||'用户上传了附件','human',undefined,uploads.map(u=>({type:u.type,attachment:u.attachment})))
     })
   })
-  router.add('POST','/v2/projects/:project/legion/park',async c=>{const b=await body(c.req,Type.Object({taskKey:text,reason:text,resumeCondition:text}));return legion.park(c.params.project,b.taskKey,b.reason,b.resumeCondition)})
+  router.add('POST','/v2/projects/:project/legion/park',async c=>{const b=await body(c.req,Type.Object({taskKey:text,reason:text,resumeCondition:text,resumeWhen:Type.Optional(parkResumeWhenSchema)}));return legion.park(c.params.project,b.taskKey,b.reason,b.resumeCondition,b.resumeWhen)})
   router.add('POST','/v2/projects/:project/legion/reactivate',async c=>{const b=await body(c.req,Type.Object({taskKey:text,reason:text}));return legion.reactivate(c.params.project,b.taskKey,b.reason)})
   router.add('POST','/v2/legion/experience',async c=>{const b=await body(c.req,Type.Object({projectId:text,family:text,title:text,body:text,factIds:refs}));return experience.capture(b.projectId,b)})
   router.add('POST','/v2/legion/transfer',async c=>{const b=await body(c.req,Type.Object({sourceId:Type.Integer({minimum:1}),targetProject:text,taskKey:text,brief:text}));return experience.transfer(b.sourceId,b.targetProject,b.taskKey,b.brief)})

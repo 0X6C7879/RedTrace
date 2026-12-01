@@ -1,5 +1,5 @@
 import { Configuration } from '../src/config.ts'
-import { providerProfiles, RETRYABLE_MODEL_FAILURE_CODES } from '../src/models.ts'
+import { providerProfiles, modelRouteName, RETRYABLE_MODEL_FAILURE_CODES } from '../src/models.ts'
 import { mount } from '../../redtrace-dsh/lib/loader.js'
 
 export const name = 'redtrace-llm-pi-ai'
@@ -112,11 +112,13 @@ export function installModelPolling(ctx, providers, polling = {}) {
 export async function probeModel(ctx, configuration, config, worker, signal) {
   let llm
   const saved = configuration.read()
+  const route = modelRouteName(worker.provider, worker.model, config.providers[worker.provider].api)
+  const profiles = providerProfiles(config)
   const fiber = ctx.isolate('llm').plugin(async scoped => {
     await mount(scoped, 'vendor/deepseek-harness/packages/llm/llm/lib/index.js')
     await scoped.plugin({ name, inject, apply }, {
       // Connection tests must exercise the selected endpoint, never a healthy sibling.
-      providers: { [worker.provider]: providerProfiles(config).providers[worker.provider] },
+      providers: { [route]: profiles.providers[route] },
       credentialSource: { root: configuration.root, filename: configuration.filename, revision: saved.revision },
     }).await()
     llm = scoped.get('llm')
@@ -124,7 +126,7 @@ export async function probeModel(ctx, configuration, config, worker, signal) {
   try {
     await fiber.await()
     let finished = false
-    for await (const chunk of llm.stream({ provider: worker.provider, model: worker.model,
+    for await (const chunk of llm.stream({ provider: route, model: worker.model,
       messages: [{ role: 'user', content: [{ type: 'text', text: 'Reply with OK.' }] }], maxTokens: 64, signal })) {
       if (chunk.type === 'finish') {
         if (!['stop', 'length'].includes(chunk.reason.kind)) throw new Error(chunk.reason.failure?.message ?? `Provider probe ended: ${chunk.reason.kind}`)
