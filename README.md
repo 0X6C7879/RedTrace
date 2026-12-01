@@ -8,7 +8,7 @@ RedTrace 关注的不是一次对话能否给出答案，而是一个长任务�
 
 ## 核心能力
 
-- **原生逆向插件**：执行 Worker 按需加载 REA Skill 并通过原生 Shell 使用 CLI；不注册 REA MCP 工具。管理端停用撤销 Skill，不取消 Step。Commander / 纯 Planner 不获取分析能力。见 [REA 集成说明](docs/rea-integration.md)。
+- **原生逆向插件**：执行 Worker 按需加载官方 LeanREA Skill 并通过原生 Shell 使用已部署 CLI；不新增 MCP 或 Tool Schema。管理端停用撤销 Skill，不取消 Step。Commander / 纯 Planner 不获取分析能力。见 [LeanREA 集成说明](docs/leanrea-integration.md)。
 
 - **Project Commander 闭环**：Benchmark Commander / General Planner 各自拥有项目 Session / STATE / Board / 收件箱；多个项目协调者 与 Worker 共享原有容量并发运行，按所属项目事件唤醒。
 - **双模式 FGS**：General 项目一张主图，Benchmark 每题一张独立图；`Fact` 保存有来源的事实，`Goal` 保存完成条件和子目标，`Step` 保存行动与状态，`Finding` 保存可交付成果。`Hint` 与 `Observation` 保持人工输入和中间记录语义。
@@ -77,7 +77,7 @@ FGS Store 负责唯一持久状态，Scheduler 只领取 Step 和分配配额，
 
 ### 环境要求
 
-- Node.js 24.22.3–24.x 或 26.13.1 及更高版本；Node 20–23 和 25 暂不支持，锁定的 DSH/REA 依赖使用较新的 Node API，且 REA 未声明兼容 Node 25
+- Node.js 24.22.3–24.x 或 26.13.1 及更高版本；Node 20–23 和 25 暂不支持，锁定的 DSH 依赖使用较新的 Node API
 - npm（首次安装锁定的 Node 依赖时使用；Corepack 随项目依赖安装，不依赖 Node 自带版本）
 - 一个 OpenAI 兼容或 Anthropic 兼容的模型 API 端点与密钥
 
@@ -91,7 +91,7 @@ cd RedTrace
 bash deploy.sh
 ```
 
-`deploy.sh` 会检测 Linux 或 macOS，准备 Node、Playwright/Chromium、共享 Skill 和可选安全工具链。Linux 支持 APT、DNF/YUM、Pacman、Zypper 与 APK；也可以只检查安全工具链计划：
+`deploy.sh` 会检测 Linux 或 macOS，准备 Node、Playwright/Chromium、共享 Skill 和可选安全工具链。浏览器依赖由根目录锁文件安装，Linux 部署执行 `playwright install --with-deps chromium`，macOS/Windows 执行 `playwright install chromium`。浏览器系统库遵循 Playwright 支持的发行版；安全工具链支持 APT、DNF/YUM、Pacman、Zypper 与 APK，也可以只检查安全工具链计划：
 
 ```bash
 bash install-security-toolchain.sh --dry-run apt
@@ -127,7 +127,7 @@ Worker 声明逻辑路由：每个 Worker 独立声明 `provider`、`model`、`r
 
 #### 工具与调用统计
 
-工具按五个固定角色绑定，不绑定 Worker 或动态 Agent。启用状态与角色绑定同时控制下一模型步骤及新调用，不取消进行中的调用；Commander 可读写项目证据/交接文档并查询 Worker 原始输出，但不获得 Shell 或 REA 执行权限；Planner 对齐 ARTEX 的文件、Bash、Skill 和可用 Web 基础工具。DSH 原生 Schema 与执行实现不改，原生工具同样支持角色绑定、启停热加载；新模型步骤和新调用生效，不取消进行中的调用。REA 优先通过 PATH 中的 `rea` CLI 和按需 Skill 使用，仅保留无等价 CLI 的共享 Program / Hopper / Evidence MCP 操作。
+工具按五个固定角色绑定，不绑定 Worker 或动态 Agent。启用状态与角色绑定同时控制下一模型步骤及新调用，不取消进行中的调用；Commander 可读写项目证据/交接文档并查询 Worker 原始输出，但不获得 Shell 或逆向执行权限；Planner 对齐 ARTEX 的文件、Bash、Skill 和可用 Web 基础工具。DSH 原生 Schema 与执行实现不改，原生工具同样支持角色绑定、启停热加载；新模型步骤和新调用生效，不取消进行中的调用。LeanREA 仅通过原生 `skill` 按需读取和 Shell 使用通用 CLI；不运行分析服务、不重复注入正文，不增加工具 Schema。
 
 工具页只展示真实 Schema（含已停用项），区分 DSH / RedTrace / MCP；不计 CLI、Skill 或历史工具。全局目录与活动 Run 当前模型可见数量分别统计。「调用统计」打开后才查询原 SQLite 审计，用 `run_id + call_id` 合并开始/完成事件，支持 Project、模式、固定角色和时间筛选；未完成调用不算失败，汇总不受历史分页影响。实现与验收见 [角色与工具系统](docs/role-tool-system.md)。
 
@@ -283,3 +283,7 @@ CI 在 Windows、macOS 与 Ubuntu 三个平台上运行最低支持版本 Node 2
 ## 许可证
 
 本项目基于 **GNU AGPLv3** 许可证发布。商业授权请联系项目维护者。
+
+## LeanREA 原生逆向部署
+
+官方 Skill 固定提交并随仓库提供于 `plugins/reverse/skills/leanrea`，不是本机全局安装。`build-dsh.sh` / `build-dsh.cmd`、`deploy.sh` / `deploy.ps1` 使用根目录锁文件安装 Electron/JS CLI；Kali 本地部署由 `install-security-toolchain.sh system` 安装通用逆向工具（含 Ghidra/JDK、jadx、WABT）。Docker 以 Kali Linux 为运行环境并安装相同核心工具，镜像中直接携带 Skill；无需运行时下载或访问上游。保留 `ghidra-headless`、`ctf-reverse` 和其他通用 Skill。详见 [LeanREA 集成说明](docs/leanrea-integration.md)。

@@ -14,7 +14,7 @@ test('plugin page confirms uninstall, persists removal on reload and reinstalls 
   }
   const original = (await plugins()).find(plugin => plugin.id === 'redtrace-lsp')
   if (!original?.installed || original.status !== 'stopped') return t.skip('Requires an installed, stopped LSP plugin on an idle local app')
-  const browser = await chromium.launch({ headless: true, channel: 'msedge' })
+  const browser = await chromium.launch({ headless: true })
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } })
   const errors = []
   page.on('pageerror', error => errors.push(error.message))

@@ -37,7 +37,7 @@ export async function inspectToolCatalog(ctx, engine, manager, runtime) {
     await mount(inspection, 'packages/redtrace-dsh/lib/tool-registry.js')
     const toolScope = inspection.plugin({ inject: ['systemPrompt', 'tools'], apply() {} })
     await toolScope.await()
-    // This mounts definitions only; no Agent, model call, CLI or REA backend is started.
+    // This mounts definitions only; no Agent, model call, CLI or analysis backend is started.
     await mountExecutionTools(toolScope.ctx, { task: { type: 'soldier', executionProfile: 'direct' }, cwd,
       sessionRoot: cwd, skillsDir: runtime.skillsDir, available: () => true,
       onSchemas(plugin, tools) {

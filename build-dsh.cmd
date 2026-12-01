@@ -22,7 +22,7 @@ where npm >nul 2>nul || (
 
 pushd "%ROOT%" || exit /b 1
 
-echo ==^> installing pinned REA and root dependencies 1>&2
+echo ==^> installing locked root CLI dependencies 1>&2
 call npm ci || (popd & exit /b 1)
 
 rem -- Install dependencies if missing or --rebuild requested ---------------

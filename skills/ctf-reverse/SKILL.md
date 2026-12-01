@@ -1,6 +1,6 @@
 ---
 name: ctf-reverse
-description: "CTF 自定义 VM、反调试、模拟、符号约束及 Flag 验证。支持的静态分析优先 reverse-engineer-anything；本 Skill 补专项解题和旧备用路径。"
+description: "CTF 自定义 VM、反调试、模拟、符号约束及 Flag 验证。支持的静态分析优先 leanrea；本 Skill 补专项解题和通用导出路径。"
 license: MIT
 compatibility: Requires preinstalled tools. Do not install interactively during evaluation.
 allowed-tools: Bash Read Write Edit Glob Grep Task WebFetch WebSearch
@@ -14,13 +14,13 @@ Quick reference for RE challenges. For detailed techniques, see supporting files
 
 ## Default analysis route
 
-When `reverse-engineer-anything` is visible, load it first for REA-native analysis.
-This Skill supplies the CTF-solving knowledge that REA does not replace: GDB/LLDB,
+When `leanrea` is visible, load it first for native CLI analysis.
+This Skill supplies the CTF-solving knowledge that LeanREA does not replace: GDB/LLDB,
 angr/Z3 constraints, Unicorn/Qiling emulation, Frida hooks, anti-analysis, custom
 VMs and candidate verification. Read only the reference matching the blocker.
 Use existing deployed tools; a missing dependency is a recorded blocker, not an
 interactive installation step. Retained `ghidra-headless`, radare2/Rizin and
-platform-specific tools remain fallback paths where equivalence is unverified.
+platform-specific tools remain available for specialized analysis.
 
 ## Additional Resources
 

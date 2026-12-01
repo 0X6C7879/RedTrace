@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { originalTool } from '../../redtrace-dsh/lib/tool-domains.js'
 import { executionRole, coordinatorRole } from '../../redtrace-dsh/lib/roles.js'
 import { toolAllowed } from '../src/console-api.ts'
@@ -24,19 +25,31 @@ export async function mountSystemLogs(ctx, engine) {
   }
   engine.store.changes.on('change',changed)
   ctx.effect(()=>()=>engine.store.changes.off('change',changed))
-  engine.router.add('GET', '/console/logs', () => {
+  let cached
+  engine.router.add('GET', '/console/logs', c => {
     const config = engine.configuration.resolvedSnapshot().config
     const secrets = [...Object.values(config.providers).map(p => p.apiKey ?? process.env[p.apiKeyEnv]), ...Object.entries(config.commonEnv ?? {}).filter(([name]) => /(?:^|_)(?:KEY|TOKEN|SECRET|PASSWORD)$/.test(name)).map(([,value]) => value)].filter(Boolean)
-    return ctx.logger.buffer.map(entry => {
-      let message = Logger.format({ colors: false }, entry)
-      for (const secret of secrets) {
-        if (message.includes(secret)) message = message.replaceAll(secret, '[REDACTED]')
-      }
-      if (/[?&]|bearer\s|https?:\/\//i.test(message)) {
-        message = message.replace(/(Bearer\s+)\S+/gi, '$1[REDACTED]').replace(/([?&](?:api_key|key|token|access_token|password)=)[^&\s]+/gi, '$1[REDACTED]').replace(/(https?:\/\/)[^/\s@]+@/gi, '$1[REDACTED]@')
-      }
-      return { id: entry.sn, timestamp: entry.ts, level: entry.type, source: entry.name, message }
-    })
+    const buffer = ctx.logger.buffer, secretKey = JSON.stringify(secrets)
+    if (!cached || cached.secretKey !== secretKey || cached.messages.length !== buffer.length || buffer.some((entry, index) => entry !== cached.messages[index])) {
+      const entries = buffer.map(entry => {
+        let message = Logger.format({ colors: false }, entry)
+        for (const secret of secrets) {
+          if (message.includes(secret)) message = message.replaceAll(secret, '[REDACTED]')
+        }
+        if (/[?&]|bearer\s|https?:\/\//i.test(message)) {
+          message = message.replace(/(Bearer\s+)\S+/gi, '$1[REDACTED]').replace(/([?&](?:api_key|key|token|access_token|password)=)[^&\s]+/gi, '$1[REDACTED]').replace(/(https?:\/\/)[^/\s@]+@/gi, '$1[REDACTED]@')
+        }
+        return { id: entry.sn, timestamp: entry.ts, level: entry.type, source: entry.name, message }
+      })
+      cached = { messages: [...buffer], secretKey, entries, etag: '"' + createHash('sha256').update(JSON.stringify(entries)).digest('hex') + '"' }
+    }
+    c.res.setHeader('ETag', cached.etag)
+    if (c.req.headers['if-none-match'] === cached.etag) {
+      c.res.writeHead(304, { 'Cache-Control': 'no-store' })
+      c.res.end()
+      return
+    }
+    return cached.entries
   })
 }
 

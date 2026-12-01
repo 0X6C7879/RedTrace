@@ -1,6 +1,7 @@
 .git
 .gitignore
 .codegraph
+.fast
 .redtrace
 .redtrace-secrets
 redtrace.yaml

@@ -9,7 +9,7 @@ import { LegionStore } from '../src/legion-store.ts'
 import { benchmarkAdapter, discoverBenchmarkTasks, benchmarkInstance } from '../src/benchmark.ts'
 import { serveEngine } from '../src/index.ts'
 
-test('War Board is at most 100 lines and puts HELP ahead of other tasks', t => {
+test('Compact Board is at most 100 task lines and puts active tasks ahead of untouched ones', t => {
   const store=new Store(':memory:'),p=store.createProject({mode:'benchmark',title:'fixture',origin:'local fixture',goal:'verify'}).project
   const legion=new LegionStore(store);t.after(()=>store.close())
   const graphs=Array.from({length:110},(_,i)=>store.createGraph(p.id,{taskKey:'T'+String(i).padStart(3,'0'),title:'fixture',origin:'local',goal:'verify'}))
@@ -18,9 +18,10 @@ test('War Board is at most 100 lines and puts HELP ahead of other tasks', t => {
   legion.message(p.id,run.id,'commander','HELP','Need a concrete next move')
   const board=new LegionStore(store,p.id).boardSummary()
   assert.ok(board.lines.length<=100)
-  assert.match(board.lines[1],/^HELP /)
+  assert.match(board.lines[0],/^T109 active · \?\/\? · wake:no/)
   assert(board.lines.some(line=>line.startsWith('T109 ')))
-  assert(board.lines.some(line=>line.startsWith('待分配：')&&line.includes('T000')))
+  assert(board.lines.some(line=>line.startsWith('T000 pending ·')))
+  assert(board.lines.every(line=>!line.includes('HELP ')&&!line.includes('goal=')))
   assert.ok(!JSON.stringify(board).includes('Need a concrete next move and full FGS'))
 })
 
@@ -78,7 +79,7 @@ test('platform refresh exposes real instance holders, including completed tasks,
  const root=mkdtempSync(path.join(os.tmpdir(),'platform-instance-refresh-')),script=path.join(root,'skills/tsecbench-api/scripts/tsecbench.py')
  mkdirSync(path.dirname(script),{recursive:true});writeFileSync(script,'import json,sys\nassert sys.argv[1:] == ["list"]\nprint(json.dumps({"challenges":[{"unique_code":"done","is_completed":True,"container_status":"available","container_addr":["127.0.0.1:9001"]},{"unique_code":"live","is_completed":False,"container_status":"available","container_addr":["127.0.0.1:9002"]}]}))\n')
  const store=new Store(':memory:'),p=store.createProject({mode:'benchmark',title:'status',origin:'TSecBench authorized fixture',goal:'verify'}).project,l=new LegionStore(store,p.id)
- try{await discoverBenchmarkTasks(store,{workspaceRoot:root+'/workspaces'} as any,p.id);const lines=l.boardSummary().lines.join('\n');assert.match(lines,/done=available\(completed\)/);assert.match(lines,/live=available/);const events=store.events(p.id).filter(e=>e.type==='legion.instance_updated');assert.equal(events.length,2);await discoverBenchmarkTasks(store,{workspaceRoot:root+'/workspaces'} as any,p.id);assert.equal(store.events(p.id).filter(e=>e.type==='legion.instance_updated').length,2,'unchanged refresh does not manufacture events');assert.equal(store.project(p.id).benchmarkHosts,undefined,'read-only discovery does not start or close instances')}
+ try{await discoverBenchmarkTasks(store,{workspaceRoot:root+'/workspaces'} as any,p.id);const records=l.boardSummary(undefined,true).platformRecords!;assert.equal(records.find((r:any)=>r.taskKey==='done').platformInstance.status,'available');assert.equal(records.find((r:any)=>r.taskKey==='live').platformInstance.status,'available');const events=store.events(p.id).filter(e=>e.type==='legion.instance_updated');assert.equal(events.length,2);await discoverBenchmarkTasks(store,{workspaceRoot:root+'/workspaces'} as any,p.id);assert.equal(store.events(p.id).filter(e=>e.type==='legion.instance_updated').length,2,'unchanged refresh does not manufacture events');assert.equal(store.project(p.id).benchmarkHosts,undefined,'read-only discovery does not start or close instances')}
  finally{store.close();rmSync(root,{recursive:true,force:true})}
 })
 

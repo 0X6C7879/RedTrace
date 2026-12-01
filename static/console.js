@@ -1,11 +1,11 @@
 // Management views share the existing engine APIs; no management-side state store.
 window.systemLogsPage = function () {
   return {
-    active:false,entries:[],query:'',level:'',autoFollow:true,loading:false,error:'',timer:0,updatedAt:'',
+    active:false,etag:'',entries:[],query:'',level:'',autoFollow:true,loading:false,error:'',timer:0,updatedAt:'',
     get filtered(){const q=this.query.trim().toLowerCase();return this.entries.filter(e=>(!this.level||e.level===this.level)&&(!q||(e.source+' '+e.message).toLowerCase().includes(q)))},
     async setActive(active){if(this.active===active)return;this.active=active;clearInterval(this.timer);if(active){await this.load();if(this.active)this.timer=setInterval(()=>{if(this.autoFollow)void this.load()},2000)}},
     destroy(){clearInterval(this.timer)},
-    async load(){if(this.loading)return;this.loading=true;try{const el=this.$refs?.logList,atEnd=!el||el.scrollHeight-el.scrollTop-el.clientHeight<48;this.entries=await capabilityRequest('GET','/console/logs');this.error='';this.updatedAt=new Date().toLocaleTimeString();if(this.autoFollow&&atEnd&&el)this.$nextTick(()=>{el.scrollTop=el.scrollHeight})}catch(e){this.error=e.message}finally{this.loading=false}},
+    async load(){if(this.loading)return;this.loading=true;try{const el=this.$refs?.logList,atEnd=!el||el.scrollHeight-el.scrollTop-el.clientHeight<48;const response=await fetch('/console/logs',{headers:this.etag?{'If-None-Match':this.etag}:{},cache:'no-store'});if(response.status!==304){if(!response.ok)throw new Error('HTTP '+response.status);this.entries=await response.json();this.etag=response.headers.get('ETag')||'';}this.error='';this.updatedAt=new Date().toLocaleTimeString();if(this.autoFollow&&atEnd&&el)this.$nextTick(()=>{el.scrollTop=el.scrollHeight})}catch(e){this.error=e.message}finally{this.loading=false}},
   };
 };
 window.findingsPage = function () {

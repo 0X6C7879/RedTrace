@@ -40,3 +40,10 @@ jobs:
         run: cmd /d /c start-redtrace.cmd --help
       - if: runner.os != 'Windows'
         run: bash ./start-redtrace.sh --help
+
+  leanrea-kali:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t redtrace-leanrea-check .
+      - run: docker run --rm --network none redtrace-leanrea-check bash packages/redtrace-dsh/test/leanrea-linux.sh

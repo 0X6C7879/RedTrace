@@ -8,7 +8,7 @@ const { load, mount } = await import(new URL('../../redtrace-dsh/lib/loader.js',
 const { inspectToolCatalog } = await import(new URL('../compat/tool-catalog.mjs', import.meta.url).href)
 const { runtimeCatalog } = await import(new URL('../compat/console.mjs', import.meta.url).href)
 
-test('idle tool page lists real role/native/REA Schemas, including disabled tools, without starting Agents', async () => {
+test('idle tool page lists real role/native Schemas, including disabled tools, without starting Agents', async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'schema-catalog-test-'))
   const { Context } = await load('vendor/deepseek-harness/vendor/cordis/lib/index.js'), ctx = new Context()
   const stopped = new Set(['redtrace-c2', 'redtrace-web', 'redtrace-knowledge'])
@@ -49,7 +49,6 @@ test('idle tool page lists real role/native/REA Schemas, including disabled tool
       assert(![...tool.roles, ...tool.roleBindings, ...tool.schemas.flatMap((schema: any) => schema.roles)].includes('scout'), tool.name)
     }
     assert.equal(find('fgs_publish').scopes.length, 0)
-    assert.equal(first.tools.filter((t: any) => t.name.startsWith('mcp__rea__')).length, 0)
     assert(!find('nmap')); assert(!find('reverse_tools'))
     assert(first.tools.some((t:any)=>t.name==='legion_inspect'&&t.roles.includes('general')))
     assert(first.tools.some((t: any) => t.name === 'legion_inspect' && t.roles.includes('commander')))

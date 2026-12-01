@@ -38,11 +38,17 @@ window.pluginsPage = function pluginsPage() {
     detailOpen: false,
     detailTimer: null,
 
-    async init() {
-      await this.load();
+    active: false,
+
+    async setActive(active) {
+      if (this.active === active) return;
+      this.active = active;
+      clearInterval(this.pollTimer);
+      if (!active) return;
       this.pollTimer = setInterval(() => {
         if (!document.hidden && !this.addOpen && !this.uninstallOpen && !this.busyId) void this.load();
       }, 5000);
+      await this.load();
     },
 
     destroy() {

@@ -102,7 +102,7 @@ set_system_packages() {
     apt)
       SYSTEM_PACKAGES=(
         tmux openssh-client ca-certificates curl git xz-utils unzip build-essential pkg-config cmake ninja-build swig
-        python3 python3-venv python3-pip python3-dev openjdk-21-jdk-headless
+        python3 python3-venv python3-pip python3-dev openjdk-25-jdk-headless
         libffi-dev libssl-dev libgmp-dev libmpfr-dev libmpc-dev zlib1g-dev
         ruby ruby-dev golang-go nodejs npm jq ripgrep
         gdb radare2 binutils binwalk foremost libimage-exiftool-perl tshark sleuthkit
@@ -114,7 +114,7 @@ set_system_packages() {
         zstd tree procps psmisc time patchelf libcap2-bin valgrind
         qemu-user qemu-user-static afl++ radamsa checksec
         sqlite3 mariadb-client postgresql-client redis-tools
-        ldap-utils smbclient snmp ftp telnet jadx whatweb exploitdb rustc cargo perl
+        ldap-utils smbclient snmp ftp telnet jadx ghidra wabt whatweb exploitdb rustc cargo perl
       )
       ;;
     dnf|yum)
@@ -666,10 +666,11 @@ verify() {
     python3 r2 objdump binwalk exiftool tshark fls ffmpeg foremost
     testdisk john nmap whois hashcat convert curl jq apktool upx
     qemu-system-x86_64 qrencode ffuf nuclei RsaCtfTool qltool zsteg gem go
-    zbarimg sox tesseract
+    zbarimg sox tesseract file nm strings rg sqlite3 jadx wasm-objdump wasm2wat
   )
   if [[ "$(uname -s)" == "Linux" ]]; then
-    checks+=(gdb steghide strace ltrace)
+    checks+=(gdb steghide strace ltrace readelf)
+    if bash "$PROJECT_DIR/skills/ghidra-headless/scripts/find-ghidra.sh" >/dev/null 2>&1; then found+=(ghidra-headless); else missing+=(ghidra-headless); fi
   fi
   export PATH="$CTF_VENV/bin:$BIN_DIR:$GOBIN:$PATH"
   has ruby && export PATH="$GEM_HOME/bin:$PATH"

@@ -1,5 +1,7 @@
 import { Type } from 'typebox'
 
+export const parkResumeWhenSchema = Type.Array(Type.Union(['platform_progress','instance_changed','new_fact','other_tasks_terminal','manual'].map(v => Type.Literal(v))), { minItems: 1, uniqueItems: true })
+
 const text = Type.String({ minLength: 1, pattern: '\\S' })
 const mode = Type.Optional(Type.Union([Type.Literal('amend'), Type.Literal('replace')]))
 const version = Type.Optional(Type.Integer({ minimum: 1 }))

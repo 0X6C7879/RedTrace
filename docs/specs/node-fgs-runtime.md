@@ -98,7 +98,7 @@ manifest 语义:默认开启的插件用 `disabled` 记录停用;默认关闭的
 
 ## Runtime correction contracts (2026-10-13)
 
-Reason owns objectives, FGS and coordination, not Explore tool selection. Legacy Step `requires/plugins` values are ignored by admission and tool registration; goal/isolation changes still require a versioned replacement. REA is default-on and lazy; explicit administrator stop remains authoritative.
+Reason owns objectives, FGS and coordination, not Explore tool selection. Legacy Step `requires/plugins` values are ignored by admission and tool registration; goal/isolation changes still require a versioned replacement. LeanREA is default-on and lazy; explicit administrator stop remains authoritative.
 
 `planningCapacity` exposes `maxSteps/activeSteps/remainingSteps` using the admission configuration and pending/running/paused counts. The legacy `tasks.reason.max_intents` key remains compatible; the settings UI calls it 最大 Step. `acknowledgementBoundary` is a delivered boundary, not an automatic acknowledgement.
 

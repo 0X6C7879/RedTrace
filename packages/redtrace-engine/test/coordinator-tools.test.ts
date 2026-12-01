@@ -27,7 +27,7 @@ test('Soldier native documents work; editable DSH settings hot-load Schema and d
    const names=()=>ctx.tools.getAll(agent).map((tool:any)=>tool.name)
    const invoke=async(name:string,args:any,toolStep=capture())=>(await ctx.tools.execute({agent,signal:new AbortController().signal,toolStep,calls:[{type:'tool-call',name,id:'native-'+ ++call,arguments:JSON.stringify(args)}]})).results[0].result
    const tools=await names();for(const name of ['read','write','edit','glob','grep'])assert(tools.includes(name),role+' '+name)
-   assert.equal(tools.includes('bash'),true);assert(!tools.some((n:string)=>n.startsWith('mcp__rea__')))
+   assert.equal(tools.includes('bash'),true)
    assert.equal((await invoke('write',{file_path:'handoff.md',content:role+' evidence=verified\n'})).isError,false)
    assert.equal((await invoke('read',{file_path:'handoff.md'})).isError,false)
    assert.equal((await invoke('edit',{file_path:'handoff.md',old_string:'verified',new_string:'retained'})).isError,false)

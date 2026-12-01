@@ -113,7 +113,7 @@ export async function runCommander(ctx, engine, worker, signal, projectId) {
     const freshActivation=!handle,resume=freshActivation&&!!await ctx.get('sessionPersistence').stat(SessionId(campaign.sessionId))
     if(freshActivation){
       const cwd=path.join(config.workspaceRoot,projectId);await mkdir(cwd,{recursive:true})
-      const effort=await resolveReasoningEffort(ctx.get('llm'),{provider:worker.provider,model:worker.model,reasoning:campaign.reasoning??model?.reasoning??'auto_max'})
+      const effort=await resolveReasoningEffort(ctx.get('llm'),{provider:worker.provider,model:worker.model,reasoning:campaign.reasoning??worker.reasoning??model?.reasoning??'auto_max'})
       const originalTools=legionTools(store,'commander',projectId,config.maxSteps,()=>{resident.cycle.finished=true},config,todos,()=>configuration.resolvedSnapshot().config)
       const setup=async (scoped,agent)=>{
         agent.model.select({provider:worker.provider,model:worker.model,...(effort?{reasoningEffort:effort}:{})})

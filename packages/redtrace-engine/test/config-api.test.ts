@@ -7,6 +7,23 @@ import os from 'node:os'
 import { serveEngine } from '../src/index.ts'
 import { Configuration } from '../src/config.ts'
 import { MODE_ROLES } from '../../redtrace-dsh/src/roles.ts'
+import { resolveReasoningEffort } from '../../redtrace-dsh/lib/agent.js'
+
+test('Worker reasoning overrides the model policy and otherwise inherits it', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'redtrace-worker-reasoning-'))
+  try {
+    const config = new Configuration(root).resolve({ role_version: 4, providers: { magpie: { api: 'anthropic-messages', base_url: 'http://127.0.0.1:3425', models: [{ id: 'venus/deepseek-flash', reasoning: 'auto_max', reasoning_efforts: { off: null, low: 'low', high: 'high', max: 'max' } }] } }, workers: [
+      { name: 'benchmark-general', provider: 'magpie', model: 'venus/deepseek-flash', roles: ['general'], reasoning: 'max' },
+      { name: 'benchmark-soldier', provider: 'magpie', model: 'venus/deepseek-flash', roles: ['soldier'], reasoning: 'high' },
+      { name: 'benchmark-commander', provider: 'magpie', model: 'venus/deepseek-flash', roles: ['commander'], reasoning: 'high' },
+      { name: 'general-planner', provider: 'magpie', model: 'venus/deepseek-flash', roles: ['general'] },
+      { name: 'general-worker', provider: 'magpie', model: 'venus/deepseek-flash', roles: ['soldier'], reasoning: 'high' },
+    ] })
+    assert.deepEqual(config.workers.map(worker => worker.reasoning), ['max', 'high', 'high', 'auto_max', 'high'])
+    const llm = { async resolveModelInfo(provider: string, model: string) { return { provider, id: model, name: model, reasoning: { efforts: ['off', 'low', 'high', 'max'].map(id => ({ id, name: id })) } } } }
+    assert.deepEqual(await Promise.all(config.workers.map(worker => resolveReasoningEffort(llm, { provider: worker.provider, model: worker.model, reasoning: worker.reasoning! }))), ['max', 'high', 'high', 'max', 'high'])
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
 
 test('initialization copies seed configuration into the managed root and encrypts its secrets in place', () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'redtrace-config-copy-')), source = path.join(root, 'legacy.yaml')
@@ -50,15 +67,15 @@ test('worker mutations probe the live model before commit and retain the old sna
     snapshot = (await call('/worker-config/common-env', 'PUT', { expected_revision: snapshot.revision, entries: [{ name: 'ZULU_VAR', value: 'first' }, { name: 'ALPHA_VAR', value: 'second' }] })).data
     assert.deepEqual(snapshot.common_env.map((entry: { name: string }) => entry.name), ['ZULU_VAR', 'ALPHA_VAR'])
     assert.deepEqual((await call('/worker-config')).data.common_env.map((entry: { name: string }) => entry.name), ['ZULU_VAR', 'ALPHA_VAR'])
-    snapshot = (await call('/worker-config/providers', 'POST', { expected_revision: snapshot.revision, name: 'fixture', api: 'openai-completions', base_url: `http://127.0.0.1:${(model.address() as { port: number }).port}/v1`, api_key: 'fixture-key', models: [{ id: 'fixture', context_window: 10000, max_tokens: 1000 }] })).data
+    snapshot = (await call('/worker-config/providers', 'POST', { expected_revision: snapshot.revision, name: 'fixture', api: 'openai-completions', base_url: `http://127.0.0.1:${(model.address() as { port: number }).port}/v1`, api_key: 'fixture-key', models: [{ id: 'fixture', context_window: 10000, max_tokens: 1000, reasoning_efforts: { low: 'low', high: 'high' } }] })).data
     assert.doesNotMatch(readFileSync(path.join(root, '.redtrace/redtrace.yaml'), 'utf8'), /fixture-key/)
     const staleRevision = snapshot.revision
     snapshot = (await call('/worker-config/common-env', 'PUT', { expected_revision: snapshot.revision, entries: [{ name: 'PROBE_REVISION', value: 'fresh' }] })).data
-    const worker = { expected_revision: snapshot.revision, name: 'soldier', provider: 'fixture', model: 'fixture', priority: 0, max_running: 1 }
+    const worker = { expected_revision: snapshot.revision, name: 'soldier', provider: 'fixture', model: 'fixture', reasoning: 'high', priority: 0, max_running: 1 }
     assert.equal((await call('/worker-config/workers', 'POST', { ...worker, expected_revision: staleRevision })).status, 409)
     assert.equal(probes, 0)
     const saved = await call('/worker-config/workers', 'POST', worker)
-    assert.equal(saved.status, 201); assert.equal(probes, 1); assert.equal(saved.data.engine, 'dsh'); assert.equal(saved.data.workers[0].type, 'dsh')
+    assert.equal(saved.status, 201); assert.equal(probes, 1); assert.equal(saved.data.engine, 'dsh'); assert.equal(saved.data.workers[0].type, 'dsh'); assert.equal(saved.data.workers[0].reasoning, 'high')
     snapshot = (await call('/worker-config/providers', 'POST', { expected_revision: saved.data.revision, name: 'offline', api: 'openai-completions', base_url: 'http://127.0.0.1:1/v1', api_key: 'x', models: [{ id: 'offline' }] })).data
     assert.equal((await call('/worker-config/workers', 'POST', { ...worker, expected_revision: snapshot.revision, name: 'bad', provider: 'offline', model: 'offline' })).status, 422)
     assert.equal((await call('/worker-config')).data.workers.some((item: any) => item.name === 'bad'), false)

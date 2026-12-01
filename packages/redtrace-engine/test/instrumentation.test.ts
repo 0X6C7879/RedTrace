@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {mkdirSync,mkdtempSync,rmSync,unlinkSync,writeFileSync} from 'node:fs'
 import {execFileSync} from 'node:child_process'
+import {createHash} from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 import {Configuration} from '../src/config.ts'
@@ -14,6 +15,18 @@ import type {GraphEvent,Step} from '../src/types.ts'
 const worker={name:'mock',backend:'mock' as const}
 const turn=()=>new Promise<void>(resolve=>setImmediate(resolve))
 const payload=(event:GraphEvent)=>event.payload as Record<string,unknown>
+const sha256=(value:string|Buffer)=>createHash('sha256').update(value).digest('hex')
+async function fingerprint(store:Store,projectId:string,runId:string) {
+  const deadline=Date.now()+5000
+  let events:GraphEvent[]=[]
+  do {
+    events=store.events(projectId).filter(event=>event.type==='run.fingerprint'&&payload(event).runId===runId)
+    if(events.length)break
+    await new Promise(resolve=>setTimeout(resolve,5))
+  } while(Date.now()<deadline)
+  assert.equal(events.length,1,'one fingerprint completes for each Run')
+  return payload(events[0])
+}
 function terminal(event:GraphEvent) {
   const value=payload(event)
   for(const key of ['status','failureCode','cancelReason','timedOut','endedAt'])assert(Object.hasOwn(value,key),`${event.type} missing ${key}`)
@@ -34,13 +47,12 @@ for(const mode of ['general','benchmark'] as const)test(`${mode} Mock execution 
     for(let i=0;i<100&&!store.runs(project.id).some(run=>run.status==='succeeded');i++)await turn()
     const [run]=store.runs(project.id)
     assert.equal(run?.status,'succeeded');assert.equal(store.node<Step>(project.id,step.id).status,'done')
-    const fingerprints=store.events(project.id).filter(event=>event.type==='run.fingerprint')
-    assert.equal(fingerprints.length,1)
-    const fingerprint=payload(fingerprints[0])
-    assert.equal(fingerprint.runId,run.id);assert.match(fingerprint.commit as string,/^[a-f0-9]{40}$/)
-    assert.equal(typeof fingerprint.dirty,'boolean')
-    for(const key of ['configHash','profileHash','treeHash','skillsHash'])assert.match(fingerprint[key] as string,/^[a-f0-9]{64}$/)
-    assert(Number.isFinite(Date.parse(fingerprint.recordedAt as string)))
+    const observed=await fingerprint(store,project.id,run.id)
+    assert.equal(observed.runId,run.id);assert.match(observed.commit as string,/^[a-f0-9]{40}$/)
+    assert.equal(observed.reasoningEffort,null);assert.equal(observed.thinkingBudget,null)
+    assert.equal(typeof observed.dirty,'boolean')
+    for(const key of ['configHash','profileHash','treeHash','skillsHash'])assert.match(observed[key] as string,/^[a-f0-9]{64}$/)
+    assert(Number.isFinite(Date.parse(observed.recordedAt as string)))
     const runEnd=terminal(store.events(project.id).find(event=>event.type==='run.completed')!)
     const stepEnd=terminal(store.events(project.id).find(event=>event.type==='step.completed')!)
     assert.equal(runEnd.status,'succeeded');assert.equal(stepEnd.status,'done')
@@ -63,9 +75,10 @@ for(const versioned of [true,false])test(`fingerprints sample current source and
   mkdirSync(path.join(source,'profiles/redtrace'),{recursive:true});mkdirSync(path.join(source,'skills/fixture'),{recursive:true});mkdirSync(path.join(source,'packages/redtrace-engine/src'),{recursive:true})
   writeFileSync(path.join(source,'package.json'),'{}\n');writeFileSync(path.join(source,'profiles/redtrace/node.cordis.yml'),'plugins: {}\n');writeFileSync(path.join(source,'profiles/redtrace/dsh-packages.json'),'{}\n')
   const skill=path.join(source,'skills/fixture/SKILL.md');writeFileSync(skill,'Fixture skill v1\n');writeFileSync(path.join(source,'packages/redtrace-engine/src/fixture.ts'),'export const fixture=1\n')
-  const git=(...args:string[])=>execFileSync('git',args,{cwd:source,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()
+  const gitBytes=(...args:string[])=>execFileSync('git',args,{cwd:source,stdio:['ignore','pipe','pipe']})
+  const git=(...args:string[])=>gitBytes(...args).toString('utf8').trim()
   let firstCommit:string|null=null
-  if(versioned){git('init','-q');git('add','.');git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','Fixture v1');firstCommit=git('rev-parse','HEAD')}
+  if(versioned){writeFileSync(path.join(source,'.gitignore'),'skills/fixture/ignored.md\nprofiles/redtrace/ignored.yml\n');git('init','-q');git('add','.');git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','Fixture v1');firstCommit=git('rev-parse','HEAD')}
   process.env.REDTRACE_SOURCE_ROOT=source
   const configuration=new Configuration(runtime);configuration.initialize();configuration.commit(configuration.read().revision,raw=>{raw.workers=[{name:'mock',provider:'mock',roles:['soldier'],max_running:1}]})
   const store=new Store(path.join(runtime,'engine.db')),config=configuration.resolvedSnapshot().config,scheduler=new Scheduler(store,config,runMock)
@@ -75,18 +88,26 @@ for(const versioned of [true,false])test(`fingerprints sample current source and
       store.addStep(project.id,{description:'Verify fixture',sourceIds:['origin']})
       for(let i=0;i<100&&!store.runs(project.id).some(run=>run.status==='succeeded');i++)await turn()
       const [run]=store.runs(project.id);assert.equal(run?.status,'succeeded')
-      const events=store.events(project.id).filter(event=>event.type==='run.fingerprint');assert.equal(events.length,1)
-      const value=payload(events[0]);assert.equal(value.runId,run.id)
+      const value=await fingerprint(store,project.id,run.id);assert.equal(value.runId,run.id)
       for(const key of ['treeHash','skillsHash'])assert.match(value[key] as string,/^[a-f0-9]{64}$/)
       return value
     }
     scheduler.start()
     const clean=await execute();assert.equal(clean.commit,firstCommit)
     assert.equal(clean.dirty,versioned?false:null)
+    assert.equal(clean.skillsHash,sha256('Fixture skill v1\n'))
+    if(versioned){
+      assert.equal(clean.treeHash,sha256(''))
+      writeFileSync(path.join(source,'skills/fixture/ignored.md'),'Ignored skill content\n');writeFileSync(path.join(source,'profiles/redtrace/ignored.yml'),'ignored: true\n')
+      const ignored=await execute()
+      for(const key of ['dirty','treeHash','skillsHash'])assert.equal(ignored[key],clean[key],`${key} ignores Git-ignored skills and profiles`)
+    }
     writeFileSync(skill,'Fixture skill v2\n')
     const edited=await execute();assert.equal(edited.commit,firstCommit)
     assert.equal(edited.dirty,versioned?true:null)
     assert.notEqual(edited.treeHash,clean.treeHash);assert.notEqual(edited.skillsHash,clean.skillsHash)
+    assert.equal(edited.skillsHash,sha256('Fixture skill v2\n'))
+    if(versioned)assert.equal(edited.treeHash,sha256(gitBytes('diff','HEAD','--binary','--no-ext-diff','--no-textconv')))
     assert.equal(edited.configHash,clean.configHash);assert.equal(edited.profileHash,clean.profileHash)
     console.log(JSON.stringify({fingerprintFixture:versioned?'git':'no-git',clean,edited}))
     if(versioned){
@@ -97,11 +118,69 @@ for(const versioned of [true,false])test(`fingerprints sample current source and
       assert.equal(committed.treeHash,clean.treeHash);assert.equal(committed.skillsHash,edited.skillsHash)
       const extraProfile=path.join(source,'profiles/redtrace/fixture.yml');writeFileSync(extraProfile,'fixture: true\n')
       const profileAdded=await execute();assert.equal(profileAdded.dirty,true);assert.notEqual(profileAdded.treeHash,committed.treeHash);assert.equal(profileAdded.skillsHash,committed.skillsHash)
+      assert.equal(profileAdded.treeHash,sha256('fixture: true\n'))
       unlinkSync(extraProfile)
       writeFileSync(path.join(source,'skills/fixture/EXTRA.md'),'Extra fixture skill\n')
       const skillAdded=await execute();assert.equal(skillAdded.dirty,true);assert.notEqual(skillAdded.treeHash,committed.treeHash);assert.notEqual(skillAdded.skillsHash,committed.skillsHash)
+      assert.equal(skillAdded.treeHash,sha256('Extra fixture skill\n'));assert.equal(skillAdded.skillsHash,sha256('Extra fixture skill\nFixture skill v2\n'))
     }
   } finally {await scheduler.close();store.close();if(previousRoot===undefined)delete process.env.REDTRACE_SOURCE_ROOT;else process.env.REDTRACE_SOURCE_ROOT=previousRoot;rmSync(root,{recursive:true,force:true})}
+})
+
+test('audit returns before fingerprint IO and records one asynchronous failure',async()=>{
+  const store=new Store(':memory:')
+  try {
+    const project=store.createProject({title:'Async fingerprint fixture',origin:'Local fixture',goal:'Verify'}).project
+    const metadata={id:'unconfigured',project_id:project.id,status:'running'}
+    assert.deepEqual(store.audit(metadata,[]),{accepted:0})
+    const immediate=payload(store.events(project.id).find(event=>event.type==='run.fingerprint')!)
+    for(const key of ['commit','dirty','treeHash','skillsHash','configHash','profileHash'])assert.equal(immediate[key],null)
+    store.runFingerprint={sourceRoot:path.join(os.tmpdir(),'redtrace-missing-source-'+project.id),configHash:sha256('fixture')}
+    const configured={...metadata,id:'configured',engine:'dsh',reasoningEffort:'max',thinkingBudget:16384}
+    assert.deepEqual(store.audit(configured,[]),{accepted:0})
+    assert(store.db.prepare('SELECT 1 FROM audit_runs WHERE id=?').get(configured.id),'audit state is available synchronously')
+    assert.equal(store.events(project.id).filter(event=>event.type==='run.fingerprint'&&payload(event).runId===configured.id).length,0,'fingerprint IO starts after audit returns')
+    store.audit(configured,[])
+    const failed=await fingerprint(store,project.id,configured.id)
+    assert.equal(typeof failed.error,'string');assert((failed.error as string).length>0);assert.equal(failed.configHash,sha256('fixture'))
+    assert.equal(failed.reasoningEffort,'max');assert.equal(failed.thinkingBudget,16384)
+    store.audit(configured,[]);await turn()
+    assert.equal(store.events(project.id).filter(event=>event.type==='run.fingerprint'&&payload(event).runId===configured.id).length,1)
+  } finally {store.close()}
+})
+
+test('DSH fingerprint waits for the resolved effort before recording request controls',()=>{
+  const store=new Store(':memory:')
+  try {
+    const project=store.createProject({title:'Resolved reasoning fixture',origin:'Local fixture',goal:'Verify'}).project
+    const metadata={id:'resolved',project_id:project.id,engine:'dsh',status:'running'}
+    store.audit(metadata,[])
+    assert.equal(store.events(project.id).filter(event=>event.type==='run.fingerprint').length,0)
+    store.audit({...metadata,reasoningEffort:'high',thinkingBudget:16384},[])
+    const observed=payload(store.events(project.id).find(event=>event.type==='run.fingerprint')!)
+    assert.equal(observed.reasoningEffort,'high');assert.equal(observed.thinkingBudget,16384)
+  } finally {store.close()}
+})
+
+test('late fingerprint work does not write after Store closure or Project deletion',()=>{
+  const output=execFileSync(process.execPath,['--input-type=module','-e',`
+    import assert from 'node:assert/strict'
+    import {Store} from ${JSON.stringify(new URL('../src/store.ts',import.meta.url).href)}
+    const closed=new Store(':memory:'),deleted=new Store(':memory:')
+    for(const [index,store] of [closed,deleted].entries()){
+      const project=store.createProject({title:'Late fingerprint fixture',origin:'Local fixture',goal:'Verify'}).project
+      store.runFingerprint={sourceRoot:${JSON.stringify(path.join(os.tmpdir(),'redtrace-missing-source-lifecycle'))},configHash:'fixture'}
+      store.audit({id:'late-'+index,project_id:project.id,status:'running'},[])
+      if(index===0)store.close()
+      else store.db.prepare('DELETE FROM projects WHERE id=?').run(project.id)
+    }
+    process.once('beforeExit',()=>{
+      assert.equal(deleted.db.prepare("SELECT COUNT(*) AS count FROM events WHERE type='run.fingerprint'").get().count,0)
+      deleted.close()
+      console.log('closed and deleted fingerprint work exited cleanly')
+    })
+  `],{encoding:'utf8',stdio:['ignore','pipe','pipe']})
+  assert.equal(output.trim(),'closed and deleted fingerprint work exited cleanly')
 })
 
 test('terminal metadata follows timeout, resume, resolution, replacement and Goal cancellation sources',()=>{
