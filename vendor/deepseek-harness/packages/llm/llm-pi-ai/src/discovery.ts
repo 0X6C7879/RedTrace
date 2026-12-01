@@ -27,7 +27,7 @@ import { normalizeApiKey } from '@deepseek-ai/dsh-credentials'
 import { INVALID_CREDENTIAL_CODE, LlmError } from '@deepseek-ai/dsh-llm'
 import type { LlmDiscoveredModel, LlmModelDiscoveryOperation } from '@deepseek-ai/dsh-llm'
 import { attributionHeaders } from '@deepseek-ai/dsh-llm'
-import { catalogModels } from './catalog.ts'
+import { catalogModels, THINKING_LEVELS } from './catalog.ts'
 
 /**
  * Protocols whose model listing this module can read. OpenAI protocols use
@@ -94,6 +94,60 @@ interface ListingEntry {
   maxTokens?: unknown
   limit?: ListingLimit | null
   top_provider?: ListingTopProvider | null
+  /** Gateway reasoning disclosure: a capability flag and its levels as `{ effort }` rows or bare strings. */
+  reasoning?: unknown
+  supported_reasoning_levels?: unknown
+  /** Gateway paths serving the model natively, such as `/v1/messages`. */
+  native_endpoints?: unknown
+  /** OpenRouter-style request parameters the model accepts. */
+  supported_parameters?: unknown
+}
+
+/** Listing path suffixes that name a pi-ai protocol. */
+const ENDPOINT_PROTOCOLS: readonly (readonly [string, string])[] = [
+  ['/chat/completions', 'openai-completions'],
+  ['/responses', 'openai-responses'],
+  ['/messages', 'anthropic-messages'],
+]
+
+/**
+ * Reasoning levels a listing entry discloses, as level → wire value. Levels
+ * pi-ai does not name are dropped; a gateway's `none` is the wire value of
+ * `off`. A `reasoning: false` flag, or an OpenRouter-style parameter list
+ * without `reasoning`/`include_reasoning`, says the model does not reason.
+ * A model that reasons without naming levels discloses nothing usable.
+ */
+function listedEfforts(entry: ListingEntry | null): Record<string, string | null> | false | undefined {
+  if (entry?.reasoning === false) return false
+  const levels = entry?.supported_reasoning_levels
+  if (Array.isArray(levels) && levels.length > 0) {
+    const efforts: Record<string, string | null> = {}
+    for (const level of levels as readonly unknown[]) {
+      const wire = label(level !== null && typeof level === 'object' ? (level as { effort?: unknown }).effort : level)
+      if (wire === undefined) continue
+      const thinking = wire === 'none' ? 'off' : wire
+      if ((THINKING_LEVELS as readonly string[]).includes(thinking)) efforts[thinking] = wire
+    }
+    return Object.keys(efforts).length > 0 ? efforts : undefined
+  }
+  const parameters = entry?.supported_parameters
+  if (entry?.reasoning === undefined && Array.isArray(parameters)) {
+    return parameters.includes('reasoning') || parameters.includes('include_reasoning') ? undefined : false
+  }
+  return undefined
+}
+
+/** Protocols named by a listing entry's native endpoint paths, in listing order. */
+function listedProtocols(entry: ListingEntry | null): string[] | undefined {
+  const endpoints = entry?.native_endpoints
+  if (!Array.isArray(endpoints)) return undefined
+  const protocols = new Set<string>()
+  for (const endpoint of endpoints as readonly unknown[]) {
+    if (typeof endpoint !== 'string') continue
+    const match = ENDPOINT_PROTOCOLS.find(([suffix]) => endpoint.endsWith(suffix))
+    if (match !== undefined) protocols.add(match[1])
+  }
+  return protocols.size > 0 ? [...protocols] : undefined
 }
 
 /** A positive integer field of a listing entry, or `undefined` when absent or unusable. */
@@ -230,11 +284,15 @@ function readListing(body: unknown): LlmDiscoveredModel[] {
       entry?.limit?.output,
       entry?.top_provider?.max_completion_tokens,
     )
+    const reasoningEfforts = listedEfforts(entry)
+    const protocols = listedProtocols(entry)
     models.push({
       id,
       name,
       ...contextWindow === undefined ? {} : { contextWindow },
       ...maxTokens === undefined ? {} : { maxTokens },
+      ...reasoningEfforts === undefined ? {} : { reasoningEfforts },
+      ...protocols === undefined ? {} : { protocols },
     })
   }
   return models

@@ -349,6 +349,14 @@ export interface LlmDiscoveredModel {
   maxTokens?: number
   /** Accepted input types when disclosed by the catalog or endpoint; absent means unknown. */
   inputModalities?: readonly ModelModality[]
+  /**
+   * Reasoning levels the listing discloses, as level → wire value in the
+   * adapter's level vocabulary, or `false` when it says the model does not
+   * reason; absent means the listing does not say.
+   */
+  reasoningEfforts?: Readonly<Record<string, string | null>> | false
+  /** Wire protocols the endpoint reports serving this model natively; absent means undisclosed. */
+  protocols?: readonly string[]
 }
 
 /**

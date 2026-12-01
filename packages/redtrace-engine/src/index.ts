@@ -15,7 +15,7 @@ import { ProjectEvidence } from './project-evidence.ts'
 import { Configuration } from './config.ts'
 import { Scheduler } from './scheduler.ts'
 import type { RunTask, SelectWorker } from './scheduler.ts'
-import type { ProbeModel } from './config-api.ts'
+import type { ProbeModel, DiscoverModels } from './config-api.ts'
 import { Router, send, queryNumber, body } from './http.ts'
 import { graphRoutes } from './graph-api.ts'
 import { configRoutes } from './config-api.ts'
@@ -29,13 +29,12 @@ import type { RuntimeCatalog } from './console-api.ts'
 import { dshUpdateRoutes } from './dsh-update.ts'
 
 export { Store, Scheduler, Configuration, Router, LegionStore, ProjectEvidence }
-export { refreshGatewayCapabilities, setGatewayCapabilities, modelRouteName } from './models.ts'
 export type * from './types.ts'
-export type { ProbeModel } from './config-api.ts'
+export type { ProbeModel, DiscoverModels } from './config-api.ts'
 export type { StepUpdate } from './store.ts'
 export type { TaskContext, RunTask } from './scheduler.ts'
 
-export async function createEngine(options: { root: string; database?: string; configuration?: string; runTask?: RunTask; selectWorker?: SelectWorker; autoStart?: boolean; probeModel?: ProbeModel; runtimeCatalog?: (namesOnly?: boolean) => RuntimeCatalog | Promise<RuntimeCatalog>; commanderEvents?: (offset:number,limit:number,signal:AbortSignal,projectId?:string,sessionId?:string)=>Promise<unknown>; adapterAvailability?: () => (adapter: string) => boolean }) {
+export async function createEngine(options: { root: string; database?: string; configuration?: string; runTask?: RunTask; selectWorker?: SelectWorker; autoStart?: boolean; probeModel?: ProbeModel; discoverModels?: DiscoverModels; runtimeCatalog?: (namesOnly?: boolean) => RuntimeCatalog | Promise<RuntimeCatalog>; commanderEvents?: (offset:number,limit:number,signal:AbortSignal,projectId?:string,sessionId?:string)=>Promise<unknown>; adapterAvailability?: () => (adapter: string) => boolean }) {
   const [major, minor, patch] = process.versions.node.split('.').map(Number)
   if (major < 24 || major === 25 || (major === 24 && (minor < 22 || minor === 22 && patch < 3)) || (major === 26 && (minor < 13 || minor === 13 && patch < 1))) throw new Error('RedTrace requires Node 24.22.3+ or 26.13.1+')
   const root = path.resolve(options.root), configuration = new Configuration(root, options.configuration)
@@ -43,9 +42,6 @@ export async function createEngine(options: { root: string; database?: string; c
   configuration.initialize()
   // Reject an invalid configuration before the scheduler starts.
   const config = configuration.resolvedSnapshot().config
-  // Populate gateway-discovered model capabilities (reasoning levels, native endpoints).
-  const { refreshGatewayCapabilities: refresh } = await import('./models.ts')
-  await refresh(config)
   const store = new Store(options.database ?? path.join(root, '.redtrace/engine.db'))
   const legion = new LegionStore(store), evidence = new ProjectEvidence(store, configuration.workspaceRoot)
   const adapterGate = options.adapterAvailability?.()
@@ -93,7 +89,7 @@ export async function createEngine(options: { root: string; database?: string; c
   graphRoutes(router, store, (projectId, graphId) => legion.planningTodos(projectId).list(graphId), configuration.workspaceRoot)
   router.add('GET', '/v2/projects/:project/evidence/:artifact', c => new ProjectEvidence(c.url.searchParams.has('graphId')?store.forGraph(c.params.project,c.url.searchParams.get('graphId')!):store.forProject(c.params.project),configuration.workspaceRoot).readPage(c.params.project, c.params.artifact, queryNumber(c.url, 'offset', 0), queryNumber(c.url, 'length', 7600, 1, 7600), c.signal))
   router.add('GET', '/health', () => ({ status: 'ok', engine: 'fgs', node: process.versions.node, schema: 2 }))
-  configRoutes(router, configuration, options.probeModel)
+  configRoutes(router, configuration, options.probeModel, options.discoverModels)
   const dshUpdate = await dshUpdateRoutes(router, path.resolve(process.env.REDTRACE_SOURCE_ROOT || root), scheduler)
   auditRoutes(router, store, configuration.workspaceRoot)
   const capabilities = new Capabilities(managed, root)

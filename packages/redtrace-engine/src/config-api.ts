@@ -9,12 +9,14 @@ import type { EngineConfig, Worker } from './types.ts'
 import type { ReasoningPolicy } from '../../redtrace-dsh/src/types.ts'
 
 export type ProbeModel = (config: EngineConfig, worker: Worker, signal: AbortSignal) => Promise<void>
+/** DSH model discovery for a draft endpoint; returns DSH's normalized listing rows. */
+export type DiscoverModels = (request: { api: string; baseURL: string; apiKey?: string }, signal: AbortSignal) => Promise<unknown[]>
 
 const text = Type.String({ minLength: 1 }), revision = Type.String({ minLength: 64, maxLength: 64, pattern: '^[a-f0-9]+$' })
 const positive = Type.Integer({ minimum: 1 }), policy = Type.Union(['auto_max', 'max', 'xhigh', 'high', 'medium', 'low', 'minimal', 'off'].map(v => Type.Literal(v)))
 const workerSchema = Type.Object({ expected_revision: revision, original_name: Type.Optional(Type.Union([text, Type.Null()])), name: text, provider: text, roles: Type.Optional(Type.Array(Type.Union(FIXED_ROLES.map(role => Type.Literal(role))), { uniqueItems: true })), model: Type.Optional(text), reasoning: Type.Optional(Type.Union(['auto_max', 'max', 'xhigh', 'high', 'medium', 'low', 'minimal', 'off'].map(v => Type.Literal(v)))), enabled: Type.Optional(Type.Boolean()), priority: Type.Integer(), max_running: positive })
 const providerSchema = Type.Object({ expected_revision: revision, name: text, api: Type.Optional(Type.Union(['openai-completions', 'openai-responses', 'anthropic-messages'].map(v => Type.Literal(v)))), base_url: text, api_key: Type.Optional(Type.Union([Type.String(), Type.Null()])), api_key_env: Type.Optional(Type.Union([Type.String(), Type.Null()])), models: Type.Array(Type.Object({ id: text, context_window: Type.Optional(positive), max_tokens: Type.Optional(positive), reasoning: Type.Optional(policy), reasoning_efforts: Type.Optional(Type.Union([Type.Record(Type.String(), Type.Union([Type.String(), Type.Null()])), Type.Boolean(), Type.Null()])), thinking_format: Type.Optional(Type.Union(['auto', 'deepseek', 'openai', 'none'].map(v => Type.Literal(v)))), api: Type.Optional(Type.Union(['openai-completions', 'openai-responses', 'anthropic-messages'].map(v => Type.Literal(v)))), base_url: Type.Optional(text), compat: Type.Optional(Type.Record(Type.String(), Type.Unknown())) }), { minItems: 1 }) })
-export function configRoutes(router: Router, configuration: Configuration, probeModel?: ProbeModel) {
+export function configRoutes(router: Router, configuration: Configuration, probeModel?: ProbeModel, discoverModels?: DiscoverModels) {
   const workerIndex = (raw: RawConfig, name: string) => { const i = raw.workers.findIndex(w => w.name === name); if (i < 0) throw new HttpError(400, 'Worker not found'); return i }
   const workerValue = (b: any, previous?: RawConfig['workers'][number]) => ({ ...previous, ...(b.roles !== undefined ? { roles: b.roles } : {}), ...(b.reasoning !== undefined ? { reasoning: b.reasoning } : {}), name: b.name, provider: b.provider, model: b.model ?? 'mock', enabled: b.enabled ?? true, priority: b.priority, max_running: b.max_running })
   const testCache = new Map<string, { at: number; value: { ok: boolean; status: number | null; duration_ms: number; detail: string; cached: boolean } }>()
@@ -44,6 +46,14 @@ export function configRoutes(router: Router, configuration: Configuration, probe
     const worker = raw.workers.find(w => w.provider === c.params.provider)
     return probeWorker({ ...worker, name: worker?.name ?? '__provider_probe', provider: c.params.provider, model: b.model, enabled: true, priority: worker?.priority ?? 0, max_running: worker?.max_running ?? 1, expected_revision: b.expected_revision }, worker?.name ?? null, c.signal)
   })
+  // Listing metadata only prefills the editor draft; the runtime reads what the user saves to redtrace.yaml.
+  router.add('POST', '/worker-config/providers/discover', async c => {
+    const b = await body(c.req, Type.Object({ provider: Type.Optional(text), api: Type.Union(['openai-completions', 'openai-responses', 'anthropic-messages'].map(v => Type.Literal(v))), base_url: text, api_key: Type.Optional(Type.Union([Type.String(), Type.Null()])) }))
+    if (!discoverModels) throw new HttpError(501, 'Model discovery is unavailable')
+    const stored = b.provider ? configuration.resolvedSnapshot().config.providers[b.provider] : undefined
+    const apiKey = b.api_key || stored?.apiKey || (stored?.apiKeyEnv ? process.env[stored.apiKeyEnv] : undefined)
+    return { models: await discoverModels({ api: b.api, baseURL: b.base_url, ...(apiKey ? { apiKey } : {}) }, c.signal) }
+  })
   router.add('GET', '/worker-config', () => configuration.snapshot())
   router.add('PUT', '/worker-config/llm-polling', async c => {
     const b = await body(c.req, Type.Object({ expected_revision: revision, enabled: Type.Boolean(), models: Type.Record(Type.String(), Type.Array(text, { uniqueItems: true })) }))
@@ -66,7 +76,7 @@ export function configRoutes(router: Router, configuration: Configuration, probe
       raw.providers ??= {}; const original = method === 'PUT' ? raw.providers[c.params.provider] : undefined
       if (method === 'PUT' && !original) throw new HttpError(400, 'Provider not found')
       if (raw.providers[b.name] && (method === 'POST' || b.name !== c.params.provider)) throw new HttpError(409, 'Provider already exists')
-      const value = { api: b.api ?? 'openai-completions' as const, base_url: b.base_url, api_key: b.api_key === null || b.api_key === undefined ? original?.api_key : b.api_key,
+      const value = { api: b.api ?? 'anthropic-messages' as const, base_url: b.base_url, api_key: b.api_key === null || b.api_key === undefined ? original?.api_key : b.api_key,
         api_key_env: b.api_key_env ?? undefined, models: b.models.map(m => ({ id: m.id, context_window: m.context_window ?? 1000000, max_tokens: m.max_tokens ?? 128000, reasoning: (m.reasoning ?? 'auto_max') as ReasoningPolicy, reasoning_efforts: m.reasoning_efforts, thinking_format: m.thinking_format ?? 'auto', ...(m.api ? { api: m.api } : {}), ...(m.base_url ? { base_url: m.base_url } : {}), ...(m.compat ? { compat: m.compat } : {}) })) }
       if (method === 'PUT' && b.name !== c.params.provider) { delete raw.providers[c.params.provider]; for (const w of raw.workers) if (w.provider === c.params.provider) w.provider = b.name }
       raw.providers[b.name] = value

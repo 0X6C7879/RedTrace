@@ -6,7 +6,6 @@ import path from 'node:path'
 import { parse, stringify } from 'yaml'
 import { HttpError, integer, requiredText } from './types.ts'
 import type { EngineConfig, Provider, Worker } from './types.ts'
-import { modelReasoningEfforts } from './models.ts'
 
 type RawModel = { id: string; context_window?: number; max_tokens?: number; reasoning?: Worker['reasoning']; reasoning_efforts?: Record<string, string | null> | boolean | null; thinking_format?: string; api?: Provider['api']; base_url?: string; compat?: Record<string, unknown> }
 type RawProvider = { api: Provider['api']; base_url: string; api_key?: string; api_key_env?: string; models: RawModel[] }
@@ -178,11 +177,7 @@ export class Configuration {
       llm_polling: config.llmPolling,
       tasks: Object.fromEntries(Object.entries(config.taskLimits!).map(([role,limits])=>[role,{timeout:limits.timeout,conclude_timeout:limits.concludeTimeout,...(role==='commander'?{inspection_interval:config.commanderInspection!.active,idle_inspection_interval:config.commanderInspection!.idle,...(config.maxSteps!==null?{max_intents:config.maxSteps}:{}),...(config.maxBenchmarkTasks!=null?{max_benchmark_tasks:config.maxBenchmarkTasks}:{})}:{})}])), common_env: Object.entries(config.commonEnv ?? {}).map(([name, value]) => ({ name, value })),
       providers: Object.entries(raw.providers ?? {}).map(([name, p]) => ({ name, api: p.api, base_url: p.base_url, api_key_configured: !!p.api_key, api_key_env: p.api_key_env ?? null,
-        models: p.models.map(m => {
-          const resolved = config.providers[name]?.models.find(mm => mm.id === m.id)
-          const effective = resolved ? modelReasoningEfforts(resolved, name) : null
-          return { ...m, reasoning: m.reasoning ?? 'auto_max', reasoning_efforts: m.reasoning_efforts ?? null, thinking_format: m.thinking_format ?? 'auto', ...(m.api ? { api: m.api } : {}), ...(m.base_url ? { base_url: m.base_url } : {}), ...(m.compat ? { compat: m.compat } : {}), effective_reasoning_efforts: effective || null }
-        }), referenced: config.workers.some(w => w.provider === name) })),
+        models: p.models.map(m => ({ ...m, reasoning: m.reasoning ?? 'auto_max', reasoning_efforts: m.reasoning_efforts ?? null, thinking_format: m.thinking_format ?? 'auto' })), referenced: config.workers.some(w => w.provider === name) })),
       workers: config.workers.map(w => ({ ...(w.roles ? { roles: w.roles } : {}), name: w.name, type: w.provider === 'mock' ? 'mock' : 'dsh', provider: w.provider, model: w.model, ...(w.reasoning ? { reasoning: w.reasoning } : {}), enabled: w.enabled,
         task_types: w.roles ?? [], priority: w.priority, max_running: w.maxRunning, editable: w.provider !== 'mock' })) }
   }

@@ -112,7 +112,7 @@ export function installModelPolling(ctx, providers, polling = {}) {
 export async function probeModel(ctx, configuration, config, worker, signal) {
   let llm
   const saved = configuration.read()
-  const route = modelRouteName(worker.provider, worker.model, config.providers[worker.provider].api)
+  const route = modelRouteName(config, worker.provider, worker.model)
   const profiles = providerProfiles(config)
   const fiber = ctx.isolate('llm').plugin(async scoped => {
     await mount(scoped, 'vendor/deepseek-harness/packages/llm/llm/lib/index.js')
@@ -134,6 +134,21 @@ export async function probeModel(ctx, configuration, config, worker, signal) {
       }
     }
     if (!finished) throw new Error('Provider stream ended without completion')
+  } finally { await fiber.dispose() }
+}
+
+export async function discoverModels(ctx, request, signal) {
+  let llm, settingsNs
+  const fiber = ctx.isolate('llm').isolate('piAiProviders').plugin(async scoped => {
+    await mount(scoped, 'vendor/deepseek-harness/packages/llm/llm/lib/index.js')
+    await mount(scoped, 'vendor/deepseek-harness/packages/llm/llm-pi-ai/lib/index.js', { providers: {} })
+    llm = scoped.get('llm')
+    // llm-pi-ai registers discovery under its Loader entry id, falling back to its package namespace.
+    settingsNs = scoped.fiber.entry?.options.id ?? 'llm-pi-ai'
+  })
+  try {
+    await fiber.await()
+    return await llm.discoverModels(settingsNs, request, signal)
   } finally { await fiber.dispose() }
 }
 
