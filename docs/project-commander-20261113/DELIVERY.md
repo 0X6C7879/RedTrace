@@ -10,7 +10,7 @@
 6. **Sapper-v2**：复用四角色动态实例、HELP/REPORT/MESSAGE 和实际交付状态、STATE/Board、原生压缩与接力、模型升降、Park/恢复、经验 FTS5/迁移/复验与证据验收。新 Run 使用独立 Workspace，旧 Workspace 和未知副作用处理保留。共享原有并发容量，无新增全局锁、执行器、模型池或中间件。新增仅需求要求的归属与唯一性约束，未新增额外控制机制；没有范围外重构。
 7. **数据库**：现场原有 0 Project / 0 节点，升级后完整性 ok、无外键错误，保留 1 条旧 Campaign 归档。另对单项目和多项目旧库执行真实保留迁移、重启幂等与失败事务回滚测试。现场备份：/Users/lxy/Downloads/RedTrace/.redtrace/project-commander-upgrade-20261113/engine.before.db。
 8. **测试**：Engine 276 项：275 通过、1 条件跳过；DSH 59 项：58 通过、1 条件跳过。TypeScript、完整 dsh:build、补丁检查通过。两条真实 DSH 会话并发和 A 事件不唤醒 B 已用本地模型协议夹具验证。原基线 4 个知识库环境失败，在独立测试 venv 安装仓库既有 requirements 后通过；未改生产配置。
-9. **未验收项**：未调用真实模型智能或真实 Benchmark 平台，未验证 VPN、真实实例/扣分提示/flag 提交；不把协议夹具冒充这些验收。原有 Chisel 测试因 tools/bin/chisel 缺失跳过；真实 Ghidra 测试未设置 REDTRACE_REA_REAL_TESTS=1。真实模型吞吐/成本没有测量，不能据此声称提升。
+9. **未验收项**：未调用真实模型智能或真实 Benchmark 平台，未验证 VPN、真实实例/扣分提示/flag 提交；不把协议夹具冒充这些验收。原有 Chisel 测试因 tools/bin/chisel 缺失跳过；真实 Ghidra 测试当时未启用。真实模型吞吐/成本没有测量，不能据此声称提升。
 10. **启动/使用**：原服务已在 http://127.0.0.1:8000/ 重启并返回 200（PID 44799）。以后仍在原目录使用 ./start-redtrace.sh 或 Windows start-redtrace.cmd；新建时选模式，现有 Worker 配置和容量继续使用。详细 API、迁移与操作见 GUIDE.md。
 
 ## 可逆交付

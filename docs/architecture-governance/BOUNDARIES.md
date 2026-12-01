@@ -63,7 +63,7 @@ Use `L` for the launcher's `runtimeRoot`, `S` for `REDTRACE_SOURCE_ROOT`, and `C
 | Consumer | Selected root |
 | --- | --- |
 | Boot package, vendor dynamic modules, DSH session `lib/`, Engine Web Search dependency | `C` |
-| Resources, ordinary user module paths, REA CLI/Skill | `S` (reserved loader prefixes still select `C`) |
+| Resources, ordinary user module paths, LeanREA Skill / native CLI | `S` (reserved loader prefixes still select `C`) |
 | Profile's Engine compatibility modules and their relative static DSH imports | `C` (`S` already equals `C` when no rewrite is needed) |
 | Native builder, native sources and Engine addon | `C` |
 

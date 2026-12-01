@@ -123,7 +123,7 @@ export class Capabilities {
     this.mcpCache = { signature, configs }; return structuredClone(configs)
   }
   private buildMcpConfigs() {
-    return this.servers().filter(s => s.enabled && s.name.toLowerCase() !== 'rea').map(s => {
+    return this.servers().filter(s => s.enabled).map(s => {
       const config = { ...s.config, ...s.config.agents?.dsh, serverName: s.name }
       for (const key of ['enabled', 'agents', 'name']) delete config[key]
       config.transport = config.transport ?? config.type ?? (config.url ? 'streamable-http' : 'stdio')

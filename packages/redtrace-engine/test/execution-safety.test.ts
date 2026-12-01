@@ -10,8 +10,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { Store } from '../src/store.ts'
 import { Operations } from '../src/operations.ts'
-import { executeWebshell, executeOperation } from '../src/operation-execution.ts'
-import { ExecutionError, executionResult, commandFrame, parseCommandFrame, validateExecutionResult } from '../src/execution-result.ts'
+import { request, executeWebshell, executeOperation } from '../src/operation-execution.ts'
+import { ExecutionError, errorResult, executionResult, commandFrame, parseCommandFrame, validateExecutionResult } from '../src/execution-result.ts'
 import { dispatchVerb, VerbDispatchError } from '../src/capability-verbs.ts'
 import { fixtureFrame, fixtureAuthorize } from './execution-fixture.ts'
 import { serveEngine } from '../src/index.ts'
@@ -246,4 +246,43 @@ test('beacon ingress mounts plugins, serializes tasks and rejects stale attempts
     // Results of a legitimately dispatched task remain accepted after stop.
     assert.equal((await request(`/c2/sessions/${session.session_id}/results/${b.id}`, { ...executionResult('existing evidence', 0), attempt_id: b.attempt_id }, headers)).status, 200)
   } finally { await engine.close(); rmSync(root, { recursive: true, force: true }) }
+})
+
+
+test('timeout, connection refusal and real SSH output truncation retain failure/unknown, not target-negative evidence', async () => {
+  const hanging=createServer((_req,_res)=>{})
+  await new Promise<void>(resolve=>hanging.listen(0,'127.0.0.1',resolve))
+  const port=(hanging.address() as {port:number}).port
+  try {
+    await assert.rejects(request(`http://127.0.0.1:${port}`,{timeout:0.03}),error=>{
+      const result=errorResult(error)
+      assert.equal(result.error_code,'TIMEOUT');assert.equal(result.completion,'unknown');assert.equal(result.exit_code,null)
+      return true
+    })
+  } finally { hanging.closeAllConnections();await new Promise<void>(resolve=>hanging.close(()=>resolve())) }
+  await assert.rejects(request(`http://127.0.0.1:${port}`),error=>{
+    const result=errorResult(error)
+    assert.equal(result.error_code,'TRANSPORT_ERROR');assert.equal(result.completion,'unknown');assert.equal(result.exit_code,null)
+    return true
+  })
+  const key=generateKeyPairSync('rsa',{modulusLength:2048}).privateKey.export({type:'pkcs1',format:'pem'})
+  const clients=new Set<any>()
+  const server=new ssh2.Server({hostKeys:[key]},client=>{
+    clients.add(client);client.on('error',()=>{});client.on('close',()=>clients.delete(client))
+    client.on('authentication',ctx=>ctx.accept())
+    client.on('ready',()=>client.on('session',accept=>accept().on('exec',accept=>{
+      const stream=accept();stream.on('error',()=>{});stream.end(Buffer.alloc(2*1024*1024+1,65))
+    })))
+  })
+  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve))
+  try {
+    const resource={id:'local-truncation',kind:'c2_session',target:'127.0.0.1',metadata_json:JSON.stringify({connection_type:'direct',shell_type:'ssh',port:(server.address() as {port:number}).port}),secret_json:JSON.stringify({username:'fixture',password:'fixture'})}
+    await assert.rejects(executeOperation(resource,{action:'command',input_json:JSON.stringify({command:'fixture output',timeout:3})},'.',new AbortController().signal),error=>{
+      const result=errorResult(error)
+      assert.equal(result.error_code,'PROTOCOL_ERROR');assert.equal(result.truncated,true)
+      assert.equal(result.completion,'unknown');assert.equal(result.exit_code,null)
+      assert(result.combined_output.length>0,'partial observations survive truncation')
+      return true
+    })
+  } finally { for(const client of clients)client.end();await new Promise<void>(resolve=>server.close(()=>resolve())) }
 })

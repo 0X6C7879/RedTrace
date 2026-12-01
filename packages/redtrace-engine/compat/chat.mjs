@@ -66,7 +66,7 @@ export function mountGlobalChat(ctx,engine,refresh) {
     const worker=(selected?[selected]:conversationWorkers(config,chat.projectId?store.project(chat.projectId).mode:undefined)).filter(w=>runs.filter(r=>r.worker===w.name).length+commands.filter(c=>c.workerName===w.name).length+others.filter(c=>c.workerName===w.name).length<w.maxRunning).sort((a,b)=>a.priority-b.priority)[0]
     if(!worker)throw new HttpError(selectedWorker?409:422,selectedWorker?'Selected model route capacity is full':'Configure an enabled DSH Commander model route for global conversations')
     if(reasoning){const info=await ctx.get('llm').resolveModelInfo(worker.provider,worker.model);if(!info.reasoning?.efforts.some(e=>e.id===reasoning))throw new HttpError(422,'Selected model does not support this reasoning effort')}
-    const model=config.providers[worker.provider].models.find(m=>m.id===worker.model),effort=await resolveReasoningEffort(ctx.get('llm'),{provider:worker.provider,model:worker.model,reasoning:reasoning??model?.reasoning??'auto_max'})
+    const model=config.providers[worker.provider].models.find(m=>m.id===worker.model),effort=await resolveReasoningEffort(ctx.get('llm'),{provider:worker.provider,model:worker.model,reasoning:reasoning??worker.reasoning??model?.reasoning??'auto_max'})
     const abort=new AbortController(),signal=AbortSignal.any([abort.signal,AbortSignal.timeout(config.decideTimeout*1000)])
     chats.save({...chat,status:'running',selectedWorker,reasoning,workerName:worker.name,error:undefined,updatedAt:new Date().toISOString()})
     let handle,failure

@@ -1,6 +1,6 @@
 ---
 name: ghidra-headless
-description: "Ghidra 无界面反编译/函数/字符串/符号/调用图批量导出的旧备用；可见时优先 REA Skill。"
+description: "Ghidra 无界面反编译、函数/字符串/符号/调用图批量导出；可见时优先 LeanREA Skill。"
 allowed-tools:
   - Bash
   - Read
@@ -10,7 +10,7 @@ allowed-tools:
 
 # Ghidra Headless Analysis
 
-Prefer `reverse-engineer-anything` when available. These scripts remain for
+Prefer `leanrea` when available. These scripts remain for
 unverified batch/export and platform coverage; do not reinstall engines during
 evaluation. Read their output before treating it as verified Fact/Finding.
 

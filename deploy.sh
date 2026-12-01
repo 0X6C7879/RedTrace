@@ -29,7 +29,7 @@ NUCLEI_VERSION="${REDTRACE_NUCLEI_VERSION:-3.11.0}"
 CODEGRAPH_VERSION="${REDTRACE_CODEGRAPH_VERSION:-1.5.0}"
 RSACTFTOOL_REVISION="${REDTRACE_RSACTFTOOL_REVISION:-7c98848f1945de3e67a420871e8672f5ad9aa5d5}"
 CTF_TOOL_INSTALLER="$PROJECT_DIR/install-security-toolchain.sh"
-JAVA_INSTALL_DIR="${REDTRACE_JAVA_HOME:-$PROJECT_DIR/.redtrace/runtime/temurin-21}"
+JAVA_INSTALL_DIR="${REDTRACE_JAVA_HOME:-$PROJECT_DIR/.redtrace/runtime/temurin-25}"
 DISTRO_ID=""
 PACKAGE_MANAGER=""
 
@@ -289,7 +289,7 @@ ensure_java() {
   if has java; then
     major="$(java_major_version || true)"
   fi
-  if [[ "$major" =~ ^[0-9]+$ ]] && ((major >= 21)); then
+  if [[ "$major" =~ ^[0-9]+$ ]] && ((major >= 25)); then
     log "Java $(java -version 2>&1 | head -n 1) already satisfies Ghidra"
     return
   fi
@@ -301,9 +301,9 @@ ensure_java() {
     *) die "unsupported Temurin architecture: $machine" ;;
   esac
   temp_dir="$(mktemp -d)"
-  log "resolving the latest Temurin 21 JDK for $java_arch"
+  log "resolving the latest Temurin 25 JDK for $java_arch"
   curl -fsSL \
-    "https://api.adoptium.net/v3/assets/latest/21/hotspot?architecture=$java_arch&image_type=jdk&os=linux&vendor=eclipse" \
+    "https://api.adoptium.net/v3/assets/latest/25/hotspot?architecture=$java_arch&image_type=jdk&os=linux&vendor=eclipse" \
     -o "$temp_dir/assets.json"
   asset_info="$(
     python3 - "$temp_dir/assets.json" <<'PY'
@@ -313,7 +313,7 @@ import sys
 with open(sys.argv[1], encoding="utf-8") as handle:
     assets = json.load(handle)
 if not assets:
-    raise SystemExit("Temurin API returned no matching Java 21 asset")
+    raise SystemExit("Temurin API returned no matching Java 25 asset")
 package = assets[0]["binary"]["package"]
 print(f'{package["link"]}\t{package["checksum"]}')
 PY
@@ -340,8 +340,8 @@ PY
   rm -rf -- "$temp_dir"
   hash -r
   major="$(java_major_version || true)"
-  [[ "$major" =~ ^[0-9]+$ ]] && ((major >= 21)) \
-    || die "Temurin 21 installation failed verification"
+  [[ "$major" =~ ^[0-9]+$ ]] && ((major >= 25)) \
+    || die "Temurin 25 installation failed verification"
 }
 
 ensure_npm_cli() {
@@ -360,11 +360,24 @@ ensure_npm_cli() {
 ensure_playwright_skill() {
   [[ -f "$PLAYWRIGHT_SKILL_DIR/SKILL.md" ]] || die "playwright-skill SKILL.md is missing"
   [[ -f "$PLAYWRIGHT_SKILL_DIR/run.js" ]] || die "playwright-skill run.js is missing"
-  has node || die "node is required for the playwright-skill"
-  has npm || die "npm is required for the playwright-skill"
-  (cd "$PLAYWRIGHT_SKILL_DIR" && npm install)
-  (cd "$PLAYWRIGHT_SKILL_DIR" && npx playwright install chromium)
-  log "playwright-skill dependencies and Chromium are ready"
+  (cd "$PROJECT_DIR" && npm ci)
+  if [[ "$OS" == "Linux" ]]; then
+    "$PROJECT_DIR/node_modules/.bin/playwright" install --with-deps chromium
+  else
+    "$PROJECT_DIR/node_modules/.bin/playwright" install chromium
+  fi
+  [[ -f "$PROJECT_DIR/plugins/reverse/skills/leanrea/SKILL.md" ]] || die "vendored LeanREA Skill is missing"
+  "$PROJECT_DIR/node_modules/.bin/asar" --version >/dev/null
+  "$PROJECT_DIR/node_modules/.bin/electron-fuses" --help >/dev/null
+  "$PROJECT_DIR/node_modules/.bin/prettier" --version >/dev/null
+  if [[ "$OS" == "Linux" && "$DISTRO_ID" == "kali" ]]; then
+    local command
+    for command in file readelf nm objdump strings rg jq sqlite3 go r2 jadx apktool binwalk tshark wasm-objdump wasm2wat unzip; do
+      has "$command" || die "LeanREA prerequisite missing: $command"
+    done
+    [[ -x /usr/share/ghidra/support/analyzeHeadless ]] || die "LeanREA prerequisite missing: Ghidra headless"
+  fi
+  log "playwright-skill, LeanREA native CLI dependencies and Chromium are ready"
 }
 
 ensure_uv() {

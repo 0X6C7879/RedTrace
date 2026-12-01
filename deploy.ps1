@@ -6,5 +6,9 @@ $config = if ($env:REDTRACE_CONFIG_PATH) { $env:REDTRACE_CONFIG_PATH } else { Jo
 if (-not (Test-Path $config)) {
     Copy-Item (Join-Path $root 'redtrace.local.example.yaml') $config
 }
+& npm ci --prefix $root
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+& (Join-Path $root 'node_modules/.bin/playwright.cmd') install chromium
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & (Join-Path $root 'start-redtrace.cmd') --config $config @args
 exit $LASTEXITCODE

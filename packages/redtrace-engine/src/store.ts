@@ -4,11 +4,13 @@ import { TOOL_DOMAINS } from '../../redtrace-dsh/src/tool-domains.ts'
 import { parseExitStatus } from '../../../vendor/deepseek-harness/packages/shell/shell/src/render.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { CommanderTodos, taskTodoPlanner } from './legion-todos.ts'
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
+import { lstat, readdir, readFile, readlink } from 'node:fs/promises'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
-import { execFileSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { EventEmitter } from 'node:events'
+import { promisify } from 'node:util'
 import { CONTEXT_FACT_SQL, factTitle, nodeContent } from './graph-content.ts'
 import { activeEvidence, HttpError, integer, now, requiredText, isScopeId } from './types.ts'
 import type { Activity, Evidence, Fact, Finding, Goal, Graph, GraphEvent, GraphNode, Input, Json, LegionAssignment, Project, ProjectGraph, Run, Step, Worker, GraphPlanner, TaskAssignment, EngineConfig } from './types.ts'
@@ -16,6 +18,7 @@ import { conversationAuditEvents } from './audit-projection.ts'
 
 export const ACTIVE_NODE_SQL = "COALESCE(json_extract(data,'$.deleted'),0)=0"
 export const STATE_EVENT_SQL = "type NOT IN ('run.fingerprint','run.completed','step.completed','task.started','task.completed')"
+const execFileAsync = promisify(execFile)
 const toolAliases=new Map<string,[string,string]>([...Object.entries(TOOL_DOMAINS).flatMap(([name,actions])=>Object.entries(actions).map(([action,original])=>[original,[name,action]] as [string,[string,string]])),['http_batch',['http_session','batch']],['http_replay',['http_session','replay']]])
 // Native calls retain arguments as JSON text; older callers supply an object.
 const auditArguments = (alias: string) => `(CASE WHEN json_valid(json_extract(${alias}.data,'$.arguments')) THEN json_extract(${alias}.data,'$.arguments') END)`
@@ -29,7 +32,7 @@ export interface StepUpdate { description?: string; sourceIds?: string[]; goalId
 function graphEventPayload(payload: unknown, observation = false): Record<string, Json> {
   if (!payload || typeof payload !== 'object') return {}
   const values = payload as Record<string, unknown>, result: Record<string, Json> = {}
-  for (const key of ['runId', 'targetId', 'reason', 'mode', 'graphId', 'goalId', 'factSeq', 'endedSeq', 'evidenceSeq', 'hintSeq', 'criticalSeq', 'baseRevision', 'retryAfter', 'version', 'planVersion', 'taskKey', 'difficulty', 'messageId', 'type', 'sender', 'receiver', ...(observation ? ['projectId', 'stepId', 'commit', 'dirty', 'treeHash', 'skillsHash', 'configHash', 'profileHash', 'recordedAt', 'status', 'failureCode', 'cancelReason', 'timedOut', 'endedAt', 'accepted', 'observedAt'] : [])]) {
+  for (const key of ['runId', 'targetId', 'reason', 'mode', 'graphId', 'goalId', 'factSeq', 'endedSeq', 'evidenceSeq', 'hintSeq', 'criticalSeq', 'baseRevision', 'retryAfter', 'version', 'planVersion', 'taskKey', 'difficulty', 'messageId', 'type', 'sender', 'receiver', ...(observation ? ['projectId', 'stepId', 'commit', 'dirty', 'treeHash', 'skillsHash', 'configHash', 'profileHash', 'reasoningEffort', 'thinkingBudget', 'recordedAt', 'error', 'status', 'failureCode', 'cancelReason', 'timedOut', 'endedAt', 'accepted', 'observedAt'] : [])]) {
     const value = values[key]
     if (value === null || ['string', 'number', 'boolean'].includes(typeof value)) result[key] = value as Json
   }
@@ -90,6 +93,7 @@ export class Store {
   }
   private depth = 0
   private pending = new Set<string>()
+  private fingerprinting = new Set<string>()
   private pendingSteps = new Set<string>()
   private notifications = new Set<string>()
   private stepNotifications = new Set<string>()
@@ -967,6 +971,7 @@ export class Store {
     this.audit({ id: run.id, project_id: run.projectId, intent_id: run.stepId, task_type: run.activity === 'plan' ? 'general' : step?.role ?? executorRole(this.project(run.projectId).mode), phase: run.activity,
       graph_id:run.graphId??null, worker: run.worker, provider: run.provider ?? run.backend, engine: run.backend, model: run.model ?? null, execution_profile: step?.executionProfile ?? 'direct', session_id: run.id,
       workspace_kind: 'local', workspace_ref: '', workspace_root: run.workspaceRoot ?? '', status: run.status === 'succeeded' ? 'completed' : run.status,
+      ...(run.reasoningEffort === undefined ? {} : { reasoningEffort: run.reasoningEffort }), ...(run.thinkingBudget === undefined ? {} : { thinkingBudget: run.thinkingBudget }),
       started_at: run.startedAt, ended_at: run.endedAt, error: run.error, exit_code: run.status === 'succeeded' ? 0 : null, run_status:run.status, failure_code:run.failureCode??null, cancel_reason:run.cancelReason??null, timed_out:run.timedOut??run.failureCode==='TIMEOUT', cancelled: run.status === 'cancelled',
       input_tokens: run.inputTokens, output_tokens: run.outputTokens, cache_read_tokens: run.cacheReadTokens, cache_write_tokens: run.cacheWriteTokens }, [])
   }
@@ -984,38 +989,71 @@ export class Store {
       }
       const encoded = JSON.stringify(result)
       if (row?.data !== encoded) this.db.prepare('INSERT INTO audit_runs VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(id, projectId, encoded)
-      if (!saved) {
+      const fingerprintEvent = this.db.prepare("SELECT 1 FROM events WHERE project_id=? AND type='run.fingerprint' AND json_extract(data,'$.runId')=? LIMIT 1").get(projectId,id)
+      const fingerprintReady = result.engine !== 'dsh' || Object.hasOwn(result, 'reasoningEffort') || result.status !== 'running'
+      const fingerprintDue = !fingerprintEvent && fingerprintReady && !this.fingerprinting.has(id)
+      if (!saved || fingerprintDue) {
+        if (fingerprintDue) {
         const fingerprint:Record<string,Json>={commit:null,dirty:null,treeHash:null,skillsHash:null,configHash:this.runFingerprint?.configHash??null,profileHash:null}
+        fingerprint.reasoningEffort = result.reasoningEffort ?? null
+        fingerprint.thinkingBudget = result.thinkingBudget ?? null
         if(this.runFingerprint){
-          const {sourceRoot}=this.runFingerprint,skillsRoot=path.join(sourceRoot,'skills'),tree=createHash('sha256'),skills=createHash('sha256')
-          const content=(file:string)=>lstatSync(file).isSymbolicLink()?Buffer.from(readlinkSync(file)):readFileSync(file)
-          const skillFiles=readdirSync(skillsRoot,{recursive:true,withFileTypes:true}).filter(entry=>entry.isFile()||entry.isSymbolicLink()).map(entry=>path.join(entry.parentPath,entry.name)).sort()
-          for(const file of skillFiles)skills.update(content(file))
-          fingerprint.skillsHash=skills.digest('hex')
-          fingerprint.profileHash=createHash('sha256').update(Buffer.concat(['node.cordis.yml','dsh-packages.json'].map(file=>readFileSync(path.join(sourceRoot,'profiles/redtrace',file))))).digest('hex')
-          if(existsSync(path.join(sourceRoot,'.git'))){
-            const options={cwd:sourceRoot,maxBuffer:Infinity}
-            fingerprint.commit=execFileSync('git',['rev-parse','HEAD'],options).toString('utf8').trim()
-            const diff=execFileSync('git',['diff','HEAD','--binary','--no-ext-diff','--no-textconv'],options)
-            const untracked=execFileSync('git',['ls-files','--others','-z','--','skills/','profiles/'],options).toString('utf8').split('\0').filter(Boolean).sort()
-            fingerprint.dirty=diff.length>0||untracked.length>0
-            tree.update(diff)
-            for(const file of untracked)tree.update(content(path.join(sourceRoot,file)))
-          }else{
-            // Hash source files, excluding installed dependencies and generated runtime state.
-            const excluded=new Set(['.git','node_modules','.redtrace','.redtrace-secrets','.codegraph','.fast','workspaces','datas','logs','output','__pycache__','.venv','venv'])
-            const files:string[]=[],directories=[sourceRoot]
-            for(const directory of directories)for(const entry of readdirSync(directory,{withFileTypes:true})){
-              const file=path.join(directory,entry.name),relative=path.relative(sourceRoot,file).replaceAll('\\','/')
-              if(excluded.has(entry.name)||entry.name.startsWith('.venv-')||entry.name==='.env'||entry.name.startsWith('.env.')||entry.name.endsWith('.tsbuildinfo')||['redtrace.yaml','redtrace.local.yaml','packages/redtrace-dsh/lib','packages/redtrace-engine/src/native/target','packages/redtrace-engine/src/native/redtrace_native.node','packages/redtrace-engine/src/native/build.sha256'].includes(relative)||/^vendor\/deepseek-harness\/.*\/lib$/.test(relative))continue
-              if(entry.isDirectory())directories.push(file)
-              else if(entry.isFile()||entry.isSymbolicLink())files.push(file)
-            }
-            for(const file of files.sort())tree.update(content(file))
-          }
-          fingerprint.treeHash=tree.digest('hex')
+          this.fingerprinting.add(id)
+          const {sourceRoot}=this.runFingerprint,graphId=result.graph_id
+          void (async()=>{
+            // Defer process startup and IO until the creating transaction has returned.
+            await Promise.resolve()
+            try{
+              const tree=createHash('sha256'),skills=createHash('sha256')
+              const content=async(file:string)=>(await lstat(file)).isSymbolicLink()?Buffer.from(await readlink(file)):readFile(file)
+              let skillFiles:string[]
+              if((await readdir(sourceRoot)).includes('.git')){
+                const options={cwd:sourceRoot,maxBuffer:Infinity,encoding:'buffer' as const}
+                const [commit,diff,untracked,listed]=await Promise.all([
+                  execFileAsync('git',['rev-parse','HEAD'],options),
+                  execFileAsync('git',['diff','HEAD','--binary','--no-ext-diff','--no-textconv'],options),
+                  execFileAsync('git',['ls-files','--others','--exclude-standard','-z','--','skills/','profiles/'],options),
+                  execFileAsync('git',['ls-files','--cached','--others','--exclude-standard','-z','--','skills/'],options),
+                ])
+                fingerprint.commit=commit.stdout.toString('utf8').trim()
+                const files=untracked.stdout.toString('utf8').split('\0').filter(Boolean).sort()
+                fingerprint.dirty=diff.stdout.length>0||files.length>0
+                tree.update(diff.stdout)
+                for(const file of files)tree.update(await content(path.join(sourceRoot,file)))
+                const included=new Set(listed.stdout.toString('utf8').split('\0').filter(Boolean))
+                const includedDirectories=new Set<string>(),directories=[sourceRoot]
+                for(const file of included)for(let directory=path.posix.dirname(file);directory!=='.';directory=path.posix.dirname(directory))includedDirectories.add(directory)
+                skillFiles=[]
+                for(const directory of directories)for(const entry of await readdir(directory,{withFileTypes:true})){
+                  const file=path.join(directory,entry.name),relative=path.relative(sourceRoot,file).replaceAll('\\','/')
+                  if(entry.isDirectory()&&includedDirectories.has(relative))directories.push(file)
+                  else if((entry.isFile()||entry.isSymbolicLink())&&included.has(relative))skillFiles.push(file)
+                }
+              }else{
+                // Hash source files, excluding installed dependencies and generated runtime state.
+                const excluded=new Set(['.git','node_modules','.redtrace','.redtrace-secrets','.codegraph','.fast','workspaces','datas','logs','output','__pycache__','.venv','venv'])
+                const files:string[]=[],directories=[sourceRoot]
+                for(const directory of directories)for(const entry of await readdir(directory,{withFileTypes:true})){
+                  const file=path.join(directory,entry.name),relative=path.relative(sourceRoot,file).replaceAll('\\','/')
+                  if(excluded.has(entry.name)||entry.name.startsWith('.venv-')||entry.name==='.env'||entry.name.startsWith('.env.')||entry.name.endsWith('.tsbuildinfo')||['redtrace.yaml','redtrace.local.yaml','packages/redtrace-dsh/lib','packages/redtrace-engine/src/native/target','packages/redtrace-engine/src/native/redtrace_native.node','packages/redtrace-engine/src/native/build.sha256'].includes(relative)||/^vendor\/deepseek-harness\/.*\/lib$/.test(relative))continue
+                  if(entry.isDirectory())directories.push(file)
+                  else if(entry.isFile()||entry.isSymbolicLink())files.push(file)
+                }
+                for(const file of files.sort())tree.update(await content(file))
+                skillFiles=files.filter(file=>path.relative(sourceRoot,file).replaceAll('\\','/').startsWith('skills/'))
+              }
+              fingerprint.treeHash=tree.digest('hex')
+              for(const file of skillFiles.sort())skills.update(await content(file))
+              fingerprint.skillsHash=skills.digest('hex')
+              fingerprint.profileHash=createHash('sha256').update(Buffer.concat(await Promise.all(['node.cordis.yml','dsh-packages.json'].map(file=>readFile(path.join(sourceRoot,'profiles/redtrace',file)))))).digest('hex')
+            }catch(error){fingerprint.error=error instanceof Error?error.message:String(error)}
+            // A closed Store or deleted/rolled-back Run no longer has an event owner.
+            if(!this.db.isOpen||!this.db.prepare('SELECT 1 FROM audit_runs WHERE id=? AND project_id=?').get(id,projectId)){this.fingerprinting.delete(id);return}
+            this.event(projectId,'run.fingerprint',null,{runId:id,graphId,...fingerprint,recordedAt:now()})
+            this.fingerprinting.delete(id)
+          })()
+        }else this.event(projectId,'run.fingerprint',null,{runId:id,graphId:result.graph_id,...fingerprint,recordedAt:now()})
         }
-        this.event(projectId,'run.fingerprint',null,{runId:id,graphId:result.graph_id,...fingerprint,recordedAt:now()})
         if(project.mode==='benchmark'&&typeof result.graph_id==='string'){
           const graph=this.projectGraph(projectId,result.graph_id)
           if(graph.type==='benchmark_task'&&!this.db.prepare("SELECT 1 FROM events WHERE project_id=? AND type='task.started' AND (graph_id=? OR json_extract(data,'$.taskKey')=?) LIMIT 1").get(projectId,graph.id,graph.taskKey))this.event(projectId,'task.started',null,{projectId,graphId:graph.id,taskKey:graph.taskKey,accepted:null,observedAt:now()})

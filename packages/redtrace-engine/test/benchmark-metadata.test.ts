@@ -44,17 +44,18 @@ test('TSecBench list persists only display metadata and leaves scheduling unchan
     const { lines, ...board } = legion.boardSummary()
     return {
       capacity: legion.questionCapacity(2), board,
-      context: lines.map(line => line.replaceAll(/@\d{4}-\d\d-\d\dT[\d:.]+Z/g, '')),
       graphs: store.projectGraphs(p.id), steps: store.nodes(p.id, ['step']), runs: store.runs(p.id),
     }
   }
   const before = snapshot()
+  assert(legion.boardSummary().lines.some(line=>line.startsWith('active pending · 0/3 · wake:no')))
   live.correct_flag_count = 2
   live.difficulty = 'hard'
   await refresh()
   assert.equal(view().active.correct_flag_count, 2)
   assert.equal(view().active.difficulty, 'hard')
-  assert.deepEqual(snapshot(), before, 'platform display progress and difficulty do not change existing scheduling state or model context')
+  assert(legion.boardSummary().lines.some(line=>line.startsWith('active pending · 2/3 · wake:no')))
+  assert.deepEqual(snapshot(), before, 'platform display progress and difficulty do not change existing scheduling state')
   assert.equal(completions().length, 1, 'unchanged platform completion does not manufacture another observation')
 
   recordBenchmarkSubmission(store, p.id, 'active', { correct: false })

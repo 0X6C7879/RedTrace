@@ -317,6 +317,7 @@ test('native Terminal retains state, isolates real Agents, and cleans up on clos
   const pid = Number(state.value.viewport.match(/^\s*(\d+)\s*$/m)?.[1])
   assert.ok(pid > 0, state.value.viewport)
   assert.deepEqual((await b.call('terminal_list')).value, [])
+  assert.equal((await b.call('terminal_send', { sessionId, text: 'pwd' })).isError, true, 'another Run cannot reuse the old PTY')
   const dead = pid => assert.throws(() => process.kill(pid, 0), e => e.code === 'ESRCH')
   const shellPid = async (worker, sessionId) => {
     const result = await worker.call('terminal_send', { sessionId, text: process.platform === 'win32' ? '$PID' : 'echo $$' })
@@ -339,6 +340,9 @@ test('native Terminal retains state, isolates real Agents, and cleans up on clos
   const freshPid = await shellPid(a, fresh.value.sessionId)
   await a.dispose(); dead(freshPid)
   assert.equal(host.agents.get(a.agent.id), undefined)
+  const nextRun = await worker()
+  assert.deepEqual((await nextRun.call('terminal_list')).value, [])
+  assert.equal((await nextRun.call('terminal_send', { sessionId: fresh.value.sessionId, text: 'pwd' })).isError, true, 'new Run must reconnect')
 })
 
 test('host capability modules publish their DSH services', async (t) => {

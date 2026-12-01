@@ -8,7 +8,10 @@ import { HttpError, now, requiredText } from './types.ts'
 import type { Step, Goal, Run, LegionRole, Project, ProjectGraph } from './types.ts'
 
 // Change terminal recommendation rules only here; tactics and inspection share them.
-const TACTIC_RECOMMENDATION_SQL = "CASE WHEN json_extract(l.data,'$.platformCompleted') IS 1 OR goal.status='achieved' THEN 'achieved' WHEN goal.status='cancelled' THEN 'exhausted' WHEN s.parked=1 THEN 'parked' END"
+const TACTIC_RECOMMENDATION_SQL = "CASE WHEN json_extract(l.data,'$.platformCompleted') IS 1 OR goal.status='achieved' THEN 'achieved' WHEN goal.status='cancelled' THEN 'exhausted' WHEN s.parked=1 OR g.planner_status='parked' THEN 'parked' END"
+
+export type ParkTrigger = 'platform_progress' | 'instance_changed' | 'new_fact' | 'other_tasks_terminal' | 'manual'
+interface TaskPark { parkReason: string; resumeCondition: string; resumeWhen: ParkTrigger[]; baseline: { correct: number | null; completed: boolean | null; instance: string; factSeq: number }; ready: boolean }
 
 export interface CommandCursor { delivered: number; acknowledged: number }
 export interface Campaign {
@@ -159,7 +162,7 @@ export class LegionStore {
   private recommendationTasks(projectId:string,activeOnly:boolean) {
     const project=this.store.project(projectId)
     return this.store.db.prepare(`WITH graphs AS (
-      SELECT json_extract(data,'$.taskKey') AS task_key,json_extract(data,'$.goalId') AS goal_id FROM project_graphs WHERE project_id=? AND (? IS NULL OR COALESCE(json_extract(data,'$.competitionId'),'') IN ('',?))
+      SELECT json_extract(data,'$.taskKey') AS task_key,json_extract(data,'$.goalId') AS goal_id,json_extract(data,'$.planner.status') AS planner_status FROM project_graphs WHERE project_id=? AND (? IS NULL OR COALESCE(json_extract(data,'$.competitionId'),'') IN ('',?))
     ), steps AS (
       SELECT COALESCE(task_key,goal_id) AS task_key,MAX(status='parked' AND task_key IS NOT NULL) AS parked FROM nodes WHERE project_id=? AND kind='step' AND ${ACTIVE_NODE_SQL}${this.store.graphScope?' AND graph_id=?':''} GROUP BY COALESCE(task_key,goal_id)
     ), tasks AS (
@@ -196,36 +199,60 @@ export class LegionStore {
       return{events:events.map(e=>{const payload=e.payload as Record<string,unknown>,runId=typeof payload.runId==='string'?payload.runId:undefined,graphId=e.graphId??(runId?runs.get(runId)?.graphId:undefined);return{id:e.id,type:e.type,taskKey:graphs.find(g=>g.id===graphId)?.taskKey??payload.taskKey??null,...(runId?{runId}:{}),...(e.nodeId?{nodeId:e.nodeId}:{}),createdAt:e.createdAt}}),cursor:through,hasMore:this.store.events(projectId,through,1,undefined,true).length>0}
     })
   }
-  boardSummary(taskKey?:string) {
+  parkReadiness(projectId: string, platform = benchmarkPlatformView(this.store,projectId)) {
+    return this.store.transaction(()=>{
+    const graphs=this.store.projectGraphs(projectId),goals=new Map(this.nodeFields(projectId,'goal',['id','status']).map(g=>[g.id,g.status]))
+    const steps=this.nodeFields(projectId,'step',['graphId','status','handoffPending'])
+    const records=new Map<string,any>(this.store.db.prepare('SELECT task_key,data FROM legion_tasks WHERE project_id=?').all(projectId).map(r=>[String(r.task_key),JSON.parse(String(r.data))]))
+    const result=new Map<string,{parkReady:boolean;reason:string}>()
+    for(const graph of graphs) {
+      const key=graph.taskKey!,data=records.get(key),park:TaskPark|undefined=data?.park
+      const parked=graph.planner?.status==='parked'||steps.some(s=>s.graphId===graph.id&&s.status==='parked'&&!s.handoffPending)
+      const conditions=park?.resumeWhen??['manual'],current=platform[key]
+      const triggered=parked&&goals.get(graph.goalId)==='open'&&park?conditions.find(condition=>{
+        switch(condition) {
+          case 'platform_progress': return current?.correct_flag_count!=null&&current.correct_flag_count>(park.baseline.correct??0)||current?.is_completed===true&&park.baseline.completed!==true
+          case 'instance_changed': return JSON.stringify(data.platformInstance??null)!==park.baseline.instance
+          case 'new_fact': return graph.factSeq>park.baseline.factSeq
+          case 'other_tasks_terminal': return graphs.filter(g=>g.id!==graph.id&&g.type==='benchmark_task').every(g=>goals.get(g.goalId)!=='open'||platform[g.taskKey!]?.is_completed===true)
+            && [...records].every(([other,record])=>other===key||record.eligible===false||!platform[other]||record.platformCompleted===true||platform[other].is_completed===true||graphs.some(g=>g.taskKey===other&&goals.get(g.goalId)!=='open'))
+          case 'manual': return false
+        }
+      }):undefined
+      const parkReady=!!triggered
+      if(park&&park.ready!==parkReady) {
+        this.store.db.prepare("UPDATE legion_tasks SET data=json_set(data,'$.park.ready',json(?)) WHERE project_id=? AND task_key=?").run(JSON.stringify(parkReady),projectId,key)
+        if(parkReady)this.store.forGraph(projectId,graph.id).event(projectId,'legion.park_ready',null,{taskKey:key,trigger:triggered!})
+      }
+      result.set(key,{parkReady,reason:(parkReady?'trigger:':'waiting:')+(triggered??conditions[0]).replaceAll('_','-')})
+    }
+    return result
+    })
+  }
+  boardSummary(taskKey?:string, detail=false) {
     const id=this.owner(),project=this.store.project(id),campaign=this.campaign(id),budget=this.budget(Date.now(),id)
     const graphs=this.store.projectGraphs(id).filter(g=>(project.mode==='general'||g.type==='benchmark_task')&&(!taskKey||g.taskKey===taskKey))
     const steps=this.store.nodes<Step>(id,['step']).filter(s=>!s.deleted),runs=this.store.runs(id).filter(r=>['running','paused','unknown'].includes(r.status))
-    if(project.mode==='general') return {projectId:id,sessionId:campaign.sessionId,cursors:campaign.cursors,lines:[
+    if(project.mode==='general') return {projectId:id,sessionId:campaign.sessionId,cursors:campaign.cursors,platformRecords:undefined,details:undefined,lines:[
       `Project ${id} ${project.status}; cursor=${campaign.cursors[id]?.acknowledged??0}`,
       ...graphs.map(g=>`graph=${g.id} origin=${g.originId} goal=${g.goalId}`),
       ...steps.map(s=>`${s.id} ${s.status} goal=${s.goalId} dependsOn=${(s.dependsOn??[]).join(',')||'-'}; ${s.description.slice(0,160)}`),
       ...runs.map(r=>`run=${r.id} step=${r.stepId} ${r.status}; pendingTools=${r.pendingTools.length}`),
     ].slice(0,100)}
-    const goals=this.store.nodes<Goal>(id,['goal']),tactics=this.tactics(id)
-    const messages=this.messages(id,'commander').filter(m=>m.status!=='admitted').sort((a,b)=>(a.type==='HELP'?0:1)-(b.type==='HELP'?0:1))
-    const lines=[`Project ${id} ${project.status}; budget=${budget.phase} ${budget.remainingMs??'open'}ms; cursor=${campaign.cursors[id]?.acknowledged??0}`]
-    for(const m of messages.slice(0,8))lines.push(`${m.type} ${m.id} from ${m.sender}: ${String(m.content).replace(/\s+/g,' ').slice(0,120)}`)
+    const goals=this.nodeFields(id,'goal',['id','status']),platform=benchmarkPlatformView(this.store,id),readiness=this.parkReadiness(id,platform)
     const tasks=graphs.map(g=>{
-      const own=steps.filter(s=>s.graphId===g.id),live=runs.filter(r=>r.graphId===g.id),goal=goals.find(x=>x.id===g.goalId),tactic=tactics.find(x=>x.taskKey===g.taskKey)
-      const priority=messages.some(m=>m.type==='HELP'&&live.some(r=>r.id===m.sender))?0:live.some(r=>r.status==='unknown'||r.pendingTools.length)?1:live.length?2:goal?.status==='achieved'?3:own.some(s=>s.status==='parked')?4:5
-      return{g,own,live,goal,tactic,priority}
+      const own=steps.filter(s=>s.graphId===g.id),live=runs.filter(r=>r.graphId===g.id),goal=goals.find(x=>x.id===g.goalId),progress=platform[g.taskKey!],wake=readiness.get(g.taskKey!)!
+      const status=progress?.is_completed===true?'platform-completed':goal?.status==='achieved'?'goal-achieved':goal?.status==='cancelled'?'exhausted':g.planner?.status==='parked'||own.some(s=>s.status==='parked')?'parked':live.length?'active':'pending'
+      const reason=wake.parkReady||status==='parked'?wake.reason:live.some(r=>r.status==='unknown'||r.pendingTools.length)?'waiting:execution-settlement':status==='pending'?'waiting:dispatch':'waiting:none'
+      return {g,status,wake,progress,reason,priority:wake.parkReady?0:live.some(r=>r.status==='unknown'||r.pendingTools.length)?1:live.length?2:3}
     }).sort((a,b)=>a.priority-b.priority||(a.g.taskKey??a.g.id).localeCompare(b.g.taskKey??b.g.id))
-    const untouched=tasks.filter(t=>!t.own.length&&!t.g.planner&&t.tactic?.classification?.platformCompleted!==true)
-    lines.push(`Tasks=${tasks.length}; platformCompleted=${tasks.filter(t=>t.tactic?.classification?.platformCompleted===true).length}; internalAchieved=${tasks.filter(t=>t.goal?.status==='achieved').length}; untouched=${untouched.length}`)
-    const instances=this.store.db.prepare("SELECT task_key,json_extract(data,'$.platformInstance.status') AS status,json_extract(data,'$.platformCompleted') AS completed,json_extract(data,'$.platformObservedAt') AS observed FROM legion_tasks WHERE project_id=? AND json_extract(data,'$.platformInstance.status')!='stopped' ORDER BY task_key").all(id)
-    if(instances.length)lines.push('平台实例（上次刷新；非 stopped 仍占位，含已完成题）：'+instances.map(t=>`${t.task_key}=${t.status}${t.completed?'(completed)':''}@${t.observed}`).join(', '))
-    if(!taskKey&&untouched.length)lines.push('待分配：'+untouched.map(t=>t.g.taskKey).join(', '))
-    const selected=taskKey?tasks:tasks.filter(t=>!untouched.includes(t)&&t.tactic?.classification?.platformCompleted!==true)
-    const capacity=Math.max(0,99-lines.length)
-    for(const task of selected.slice(0,capacity))lines.push(`${task.g.taskKey} ${task.tactic?.classification?.platformCompleted===true?'platform-completed':task.goal?.status==='achieved'?'goal-achieved':task.goal?.status==='cancelled'?'exhausted':task.own.some(s=>s.status==='parked')?'parked':task.live.length?'active':'pending'}; submitted=${!!task.tactic?.classification?.submissionAttemptedAt}; runs=${task.live.map(r=>r.id+':'+r.status+':'+(r.activity==='plan'?'general':steps.find(s=>s.id===r.stepId)?.role)).join(',')||'-'}; difficulty=${task.tactic?.classification?.difficulty??'unknown'}; stalled=${Math.floor(task.tactic?.stalledMinutes??0)}m; next=${task.tactic?.recommendation??'classification-required'}`)
-    if(selected.length>capacity)lines.push(`omitted=${selected.length-capacity}；按 taskKey 查 Board`)
-    return{projectId:id,sessionId:campaign.sessionId,cursors:campaign.cursors,budget,lines:lines.slice(0,100)}
+    const lines=tasks.slice(0,100).map(t=>`${t.g.taskKey} ${t.status} · ${t.progress?.correct_flag_count??'?'}/${t.progress?.flag_count??'?'} · wake:${t.wake.parkReady?'yes':'no'} · ${t.reason}`)
+    return{projectId:id,sessionId:campaign.sessionId,cursors:campaign.cursors,budget,lines,
+      ...(detail?{
+        platformRecords:this.store.db.prepare('SELECT task_key,data FROM legion_tasks WHERE project_id=?'+(taskKey?' AND task_key=?':'')).all(id,...(taskKey?[taskKey]:[])).map(r=>({taskKey:String(r.task_key),...JSON.parse(String(r.data))})),
+        details:tasks.map(t=>({taskKey:t.g.taskKey,graph:t.g,goal:this.store.node<Goal>(id,t.g.goalId,'goal'),steps:steps.filter(s=>s.graphId===t.g.id),runs:runs.filter(r=>r.graphId===t.g.id),platform:t.progress,park:JSON.parse(String(this.store.db.prepare('SELECT data FROM legion_tasks WHERE project_id=? AND task_key=?').get(id,t.g.taskKey!)?.data??'{}')).park??null}))}:{})}
   }
+
   questionCapacity(maxTasks: number | null = null) {
     const id = this.owner(), steps = this.store.nodes<Step>(id, ['step']).filter(s => !s.deleted)
     const graphs = this.store.projectGraphs(id).filter(g => g.type === 'benchmark_task')
@@ -240,7 +267,7 @@ export class LegionStore {
     const parked = new Set(steps.filter(s => s.status === 'parked').map(s => s.taskKey))
     const records = new Map(this.store.db.prepare('SELECT task_key,data FROM legion_tasks WHERE project_id=?').all(id).map(r => [String(r.task_key), JSON.parse(String(r.data))]))
     const unassignedTaskKeys = graphs.filter(g => !active.has(g.taskKey!) && records.get(g.taskKey!)?.eligible !== false && records.get(g.taskKey!)?.platformCompleted !== true
-      && goals.get(g.goalId) === 'open' && !parked.has(g.taskKey!)).map(g => g.taskKey!)
+      && goals.get(g.goalId) === 'open' && g.planner?.status!=='parked' && !parked.has(g.taskKey!)).map(g => g.taskKey!)
     const targetTasks = maxTasks === null ? null : Math.min(maxTasks, active.size + unassignedTaskKeys.length)
     return { maxTasks, activeTasks: active.size, targetTasks, taskSlots: targetTasks === null ? null : Math.max(0, targetTasks - active.size), activeTaskKeys: [...active], unassignedTaskKeys }
   }
@@ -340,17 +367,22 @@ export class LegionStore {
       return step
     })
   }
-  park(projectId: string, taskKey: string, reason: string, resumeCondition: string) {
+  park(projectId: string, taskKey: string, reason: string, resumeCondition: string, resumeWhen: ParkTrigger[] = ['manual']) {
     return this.store.transaction(() => {
       this.active(projectId); requiredText(reason, 'reason'); requiredText(resumeCondition, 'resumeCondition')
       const steps = this.steps(projectId, taskKey).filter(s => !['done', 'cancelled'].includes(s.status))
       const planner=this.store.projectGraphs(projectId).find(g=>g.taskKey===taskKey)?.planner
-      if(planner){planner.status='parked';planner.handoff=[planner.handoff,reason,'Resume: '+resumeCondition].filter(Boolean).join('\n');this.store.savePlanner(planner)}
+      if(planner){planner.status='parked';this.store.savePlanner(planner)}
       if (!steps.length&&!planner) throw new HttpError(404, 'No unfinished task Steps')
       for (const step of steps) {
         step.status = 'parked'; step.parkReason = reason; step.resumeCondition = resumeCondition
         this.store.saveNode(step); this.store.event(projectId, 'step.parked', step, { reason })
       }
+      const graph=this.store.projectGraphs(projectId).find(g=>g.taskKey===taskKey||g.id===steps[0]?.graphId),platform=benchmarkPlatformView(this.store,projectId)[taskKey]
+      const row=this.store.db.prepare('SELECT data FROM legion_tasks WHERE project_id=? AND task_key=?').get(projectId,taskKey),data=row?JSON.parse(String(row.data)):{}
+      const park:TaskPark={parkReason:reason,resumeCondition,resumeWhen,baseline:{correct:platform?.correct_flag_count??null,completed:platform?.is_completed??null,instance:JSON.stringify(data.platformInstance??null),factSeq:graph?.factSeq??0},ready:false}
+      this.store.db.prepare('INSERT INTO legion_tasks VALUES (?,?,?) ON CONFLICT(project_id,task_key) DO UPDATE SET data=excluded.data').run(projectId,taskKey,JSON.stringify({...data,park}))
+      this.store.forGraph(projectId,graph!.id).event(projectId,'legion.parked',null,{taskKey,reason,resumeCondition,resumeWhen})
       return steps
     })
   }

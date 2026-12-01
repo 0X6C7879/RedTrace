@@ -5,7 +5,6 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 
 const skillDir = __dirname;
-const nodeModules = path.join(skillDir, 'node_modules');
 
 function ensurePlaywright() {
   try {
@@ -64,6 +63,7 @@ function run(args) {
 }
 
 ensurePlaywright();
+const nodeModules = path.dirname(path.dirname(require.resolve('playwright/package.json')));
 
 const args = process.argv.slice(2);
 if (args[0] === '-e' || args[0] === '--eval') {
