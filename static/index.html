@@ -2352,7 +2352,7 @@
     </div>
     <div class="grid gap-4 px-6 py-5 sm:grid-cols-2">
       <label class="block"><span class="mb-1.5 block text-[11px] font-medium text-slate-500">Provider 名称</span><input x-model.trim="providerForm.name" required maxlength="64" autocomplete="off" placeholder="provider-name" class="h-10 w-full rounded-xl border border-slate-200 px-3 text-sm text-slate-700 outline-none transition focus:border-brand-400 focus:ring-2 focus:ring-brand-50"></label>
-      <label class="block"><span class="mb-1.5 block text-[11px] font-medium text-slate-500">API 协议</span><select x-model="providerForm.api" class="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none transition focus:border-brand-400 focus:ring-2 focus:ring-brand-50"><option value="openai-completions">OpenAI Completions</option><option value="openai-responses">OpenAI Responses</option><option value="anthropic-messages">Anthropic Messages</option></select></label>
+      <label class="block"><span class="mb-1.5 block text-[11px] font-medium text-slate-500">API 协议</span><select x-model="providerForm.api" class="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none transition focus:border-brand-400 focus:ring-2 focus:ring-brand-50"><option value="anthropic-messages">Anthropic Messages</option><option value="openai-completions">OpenAI Completions</option><option value="openai-responses">OpenAI Responses</option></select></label>
       <label class="block sm:col-span-2"><span class="mb-1.5 block text-[11px] font-medium text-slate-500">Base URL</span><input x-model.trim="providerForm.base_url" required autocomplete="off" placeholder="https://api.example.com/v1" class="h-10 w-full rounded-xl border border-slate-200 px-3 font-mono text-sm text-slate-700 outline-none transition focus:border-brand-400 focus:ring-2 focus:ring-brand-50"></label>
       <label class="block"><span class="mb-1.5 block text-[11px] font-medium text-slate-500">API Key（内联密钥）</span><input x-model="providerForm.api_key" type="password" autocomplete="new-password" :placeholder="providerEditingName ? '已配置 — 留空保持不变' : 'sk-…'" class="h-10 w-full rounded-xl border border-slate-200 px-3 text-sm text-slate-700 outline-none transition focus:border-brand-400 focus:ring-2 focus:ring-brand-50"></label>
       <label class="block"><span class="mb-1.5 block text-[11px] font-medium text-slate-500">API Key 环境变量（可选）</span><input x-model.trim="providerForm.api_key_env" autocomplete="off" placeholder="MY_PROVIDER_API_KEY" class="h-10 w-full rounded-xl border border-slate-200 px-3 font-mono text-sm text-slate-700 outline-none transition focus:border-brand-400 focus:ring-2 focus:ring-brand-50"></label>
@@ -2360,7 +2360,7 @@
       <div class="sm:col-span-2">
         <div class="mb-2 flex items-center justify-between">
           <span class="text-[11px] font-medium text-slate-500">模型列表</span>
-          <button type="button" @click="addProviderModel()" class="text-[11px] font-medium text-brand-500 transition hover:text-brand-600">+ 添加模型</button>
+          <div class="flex items-center gap-3"><button type="button" @click="refreshProviderModels()" :disabled="providerDiscoverBusy || !providerForm.base_url" class="text-[11px] font-medium text-brand-500 transition hover:text-brand-600 disabled:opacity-40" x-text="providerDiscoverBusy ? '读取中…' : '刷新模型列表'"></button><button type="button" @click="addProviderModel()" class="text-[11px] font-medium text-brand-500 transition hover:text-brand-600">+ 添加模型</button></div>
         </div>
         <div class="grid gap-2">
           <template x-for="(model, index) in providerForm.models" :key="index">
@@ -2376,7 +2376,9 @@
                 <summary class="cursor-pointer text-[10px] font-medium text-slate-400">高级兼容设置</summary>
                 <div class="mt-2 grid gap-3 sm:grid-cols-2">
                   <label class="block"><span class="mb-1 block text-[10px] font-medium text-slate-400">推理能力来源</span><select x-model="model.reasoning_capability" class="h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-700 outline-none"><option value="catalog">DSH 已知档位（默认）</option><option value="custom">手动声明支持档位</option><option value="none">模型不支持推理</option></select></label>
-                  <label class="block"><span class="mb-1 block text-[10px] font-medium text-slate-400">协议兼容格式</span><select x-model="model.thinking_format" :disabled="providerForm.api !== 'openai-completions'" class="h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-700 outline-none disabled:bg-slate-100 disabled:text-slate-400"><option value="auto">自动（推荐）</option><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option></select></label>
+                  <label class="block"><span class="mb-1 block text-[10px] font-medium text-slate-400">协议兼容格式</span><select x-model="model.thinking_format" :disabled="(model.api || providerForm.api) !== 'openai-completions'" class="h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-700 outline-none disabled:bg-slate-100 disabled:text-slate-400"><option value="auto">自动（推荐）</option><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option></select></label>
+                  <label class="block"><span class="mb-1 block text-[10px] font-medium text-slate-400">模型协议</span><select x-model="model.api" class="h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-700 outline-none"><option value="">继承 Provider</option><option value="anthropic-messages">Anthropic Messages</option><option value="openai-completions">OpenAI Completions</option><option value="openai-responses">OpenAI Responses</option></select></label>
+                  <label class="block"><span class="mb-1 block text-[10px] font-medium text-slate-400">模型 Base URL（可选）</span><input x-model.trim="model.base_url" autocomplete="off" placeholder="按协议从 Provider 推导" class="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 font-mono text-xs text-slate-700 outline-none"></label>
                   <div x-show="model.reasoning_capability === 'custom'" class="sm:col-span-2">
                     <span class="mb-1.5 block text-[10px] font-medium text-slate-400">支持的推理档位</span>
                     <div class="flex flex-wrap gap-x-3 gap-y-2"><template x-for="level in reasoningLevelOptions" :key="level"><label class="inline-flex items-center gap-1.5 text-[10px] text-slate-500"><input type="checkbox" :value="level" x-model="model.reasoning_levels" class="h-3.5 w-3.5 rounded border-slate-300 text-brand-500 focus:ring-brand-200"><span x-text="level"></span></label></template></div>
@@ -2608,8 +2610,9 @@ function redtraceApp() {
     providerTesting: '', providerTests: {},
     providerEditingName: '',
     providerSaveBusy: false,
+    providerDiscoverBusy: false,
     reasoningLevelOptions: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
-    providerForm: { name: '', api: 'openai-completions', base_url: '', api_key: '', api_key_env: '', models: [{ id: '', context_window: null, max_tokens: null, reasoning: 'auto_max', reasoning_capability: 'catalog', reasoning_levels: [], reasoning_efforts: null, thinking_format: 'auto' }] },
+    providerForm: { name: '', api: 'anthropic-messages', base_url: '', api_key: '', api_key_env: '', models: [{ id: '', context_window: null, max_tokens: null, reasoning: 'auto_max', reasoning_capability: 'catalog', reasoning_levels: [], reasoning_efforts: null, thinking_format: 'auto', api: '', base_url: '', compat: null }] },
     deleteConfirm: { id: '', title: '' },
     isDeletingProject: false,
     yamlPreviewTitle: '',
@@ -3543,6 +3546,9 @@ function redtraceApp() {
         reasoning_efforts: capability === 'custom' ? { ...efforts } : null,
         thinking_format: ['deepseek', 'openai'].includes(model.thinking_format)
           ? model.thinking_format : 'auto',
+        api: model.api || '',
+        base_url: model.base_url || '',
+        compat: model.compat ?? null,
       };
     },
 
@@ -3555,10 +3561,40 @@ function redtraceApp() {
     providerModelReasoningEfforts(model) {
       if (model.reasoning_capability === 'none') return false;
       if (model.reasoning_capability !== 'custom') return null;
-      return Object.fromEntries((model.reasoning_levels || []).map(level => [
+      const efforts = Object.fromEntries((model.reasoning_levels || []).map(level => [
         level,
         model.reasoning_efforts?.[level] ?? (level === 'off' ? null : level),
       ]));
+      if (model.reasoning_efforts && 'off' in model.reasoning_efforts) efforts.off = model.reasoning_efforts.off;
+      return efforts;
+    },
+
+    // Listing metadata only prefills the draft; declarations already in the form win.
+    async refreshProviderModels() {
+      const form = this.providerForm;
+      this.providerDiscoverBusy = true;
+      try {
+        const { models } = await this.api('POST', '/worker-config/providers/discover', {
+          ...(this.providerEditingName ? { provider: this.providerEditingName } : {}),
+          api: form.api, base_url: form.base_url, api_key: form.api_key.trim() || null,
+        });
+        form.models = form.models.filter(model => model.id);
+        for (const found of models) {
+          let model = form.models.find(m => m.id === found.id);
+          if (!model) form.models.push(model = this.providerModelForm({ id: found.id }));
+          model.context_window ||= found.contextWindow ?? null;
+          model.max_tokens ||= found.maxTokens ?? null;
+          if (model.reasoning_capability === 'catalog' && found.reasoningEfforts !== undefined) {
+            const prefill = this.providerModelForm({ reasoning_efforts: found.reasoningEfforts });
+            Object.assign(model, { reasoning_capability: prefill.reasoning_capability, reasoning_levels: prefill.reasoning_levels, reasoning_efforts: prefill.reasoning_efforts });
+          }
+          if (!model.api && found.protocols?.length && !found.protocols.includes(form.api)) model.api = found.protocols[0];
+        }
+        if (!form.models.length) form.models.push(this.providerModelForm());
+        this.showToast(`已读取 ${models.length} 个模型；保存后写入配置`);
+      } catch (e) {
+        this.showToast(e.message, 'error');
+      } finally { this.providerDiscoverBusy = false; }
     },
 
     addProviderModel() {
@@ -3570,14 +3606,14 @@ function redtraceApp() {
       this.providerEditingName = provider?.name || '';
       this.providerForm = provider ? {
         name: provider.name,
-        api: provider.api || 'openai-completions',
+        api: provider.api || 'anthropic-messages',
         base_url: provider.base_url || '',
         api_key: '',
         api_key_env: provider.api_key_env || '',
         models: provider.models.map(model => this.providerModelForm(model)),
       } : {
         name: '',
-        api: 'openai-completions',
+        api: 'anthropic-messages',
         base_url: '',
         api_key: '',
         api_key_env: '',
@@ -3607,8 +3643,11 @@ function redtraceApp() {
           max_tokens: Number(model.max_tokens) || undefined,
           reasoning: model.reasoning || 'auto_max',
           reasoning_efforts: this.providerModelReasoningEfforts(model),
-          thinking_format: form.api === 'openai-completions'
+          thinking_format: (model.api || form.api) === 'openai-completions'
             ? (model.thinking_format || 'auto') : 'auto',
+          ...(model.api ? { api: model.api } : {}),
+          ...(model.base_url ? { base_url: model.base_url } : {}),
+          ...(model.compat ? { compat: model.compat } : {}),
         })),
       };
     },

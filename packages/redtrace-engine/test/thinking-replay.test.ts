@@ -162,56 +162,27 @@ test('openai protocol maps reasoning effort to request params and passes model c
   } finally { await ctx.fiber.dispose(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); rmSync(root, { recursive: true, force: true }) }
 })
 
-test('gateway discovery populates reasoning efforts for models without explicit config', async () => {
-  const { setGatewayCapabilities, modelReasoningEfforts, gatewayModelApi, modelRouteName, providerProfiles } = await import('../src/models.ts')
-  setGatewayCapabilities('test-gw', [
-    { id: 'model-a', reasoningLevels: ['low', 'high', 'max'], nativeEndpoints: ['/v1/messages'] },
-    { id: 'model-b', reasoningLevels: ['none', 'low', 'medium', 'high', 'xhigh', 'max'], nativeEndpoints: ['/v1/chat/completions'] },
-    { id: 'model-c', reasoningLevels: [], nativeEndpoints: [] }
-  ])
-  // Model with no explicit efforts uses gateway
-  const noEfforts = { id: 'model-a', contextWindow: 100000, maxTokens: 8192 }
-  const efforts = modelReasoningEfforts(noEfforts as any, 'test-gw')
-  assert.ok(efforts && typeof efforts === 'object' && !Array.isArray(efforts))
-  assert.equal((efforts as Record<string,any>).low, 'low')
-  assert.equal((efforts as Record<string,any>).high, 'high')
-  assert.equal((efforts as Record<string,any>).max, 'max')
-  assert.equal((efforts as Record<string,any>).medium, null)
-  // Model with explicit efforts ignores gateway
-  const withEfforts = { id: 'model-a', contextWindow: 100000, maxTokens: 8192, reasoningEfforts: { high: 'high' } }
-  const explicit = modelReasoningEfforts(withEfforts as any, 'test-gw')
-  assert.deepEqual(explicit, { high: 'high' })
-  // Gateway API detection
-  assert.equal(gatewayModelApi('test-gw', 'model-a'), 'anthropic-messages')
-  assert.equal(gatewayModelApi('test-gw', 'model-b'), 'openai-completions')
-  assert.equal(gatewayModelApi('test-gw', 'model-c'), undefined)
-  // "none" maps to off
-  const effortsB = modelReasoningEfforts({ id: 'model-b', contextWindow: 100000, maxTokens: 8192 } as any, 'test-gw')
-  assert.equal((effortsB as Record<string,any>).off, 'none')
-  // No gateway data returns undefined
-  assert.equal(modelReasoningEfforts(noEfforts as any, 'unknown-provider'), undefined)
-  // Sub-route: different native api gets a sub-route name
-  assert.equal(modelRouteName('test-gw', 'model-a', 'anthropic-messages'), 'test-gw') // same as provider
-  assert.equal(modelRouteName('test-gw', 'model-b', 'anthropic-messages'), 'test-gw~openai-completions')
-  assert.equal(modelRouteName('test-gw', 'model-c', 'anthropic-messages'), 'test-gw') // unknown stays on main
-  // piAiEfforts: null non-off levels stripped in profiles
-  const testConfig = { workers: [], providers: { 'test-gw': { api: 'anthropic-messages' as const, baseUrl: 'http://localhost:1234', models: [
-    { id: 'model-a', contextWindow: 100000, maxTokens: 8192 },
-    { id: 'model-b', contextWindow: 100000, maxTokens: 8192 }
-  ] } }, maxProjectWorkers: 1, maxRunningProjects: 1, maxSteps: null, decideTimeout: 60, executeTimeout: 60, concludeTimeout: 60, bootstrapTimeout: 60, bootstrapConcludeTimeout: 60, workspaceRoot: '/tmp' }
-  const profiles = providerProfiles(testConfig)
-  // model-a (anthropic) stays in main route; model-b (openai) goes to sub-route
-  assert.ok(profiles.providers['test-gw'])
-  assert.ok(profiles.providers['test-gw~openai-completions'])
-  const profileA = (profiles.providers['test-gw'] as any).models.find((m:any) => m.id === 'model-a')
-  const profileB = (profiles.providers['test-gw~openai-completions'] as any).models.find((m:any) => m.id === 'model-b')
-  // model-a efforts: null values stripped except off
-  assert.equal(profileA.reasoningEfforts.low, 'low')
-  assert.equal(profileA.reasoningEfforts.off, null)
-  assert.equal(profileA.reasoningEfforts.medium, undefined) // null stripped
-  // model-b compat: openai route gets supportsDeveloperRole
-  assert.equal(profileB.compat.supportsDeveloperRole, false)
-  assert.equal(profileA.compat.allowEmptySignature, true) // anthropic route
+test('yaml declarations alone set reasoning efforts and model-level api/base_url routes', async () => {
+  const { modelReasoningEfforts, modelRouteName, providerProfiles } = await import('../src/models.ts')
+  assert.equal(modelReasoningEfforts({ id: 'undeclared', contextWindow: 1, maxTokens: 1 }), undefined, 'undeclared models defer to the DSH catalog')
+  assert.equal(modelReasoningEfforts({ id: 'off', contextWindow: 1, maxTokens: 1, reasoningEfforts: false }), false)
+  const config: any = { workers: [], providers: { gw: { api: 'anthropic-messages', baseUrl: 'http://localhost:1234/', models: [
+    { id: 'native', contextWindow: 1, maxTokens: 1, reasoningEfforts: { off: null, low: 'low', medium: null } },
+    { id: 'chat', contextWindow: 1, maxTokens: 1, api: 'openai-completions' },
+    { id: 'pinned', contextWindow: 1, maxTokens: 1, api: 'openai-responses', baseUrl: 'http://other:9/v1' },
+  ] } } }
+  assert.equal(modelRouteName(config, 'gw', 'native'), 'gw')
+  assert.equal(modelRouteName(config, 'gw', 'chat'), 'gw~openai-completions')
+  assert.equal(modelRouteName(config, 'gw', 'pinned'), 'gw~pinned')
+  const { providers } = providerProfiles(config) as any
+  assert.deepEqual(Object.keys(providers), ['gw', 'gw~openai-completions', 'gw~pinned'])
+  assert.deepEqual([providers.gw.api, providers.gw.baseURL], ['anthropic-messages', 'http://localhost:1234'])
+  assert.deepEqual([providers['gw~openai-completions'].api, providers['gw~openai-completions'].baseURL], ['openai-completions', 'http://localhost:1234/v1'])
+  assert.deepEqual([providers['gw~pinned'].api, providers['gw~pinned'].baseURL], ['openai-responses', 'http://other:9/v1'])
+  assert.deepEqual(providers.gw.models[0].reasoningEfforts, { off: null, low: 'low' }, 'unsupported non-off levels are stripped for pi-ai')
+  assert.equal('reasoningEfforts' in providers['gw~openai-completions'].models[0], false)
+  assert.equal(providers.gw.models[0].compat.allowEmptySignature, true)
+  assert.equal(providers['gw~openai-completions'].models[0].compat.supportsDeveloperRole, false)
 })
 
 test('workbench exposes stopped Commander errors without hiding active Workers or stale recovered state', () => {

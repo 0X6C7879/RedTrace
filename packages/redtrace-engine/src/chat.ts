@@ -19,7 +19,7 @@ export function configuredConversationModels(config:EngineConfig, mode?:ProjectM
   if(workers.length)for(const [provider,profile] of Object.entries(config.providers))for(const model of profile.models) {
     if(!routes.some(r=>r.provider===provider&&r.model===model.id))routes.push({name:JSON.stringify([workers[0].name,provider,model.id]),worker:workers[0].name,provider,model:model.id})
   }
-  return routes.map(route=>{const provider=config.providers[route.provider],model=provider?.models.find(m=>m.id===route.model),efforts=model&&modelReasoningEfforts(model,route.provider,provider?.baseUrl);return {...route,reasoningEfforts:efforts?Object.keys(efforts).filter(k=>k!=='off'&&efforts[k]!==null):[]}})
+  return routes.map(route=>{const model=config.providers[route.provider]?.models.find(m=>m.id===route.model),efforts=model&&modelReasoningEfforts(model);return {...route,reasoningEfforts:efforts?Object.keys(efforts).filter(k=>k!=='off'&&efforts[k]!==null):[]}})
 }
 /** Model choice changes the native model, never the Worker's role, capacity or tool bindings. */
 export function conversationWorker(config:EngineConfig,selection:string,mode?:ProjectMode) {

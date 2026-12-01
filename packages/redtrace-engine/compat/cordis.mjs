@@ -26,7 +26,7 @@ import { state } from '../../redtrace-dsh/lib/state.js'
 import { apply as applyDomain, applyCommonEnv, mcpSignature } from '../../redtrace-dsh/lib/domain.js'
 import { recordRunEvent } from './run-audit.mjs'
 import { providerProfiles, modelRouteName } from '../src/models.ts'
-import { probeModel, admitToolImages } from './llm.mjs'
+import { probeModel, discoverModels, admitToolImages } from './llm.mjs'
 
 export const name = 'redtrace-node'
 export const inject = ['webServer']
@@ -117,6 +117,7 @@ export async function apply(ctx, options) {
     // when a request or dispatch actually asks, long after boot settles.
     adapterAvailability: () => pluginId => manager.running(pluginId),
     probeModel: (config, worker, signal) => probeModel(ctx, engine.configuration, config, worker, signal),
+    discoverModels: (request, signal) => discoverModels(ctx, request, signal),
     selectWorker: (worker, activity, step) => {
       const preset = executionRole(step ? engine.store.project(step.projectId).mode : 'benchmark', step?.role)
       if (!state()?.presets.has(preset)) return undefined
@@ -237,7 +238,7 @@ export async function apply(ctx, options) {
       }
     }
     const model = config.providers[worker.provider].models.find(m => m.id === worker.model)
-    const route = modelRouteName(worker.provider, worker.model, config.providers[worker.provider].api)
+    const route = modelRouteName(config, worker.provider, worker.model)
     const effort = await resolveReasoningEffort(ctx.get('llm'), { provider: route, model: worker.model, reasoning: worker.reasoning ?? model.reasoning ?? 'auto_max' })
     run.reasoningEffort = effort ?? null
     run.thinkingBudget = null
