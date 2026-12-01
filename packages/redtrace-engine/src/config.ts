@@ -6,10 +6,11 @@ import path from 'node:path'
 import { parse, stringify } from 'yaml'
 import { HttpError, integer, requiredText } from './types.ts'
 import type { EngineConfig, Provider, Worker } from './types.ts'
+import { modelReasoningEfforts } from './models.ts'
 
-type RawModel = { id: string; context_window?: number; max_tokens?: number; reasoning?: string; reasoning_efforts?: Record<string, string | null> | boolean | null; thinking_format?: string }
+type RawModel = { id: string; context_window?: number; max_tokens?: number; reasoning?: Worker['reasoning']; reasoning_efforts?: Record<string, string | null> | boolean | null; thinking_format?: string; api?: Provider['api']; base_url?: string; compat?: Record<string, unknown> }
 type RawProvider = { api: Provider['api']; base_url: string; api_key?: string; api_key_env?: string; models: RawModel[] }
-type RawWorker = { roles?: Worker['roles']; name: string; provider: string; model?: string; enabled?: boolean; bootstrap?: boolean; reason?: boolean; explore?: boolean; max_running?: number; priority?: number; backend?: Worker['backend'] | 'pi' }
+type RawWorker = { roles?: Worker['roles']; name: string; provider: string; model?: string; reasoning?: Worker['reasoning']; enabled?: boolean; bootstrap?: boolean; reason?: boolean; explore?: boolean; max_running?: number; priority?: number; backend?: Worker['backend'] | 'pi' }
 export interface RawConfig { providers?: Record<string, RawProvider>; workers: RawWorker[]; tool_settings?: Record<string, { enabled: boolean; roles?: Worker['roles']; workers?: string[]; actions?: Record<string,{enabled:boolean;roles?:Worker['roles']}> }>; runtime?: Record<string, unknown>; tasks?: Record<string, { timeout: number; conclude_timeout: number; max_intents?: number; max_benchmark_tasks?: number; inspection_interval?:number; idle_inspection_interval?:number }>; common_env?: Record<string, string>; llm_polling?: { enabled?: boolean; models?: Record<string, string[]> }; [key: string]: unknown }
 const secretPattern = /^\$\{REDTRACE_SECRET:([a-f0-9]{32})\}$/
 const sensitiveEnvironment = /(?:^|_)(?:KEY|TOKEN|SECRET|PASSWORD)$/
@@ -142,7 +143,11 @@ export class Configuration {
       if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new HttpError(422, 'Invalid provider URL')
       if (!Array.isArray(p.models) || !p.models.length) throw new HttpError(422, 'Provider requires models')
       providers[name] = { api: p.api, baseUrl: p.base_url, apiKey: resolve(p.api_key), apiKeyEnv: p.api_key_env,
-        models: p.models.map(m => ({ id: requiredText(m.id, 'model id'), contextWindow: integer(m.context_window ?? 1000000, 'context_window', 1), maxTokens: integer(m.max_tokens ?? 128000, 'max_tokens', 1), reasoning: m.reasoning ?? 'auto_max', reasoningEfforts: m.reasoning_efforts, thinkingFormat: m.thinking_format ?? 'auto' })) }
+        models: p.models.map(m => {
+          if (m.api && !['openai-completions', 'openai-responses', 'anthropic-messages'].includes(m.api)) throw new HttpError(422, 'Unsupported model API override')
+          if (m.base_url) { const u = new URL(m.base_url); if (!['http:', 'https:'].includes(u.protocol)) throw new HttpError(422, 'Invalid model base URL') }
+          return { id: requiredText(m.id, 'model id'), contextWindow: integer(m.context_window ?? 1000000, 'context_window', 1), maxTokens: integer(m.max_tokens ?? 128000, 'max_tokens', 1), reasoning: m.reasoning ?? 'auto_max', reasoningEfforts: m.reasoning_efforts, thinkingFormat: m.thinking_format ?? 'auto', ...(m.api ? { api: m.api } : {}), ...(m.base_url ? { baseUrl: m.base_url } : {}), ...(m.compat ? { compat: m.compat } : {}) }
+        }) }
     }
     const llmPolling = { enabled: raw.llm_polling?.enabled ?? true, models: raw.llm_polling?.models ?? {} }
     if (typeof llmPolling.enabled !== 'boolean' || typeof llmPolling.models !== 'object' || Array.isArray(llmPolling.models)) throw new HttpError(422, 'Invalid LLM polling configuration')
@@ -154,7 +159,9 @@ export class Configuration {
       if (w.provider !== 'mock' && !providers[w.provider]?.models.some(m => m.id === w.model)) throw new HttpError(422, 'Worker references missing provider or model')
       if (w.backend && !['pi', 'dsh', 'mock'].includes(w.backend)) throw new HttpError(422, 'Invalid backend')
       if (w.roles !== undefined && (!Array.isArray(w.roles) || new Set(w.roles).size !== w.roles.length || w.roles.some(role => !FIXED_ROLES.includes(role)))) throw new HttpError(422, 'Invalid Legion roles')
-      return { roles: [...(w.roles ?? FIXED_ROLES)], name: w.name, provider: w.provider, model: w.model ?? 'mock', enabled: w.enabled ?? true,
+      const reasoning = w.reasoning ?? providers[w.provider]?.models.find(m => m.id === w.model)?.reasoning
+      if (reasoning !== undefined && !['auto_max', 'max', 'xhigh', 'high', 'medium', 'low', 'minimal', 'off'].includes(reasoning)) throw new HttpError(422, 'Invalid reasoning policy')
+      return { roles: [...(w.roles ?? FIXED_ROLES)], name: w.name, provider: w.provider, model: w.model ?? 'mock', ...(reasoning === undefined ? {} : { reasoning }), enabled: w.enabled ?? true,
         priority: integer(w.priority ?? 0, 'priority', -2147483648), maxRunning: integer(w.max_running ?? 1, 'max_running', 1), backend: w.provider === 'mock' ? 'mock' as const : 'dsh' as const }
     })
     if (new Set(workers.map(w => w.name)).size !== workers.length) throw new HttpError(422, 'Worker names must be unique')
@@ -171,8 +178,12 @@ export class Configuration {
       llm_polling: config.llmPolling,
       tasks: Object.fromEntries(Object.entries(config.taskLimits!).map(([role,limits])=>[role,{timeout:limits.timeout,conclude_timeout:limits.concludeTimeout,...(role==='commander'?{inspection_interval:config.commanderInspection!.active,idle_inspection_interval:config.commanderInspection!.idle,...(config.maxSteps!==null?{max_intents:config.maxSteps}:{}),...(config.maxBenchmarkTasks!=null?{max_benchmark_tasks:config.maxBenchmarkTasks}:{})}:{})}])), common_env: Object.entries(config.commonEnv ?? {}).map(([name, value]) => ({ name, value })),
       providers: Object.entries(raw.providers ?? {}).map(([name, p]) => ({ name, api: p.api, base_url: p.base_url, api_key_configured: !!p.api_key, api_key_env: p.api_key_env ?? null,
-        models: p.models.map(m => ({ ...m, reasoning: m.reasoning ?? 'auto_max', reasoning_efforts: m.reasoning_efforts ?? null, thinking_format: m.thinking_format ?? 'auto' })), referenced: config.workers.some(w => w.provider === name) })),
-      workers: config.workers.map(w => ({ ...(w.roles ? { roles: w.roles } : {}), name: w.name, type: w.provider === 'mock' ? 'mock' : 'dsh', provider: w.provider, model: w.model, enabled: w.enabled,
+        models: p.models.map(m => {
+          const resolved = config.providers[name]?.models.find(mm => mm.id === m.id)
+          const effective = resolved ? modelReasoningEfforts(resolved, name) : null
+          return { ...m, reasoning: m.reasoning ?? 'auto_max', reasoning_efforts: m.reasoning_efforts ?? null, thinking_format: m.thinking_format ?? 'auto', ...(m.api ? { api: m.api } : {}), ...(m.base_url ? { base_url: m.base_url } : {}), ...(m.compat ? { compat: m.compat } : {}), effective_reasoning_efforts: effective || null }
+        }), referenced: config.workers.some(w => w.provider === name) })),
+      workers: config.workers.map(w => ({ ...(w.roles ? { roles: w.roles } : {}), name: w.name, type: w.provider === 'mock' ? 'mock' : 'dsh', provider: w.provider, model: w.model, ...(w.reasoning ? { reasoning: w.reasoning } : {}), enabled: w.enabled,
         task_types: w.roles ?? [], priority: w.priority, max_running: w.maxRunning, editable: w.provider !== 'mock' })) }
   }
   commit(expected: string, mutate: (raw: RawConfig) => void) {

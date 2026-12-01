@@ -1,4 +1,5 @@
 import type { FixedRole } from '../../redtrace-dsh/src/roles.ts'
+import type { ReasoningPolicy } from '../../redtrace-dsh/src/types.ts'
 export type Activity = 'decide' | 'execute' | 'plan'
 export type ProjectStatus = 'active' | 'stopped' | 'completed' | 'deleting'
 export type StepStatus = 'pending' | 'running' | 'paused' | 'parked' | 'blocked' | 'done' | 'cancelled'
@@ -76,12 +77,14 @@ export interface Run {
   inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number
   failureCode?: string; cancelReason?: string | null; timedOut?: boolean; heartbeatAt?: string; trigger?: string
   provider?: string; model?: string; workspaceRoot?: string
+  reasoningEffort?: string | null; thinkingBudget?: number | null
   contextPressure?: { source: 'dsh-token-meter'; tokens: number; capacity: number; ratio: number; inputTokens?: number; reservedOutputTokens?: number; sample?: 'request-header' | 'provider-usage'; sampledAt?: string }
   predecessorRunId?: string; handoff?: string
 }
 export interface Worker {
   roles?: FixedRole[]
   name: string; provider: string; model: string; enabled: boolean
+  reasoning?: ReasoningPolicy
   /** Capabilities from the worker configuration: Decide, ordinary Steps, bootstrap Steps. */
   reason?: boolean; explore?: boolean; bootstrap?: boolean
   maxRunning: number; priority: number; backend: Run['backend']
@@ -89,7 +92,7 @@ export interface Worker {
 export interface Provider {
   api: 'openai-completions' | 'openai-responses' | 'anthropic-messages'; baseUrl: string
   apiKey?: string; apiKeyEnv?: string
-  models: { id: string; contextWindow: number; maxTokens: number; reasoning?: string; reasoningEfforts?: Record<string, string | null> | boolean | null; thinkingFormat?: string }[]
+  models: { id: string; contextWindow: number; maxTokens: number; reasoning?: ReasoningPolicy; reasoningEfforts?: Record<string, string | null> | boolean | null; thinkingFormat?: string; api?: Provider['api']; baseUrl?: string; compat?: Record<string, unknown> }[]
 }
 export interface LlmPolling { enabled: boolean; models: Record<string, string[]> }
 export interface EngineConfig {
