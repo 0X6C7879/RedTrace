@@ -114,7 +114,7 @@ export async function probeModel(ctx, configuration, config, worker, signal) {
   const saved = configuration.read()
   const route = modelRouteName(config, worker.provider, worker.model)
   const profiles = providerProfiles(config)
-  const fiber = ctx.isolate('llm').plugin(async scoped => {
+  const fiber = ctx.isolate('llm').isolate('piAiProviders').plugin(async scoped => {
     await mount(scoped, 'vendor/deepseek-harness/packages/llm/llm/lib/index.js')
     await scoped.plugin({ name, inject, apply }, {
       // Connection tests must exercise the selected endpoint, never a healthy sibling.

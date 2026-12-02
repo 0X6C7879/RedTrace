@@ -48,12 +48,15 @@ test('worker mutations probe the live model before commit and retain the old sna
   await new Promise<void>(resolve => model.listen(0, '127.0.0.1', resolve))
   const root = mkdtempSync(path.join(os.tmpdir(), 'redtrace-config-api-'))
   const { Context } = await import(new URL('../../../vendor/deepseek-harness/vendor/cordis/lib/index.js', import.meta.url).href)
+  const { mount } = await import('../../redtrace-dsh/lib/loader.js')
   const { probeModel } = await import(new URL('../compat/llm.mjs', import.meta.url).href)
   const ctx = new Context(), configuration = new Configuration(root)
   const engine = await serveEngine({ root, port: 0, autoStart: false, probeModel: (config, worker, signal) => probeModel(ctx, configuration, config, worker, signal) })
   const url = `http://127.0.0.1:${(engine.server.address() as { port: number }).port}`
   const call = async (route: string, method = 'GET', data?: unknown) => { const response = await fetch(url + route, { method, ...(data === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) }) }); return { status: response.status, data: await response.json() as any } }
   try {
+    await mount(ctx, 'vendor/deepseek-harness/packages/llm/llm/lib/index.js')
+    await mount(ctx, 'packages/redtrace-engine/compat/llm.mjs', { providers: {} })
     let snapshot = (await call('/worker-config')).data
     assert.deepEqual(snapshot.role_groups, MODE_ROLES)
     assert.equal((await call('/worker-config/common-env', 'PUT', { expected_revision: snapshot.revision, entries: [{ name: 'bad-name', value: 'x' }] })).status, 422)
@@ -74,6 +77,10 @@ test('worker mutations probe the live model before commit and retain the old sna
     const worker = { expected_revision: snapshot.revision, name: 'soldier', provider: 'fixture', model: 'fixture', reasoning: 'high', priority: 0, max_running: 1 }
     assert.equal((await call('/worker-config/workers', 'POST', { ...worker, expected_revision: staleRevision })).status, 409)
     assert.equal(probes, 0)
+    const tested = await call('/worker-config/test', 'POST', worker)
+    assert.equal(tested.status, 200, JSON.stringify(tested.data))
+    assert.equal(tested.data.cached, false)
+    assert.equal(probes, 1)
     const saved = await call('/worker-config/workers', 'POST', worker)
     assert.equal(saved.status, 201); assert.equal(probes, 1); assert.equal(saved.data.engine, 'dsh'); assert.equal(saved.data.workers[0].type, 'dsh'); assert.equal(saved.data.workers[0].reasoning, 'high')
     snapshot = (await call('/worker-config/providers', 'POST', { expected_revision: saved.data.revision, name: 'offline', api: 'openai-completions', base_url: 'http://127.0.0.1:1/v1', api_key: 'x', models: [{ id: 'offline' }] })).data

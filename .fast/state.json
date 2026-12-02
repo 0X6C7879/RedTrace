@@ -1,0 +1,447 @@
+{
+  "version": 1,
+  "command": [
+    "node",
+    "scripts/bench-graph.mjs"
+  ],
+  "lang": "node",
+  "runtime": "/Users/L/.local/node/v26.13.1/bin/node",
+  "base": ".",
+  "wall": 0.136687,
+  "hotspots": [
+    {
+      "id": "packages.redtrace-engine.src.fgs.liveSteps",
+      "file": "packages/redtrace-engine/src/fgs.ts",
+      "line": 75,
+      "end_line": 75,
+      "name": "liveSteps",
+      "qualname": "liveSteps",
+      "module": "packages.redtrace-engine.src.fgs",
+      "kind": "function",
+      "ncalls": 0,
+      "tottime": 0.006226,
+      "cumtime": 0.029226,
+      "share": 0.21381696869490147,
+      "portability": 1.0,
+      "score": 0.21381696869490147,
+      "blockers": [],
+      "warnings": [],
+      "params": [
+        {
+          "name": "graph",
+          "annotation": "Graph",
+          "default": null,
+          "kwonly": false
+        }
+      ],
+      "returns": "",
+      "source": "export function liveSteps(graph: Graph): { nodes: FgsNode[]; edges: FgsEdge[] }",
+      "calls": [],
+      "covered_by": null,
+      "owner": null,
+      "records": {}
+    },
+    {
+      "id": "packages.redtrace-engine.src.fgs.projectFgs",
+      "file": "packages/redtrace-engine/src/fgs.ts",
+      "line": 10,
+      "end_line": 68,
+      "name": "projectFgs",
+      "qualname": "projectFgs",
+      "module": "packages.redtrace-engine.src.fgs",
+      "kind": "function",
+      "ncalls": 0,
+      "tottime": 0.006088,
+      "cumtime": 0.008295,
+      "share": 0.06068609304469335,
+      "portability": 0.9,
+      "score": 0.054617483740224015,
+      "blockers": [],
+      "warnings": [
+        "no TypeScript types, types are inferred from recorded calls"
+      ],
+      "params": [
+        {
+          "name": "graph",
+          "annotation": "Graph",
+          "default": null,
+          "kwonly": false
+        }
+      ],
+      "returns": null,
+      "source": "export function projectFgs(graph: Graph) {\n  const origin=graph.graph?.originId??'origin'\n  const folded = foldedFactIds(graph)\n  const activeSteps = new Map<string, number>()\n  for (const step of graph.steps) if (!step.deleted && ACTIVE_STEP_STATUSES.includes(step.status)) activeSteps.set(step.goalId, (activeSteps.get(step.goalId) ?? 0) + 1)\n  const nodes: FgsNode[] = [\n    ...graph.facts.map(f => ({ id: f.id, nodeType: f.id === origin ? 'scope' as const : 'fact' as const, label: f.title, description: f.title, folded: folded.has(f.id) })),\n    ...graph.goals.map(g => ({ id: g.id, nodeType: g.parentId ? 'subgoal' as const : 'goal' as const, label: g.description, description: g.description, status: g.status,\n      activeSteps: activeSteps.get(g.id) ?? 0 })),\n    ...graph.findings.map(f => ({ id: f.id, nodeType: 'finding' as const, label: f.title, description: f.title, factCount: f.factIds.length })),\n  ]\n  const ids = new Set(nodes.map(n => n.id)), edges = new Map<string, FgsEdge>(), missing = new Set<string>()\n  const add = (source: string, target: string, relation: FgsEdge['relation'], stepId?: string) => {\n    if (!ids.has(source) || !ids.has(target)) { missing.add(`${source} → ${target}`); return }\n    if (source === target) return\n    const id = JSON.stringify([relation, source, target])\n    const edge = edges.get(id) ?? { id, source, target, relation, stepIds: [] }\n    if (stepId && !edge.stepIds.includes(stepId)) edge.stepIds.push(stepId)\n    edges.set(id, edge)\n  }\n  const root = graph.goals.find(g => !g.parentId)\n  if (root) add(origin, root.id, 'scope')\n  const producers = new Map([...(graph.graph?.planner?.legacyAssignments ?? []), ...graph.steps].map(step => [step.id, step]))\n  const linkedFacts = new Set([...producers.values()].flatMap(step => step.factIds))\n  const outputs = new Map<string, Set<string>>()\n  for (const fact of graph.facts) {\n    const producerIds = [...(fact.producerStepIds ?? []), ...(fact.stepId ? [fact.stepId] : [])]\n    for (const id of producerIds) {\n      const facts = outputs.get(id) ?? new Set<string>()\n      facts.add(fact.id)\n      outputs.set(id, facts)\n    }\n    if (fact.id !== origin && !producerIds.length && !linkedFacts.has(fact.id)) add(origin, fact.id, 'scope')\n  }\n  for (const goal of graph.goals) {\n    if (goal.parentId) {\n      add(goal.id, goal.parentId, 'subgoal')\n      // Every subgoal belongs to the project's scope; this is not evidence of success.\n      add(origin, goal.id, 'scope')\n    }\n    for (const fact of goal.evidenceIds) add(fact, goal.id, 'evidence')\n  }\n  for (const step of producers.values()) {\n    const facts = new Set([...step.factIds, ...(outputs.get(step.id) ?? [])])\n    for (const output of facts) {\n      if (!ids.has(output)) continue\n      for (const source of step.sourceIds) add(source, output, 'derived', step.id)\n      add(output, step.goalId, 'pursues', step.id)\n    }\n  }\n  for (const finding of graph.findings) {\n    for (const fact of finding.factIds) add(fact, finding.id, 'supports')\n    for (const stepId of new Set([...(finding.producerStepIds ?? []), ...(finding.stepId ? [finding.stepId] : [])])) {\n      const step = producers.get(stepId)\n      if (step) add(finding.id, step.goalId, 'pursues', step.id)\n    }\n  }\n  return { nodes, edges: [...edges.values()], missingReferences: [...missing] }\n}",
+      "calls": [],
+      "covered_by": null,
+      "owner": null,
+      "records": {}
+    },
+    {
+      "id": "packages.redtrace-engine.src.graph-content.foldedFactIds",
+      "file": "packages/redtrace-engine/src/graph-content.ts",
+      "line": 6,
+      "end_line": 10,
+      "name": "foldedFactIds",
+      "qualname": "foldedFactIds",
+      "module": "packages.redtrace-engine.src.graph-content",
+      "kind": "function",
+      "ncalls": 0,
+      "tottime": 0.000944,
+      "cumtime": 0.001259,
+      "share": 0.009210824730954663,
+      "portability": 0.9,
+      "score": 0.008289742257859197,
+      "blockers": [],
+      "warnings": [
+        "calls activeStep, they get ported together with it",
+        "no TypeScript types, types are inferred from recorded calls"
+      ],
+      "params": [
+        {
+          "name": "graph",
+          "annotation": "Graph",
+          "default": null,
+          "kwonly": false
+        }
+      ],
+      "returns": null,
+      "source": "export function foldedFactIds(graph: Graph) {\n  const covered = new Set(graph.findings.flatMap(f => f.factIds))\n  for (const step of graph.steps) if (!step.deleted && activeStep(step.status)) for (const id of step.sourceIds) covered.delete(id)\n  return covered\n}",
+      "calls": [
+        "activeStep"
+      ],
+      "covered_by": null,
+      "owner": null,
+      "records": {}
+    },
+    {
+      "id": "packages.redtrace-engine.src.fgs.add",
+      "file": "packages/redtrace-engine/src/fgs.ts",
+      "line": 80,
+      "end_line": 86,
+      "name": "add",
+      "qualname": "add",
+      "module": "packages.redtrace-engine.src.fgs",
+      "kind": "method",
+      "ncalls": 0,
+      "tottime": 0.022366,
+      "cumtime": 0.022366,
+      "share": 0.16362931368747577,
+      "portability": 0.0,
+      "score": 0.0,
+      "blockers": [
+        "method or nested function (top-level functions and static methods only for now)"
+      ],
+      "warnings": [
+        "declared with const, it's declared with let while the port is switched on",
+        "no TypeScript types, types are inferred from recorded calls"
+      ],
+      "params": [
+        {
+          "name": "source",
+          "annotation": "string",
+          "default": null,
+          "kwonly": false
+        },
+        {
+          "name": "target",
+          "annotation": "string",
+          "default": null,
+          "kwonly": false
+        },
+        {
+          "name": "relation",
+          "annotation": "FgsEdge['relation']",
+          "default": null,
+          "kwonly": false
+        },
+        {
+          "name": "stepId",
+          "annotation": "string",
+          "default": null,
+          "kwonly": false
+        }
+      ],
+      "returns": null,
+      "source": "  const add = (source: string, target: string, relation: FgsEdge['relation'], stepId: string) => {\n    if (!ids.has(source) || !ids.has(target) || source === target) return\n    const pair = JSON.stringify([source, target])\n    if (pairs.has(pair)) return\n    pairs.add(pair)\n    edges.push({ id: JSON.stringify([relation, source, target]), source, target, relation, stepIds: [stepId] })\n  }",
+      "calls": [],
+      "covered_by": null,
+      "owner": null,
+      "records": {}
+    },
+    {
+      "id": "packages.redtrace-engine.src.store.createProject",
+      "file": "packages/redtrace-engine/src/store.ts",
+      "line": 505,
+      "end_line": 524,
+      "name": "createProject",
+      "qualname": "createProject",
+      "module": "packages.redtrace-engine.src.store",
+      "kind": "method",
+      "ncalls": 0,
+      "tottime": 0.0,
+      "cumtime": 0.005363,
+      "share": 0.03923562591907057,
+      "portability": 0.0,
+      "score": 0.0,
+      "blockers": [
+        "method or nested function (top-level functions and static methods only for now)",
+        "uses this"
+      ],
+      "warnings": [],
+      "params": [
+        {
+          "name": "input",
+          "annotation": "{ title: string; origin: string; goal: string; mode?: Project['mode']; bootstrap?: boolean; hints?: {content: string; creator: string}[] }",
+          "default": null,
+          "kwonly": false
+        }
+      ],
+      "returns": "Graph",
+      "source": "  createProject(input: { title: string; origin: string; goal: string; mode?: Project['mode']; bootstrap?: boolean; hints?: {content: string; creator: string}[] }): Graph {\n    return this.transaction(() => {\n      const title = requiredText(input.title, 'title'), origin = requiredText(input.origin, 'origin'), goal = requiredText(input.goal, 'goal')\n      const id = this.nextProjectId(), createdAt = now()\n      if (input.mode !== undefined && !['general','benchmark'].includes(input.mode)) throw new HttpError(422,'Invalid Project mode')\n      const p: Project = { id, title, objective:goal, mode:input.mode ?? 'general', status: 'active', bootstrap: input.bootstrap ?? false, createdAt, revision: 0, planningRevision: 0, decidedRevision: 0, retryAfter: 0,\n        factSeq: 0, endedSeq: 0, acknowledgedFactSeq: 0, acknowledgedEndedSeq: 0, evidenceSeq: 0, acknowledgedEvidenceSeq: 0, hintSeq: 0, acknowledgedHintSeq: 0, initialPlanningPending: true, planningRetryPending: false }\n      this.db.prepare('INSERT INTO projects VALUES (?,?)').run(id, JSON.stringify(p))\n      this.db.prepare('INSERT INTO project_campaigns VALUES (?,?)').run(id,JSON.stringify({projectId:id,sessionId:'command-'+randomUUID(),status:'idle',hasSession:false,state:'',cursors:{}}))\n      if (p.mode==='general') {\n        const graph: ProjectGraph = {id:'main-'+id, projectId:id, type:'main', taskKey:null, title, status:'active', originId:'origin', goalId:'goal', createdAt, updatedAt:createdAt, revision:0, factSeq:0, evidenceSeq:0, hintSeq:0, endedSeq:0}\n        this.db.prepare('INSERT INTO project_graphs VALUES (?,?,?)').run(graph.id,id,JSON.stringify(graph))\n      }\n      this.saveNode({ id: 'origin', projectId: id, kind: 'fact', title: factTitle(origin), description: origin, creator: 'human', createdAt, stepId: null, evidence: [] })\n      if(p.mode==='general') this.saveNode({ id: 'goal', projectId: id, kind: 'goal', description: goal, creator: 'human', createdAt, parentId: null, status: 'open', evidenceIds: [] })\n      this.event(id, 'project.created', null, {})\n      for (const hint of input.hints ?? []) this.commanderInput(id,hint.content,hint.creator,p.mode==='general'?'main-'+id:undefined)\n      return this.graph(id)\n    })\n  }",
+      "calls": [],
+      "covered_by": null,
+      "owner": null,
+      "records": {}
+    },
+    {
+      "id": "packages.redtrace-engine.src.types.now",
+      "file": "packages/redtrace-engine/src/types.ts",
+      "line": 126,
+      "end_line": 127,
+      "name": "now",
+      "qualname": "now",
+      "module": "packages.redtrace-engine.src.types",
+      "kind": "function",
+      "ncalls": 0,
+      "tottime": 0.002829,
+      "cumtime": 0.002829,
+      "share": 0.02069692070204189,
+      "portability": 0.0,
+      "score": 0.0,
+      "blockers": [
+        "not deterministic: new Date"
+      ],
+      "warnings": [
+        "declared with const, it's declared with let while the port is switched on",
+        "no TypeScript types, types are inferred from recorded calls"
+      ],
+      "params": [],
+      "returns": null,
+      "source": "export const now = () => new Date().toISOString()\n",
+      "calls": [],
+      "covered_by": null,
+      "owner": null,
+      "records": {}
+    },
+    {
+      "id": "packages.redtrace-engine.src.fgs.add",
+      "file": "packages/redtrace-engine/src/fgs.ts",
+      "line": 22,
+      "end_line": 29,
+      "name": "add",
+      "qualname": "add",
+      "module": "packages.redtrace-engine.src.fgs",
+      "kind": "method",
+      "ncalls": 0,
+      "tottime": 0.000948,
+      "cumtime": 0.000948,
+      "share": 0.006935553490822097,
+      "portability": 0.0,
+      "score": 0.0,
+      "blockers": [
+        "method or nested function (top-level functions and static methods only for now)"
+      ],
+      "warnings": [
+        "declared with const, it's declared with let while the port is switched on",
+        "no TypeScript types, types are inferred from recorded calls"
+      ],
+      "params": [
+        {
+          "name": "source",
+          "annotation": "string",
+          "default": null,
+          "kwonly": false
+        },
+        {
+          "name": "target",
+          "annotation": "string",
+          "default": null,
+          "kwonly": false
+        },
+        {
+          "name": "relation",
+          "annotation": "FgsEdge['relation']",
+          "default": null,
+          "kwonly": false
+        },
+        {
+          "name": "stepId",
+          "annotation": "string | undefined",
+          "default": null,
+          "kwonly": false
+        }
+      ],
+      "returns": null,
+      "source": "  const add = (source: string, target: string, relation: FgsEdge['relation'], stepId?: string) => {\n    if (!ids.has(source) || !ids.has(target)) { missing.add(`${source} → ${target}`); return }\n    if (source === target) return\n    const id = JSON.stringify([relation, source, target])\n    const edge = edges.get(id) ?? { id, source, target, relation, stepIds: [] }\n    if (stepId && !edge.stepIds.includes(stepId)) edge.stepIds.push(stepId)\n    edges.set(id, edge)\n  }",
+      "calls": [],
+      "covered_by": null,
+      "owner": null,
+      "records": {}
+    },
+    {
+      "id": "packages.redtrace-engine.src.store.saveNode",
+      "file": "packages/redtrace-engine/src/store.ts",
+      "line": 398,
+      "end_line": 430,
+      "name": "saveNode",
+      "qualname": "saveNode",
+      "module": "packages.redtrace-engine.src.store",
+      "kind": "method",
+      "ncalls": 0,
+      "tottime": 0.000316,
+      "cumtime": 0.000316,
+      "share": 0.0023118511636073657,
+      "portability": 0.0,
+      "score": 0.0,
+      "blockers": [
+        "method or nested function (top-level functions and static methods only for now)",
+        "uses this"
+      ],
+      "warnings": [
+        "no TypeScript types, types are inferred from recorded calls"
+      ],
+      "params": [
+        {
+          "name": "node",
+          "annotation": "GraphNode",
+          "default": null,
+          "kwonly": false
+        },
+        {
+          "name": "cancelReason",
+          "annotation": "string | null | undefined",
+          "default": null,
+          "kwonly": false
+        }
+      ],
+      "returns": null,
+      "source": "  saveNode(node: GraphNode, cancelReason: string | null = null) {\n    if (node.kind === 'fact') node.title ??= factTitle(node.description)\n    if(this.graphScope){\n      const resolve=(id:string)=>id==='origin'?this.originId(node.projectId):id==='goal'?this.rootGoalId(node.projectId):id\n      if(node.kind==='step'){node.goalId=resolve(node.goalId);node.sourceIds=node.sourceIds.map(resolve)}\n      if(node.kind==='goal'&&node.parentId)node.parentId=resolve(node.parentId)\n    }\n    const prior = this.db.prepare('SELECT data FROM nodes WHERE project_id=? AND id=?').get(node.projectId, node.id)\n    const previous = prior ? JSON.parse(String(prior.data)) as GraphNode : undefined\n    const refs = node.kind === 'step' ? [node.goalId, ...node.sourceIds, ...node.factIds, ...(node.parentStepId ? [node.parentStepId] : [])] : node.kind === 'goal' ? [...(node.parentId ? [node.parentId] : []), ...node.evidenceIds] : node.kind === 'finding' ? node.factIds : node.kind !== 'fact' && node.stepId ? [node.stepId] : []\n    const producerIds = node.kind === 'fact' || node.kind === 'finding' ? new Set([...(node.producerStepIds ?? []), ...(node.stepId ? [node.stepId] : [])]) : []\n    const referenced = [...refs.map(id => this.node(node.projectId, id)), ...[...producerIds].map(id => this.nodeWithArchivedProducer(node.projectId, id))]\n    const main = this.projectGraphs(node.projectId).find(g => g.type === 'main')\n    node.graphId ??= this.graphScope ?? referenced.find(n => n.graphId)?.graphId ?? main?.id ?? null\n    if (previous && previous.graphId !== node.graphId || this.graphScope && node.graphId !== this.graphScope) throw new HttpError(422,'Cannot move a node between Graphs')\n    for (const ref of referenced) if (ref.graphId !== node.graphId && ref.id !== 'origin') throw new HttpError(422,'Cross-Graph dependency')\n    if (!node.graphId && node.id !== 'origin') throw new HttpError(422,'graphId is required')\n    if (node.graphId) this.projectGraph(node.projectId,node.graphId)\n    if(node.kind==='fact'||node.kind==='finding')for(const evidence of [...(node.kind==='fact'?node.evidence:[]),...(node.kind==='fact'&&node.doc?[node.doc]:[]),...(node.kind==='finding'&&node.report?[node.report]:[])]){\n      if(evidence.runId){const producer=this.db.prepare('SELECT project_id,graph_id FROM runs WHERE id=?').get(evidence.runId);if(producer&&(producer.project_id!==node.projectId||producer.graph_id!==node.graphId))throw new HttpError(422,'Cross-Graph evidence producer')}\n      if(evidence.artifactId&&this.db.prepare(\"SELECT 1 FROM sqlite_master WHERE name='project_artifact_graphs'\").get()){\n        const known=this.db.prepare('SELECT 1 FROM project_artifact_graphs WHERE project_id=? AND artifact_id=?').get(node.projectId,evidence.artifactId)\n        if(known&&!this.db.prepare('SELECT 1 FROM project_artifact_graphs WHERE project_id=? AND graph_id=? AND artifact_id=?').get(node.projectId,node.graphId??null,evidence.artifactId))throw new HttpError(422,'Cross-Graph artifact reference')\n      }\n    }\n    node.version = prior ? (previous!.version ?? 1) + 1 : 1\n    this.db.prepare('INSERT INTO nodes(project_id,id,kind,data,graph_id) VALUES (?,?,?,?,?) ON CONFLICT(project_id,id) DO UPDATE SET data=excluded.data')\n      .run(node.projectId, node.id, node.kind, JSON.stringify(node), node.graphId ?? null)\n    if (node.kind === 'step' && previous?.kind === 'step' && previous.status !== node.status && (['done','cancelled'].includes(node.status) || node.status === 'blocked' && node.endedAt !== null)) {\n      const run = this.latestRun(node.projectId,node.id)\n      this.event(node.projectId,'step.completed',node,{stepId:node.id,runId:run?.id??null,status:node.status,failureCode:run?.failureCode??null,cancelReason:cancelReason??run?.cancelReason??null,timedOut:run?.timedOut??run?.failureCode==='TIMEOUT',endedAt:node.endedAt??now()})\n    }\n  }",
+      "calls": [],
+      "covered_by": null,
+      "owner": null,
+      "records": {}
+    },
+    {
+      "id": "packages.redtrace-engine.src.store.graph",
+      "file": "packages/redtrace-engine/src/store.ts",
+      "line": 431,
+      "end_line": 437,
+      "name": "graph",
+      "qualname": "graph",
+      "module": "packages.redtrace-engine.src.store",
+      "kind": "method",
+      "ncalls": 0,
+      "tottime": 0.000316,
+      "cumtime": 0.000316,
+      "share": 0.0023118511636073657,
+      "portability": 0.0,
+      "score": 0.0,
+      "blockers": [
+        "method or nested function (top-level functions and static methods only for now)",
+        "uses this"
+      ],
+      "warnings": [],
+      "params": [
+        {
+          "name": "id",
+          "annotation": "string",
+          "default": null,
+          "kwonly": false
+        }
+      ],
+      "returns": "Graph",
+      "source": "  graph(id: string): Graph {\n    const project = this.project(id)\n    const all: GraphNode[] = (this.db.prepare(`SELECT data FROM nodes WHERE project_id=? AND ${ACTIVE_NODE_SQL}${this.graphFilter()} ORDER BY rowid`).all(id) as { data: string }[]).map(r => JSON.parse(r.data))\n    return { project, ...(this.graphScope ? {graph:this.projectGraph(id,this.graphScope)} : {}), facts: all.filter((n): n is Fact => n.kind === 'fact'), goals: all.filter((n): n is Goal => n.kind === 'goal'),\n      steps: all.filter((n): n is Step => n.kind === 'step'), findings: all.filter((n): n is Finding => n.kind === 'finding'),\n      hints: all.filter((n): n is Input => n.kind === 'hint' && !n.deleted), observations: all.filter((n): n is Input => n.kind === 'observation' && !n.deleted) }\n  }",
+      "calls": [],
+      "covered_by": null,
+      "owner": null,
+      "records": {}
+    },
+    {
+      "id": "packages.redtrace-engine.src.graph-content.activeStep",
+      "file": "packages/redtrace-engine/src/graph-content.ts",
+      "line": 5,
+      "end_line": 6,
+      "name": "activeStep",
+      "qualname": "activeStep",
+      "module": "packages.redtrace-engine.src.graph-content",
+      "kind": "function",
+      "ncalls": 0,
+      "tottime": 0.000315,
+      "cumtime": 0.000315,
+      "share": 0.0023045351789124056,
+      "portability": 0.9,
+      "score": 0.0,
+      "blockers": [],
+      "warnings": [
+        "declared with const, it's declared with let while the port is switched on",
+        "no TypeScript types, types are inferred from recorded calls"
+      ],
+      "params": [
+        {
+          "name": "status",
+          "annotation": "string",
+          "default": null,
+          "kwonly": false
+        }
+      ],
+      "returns": null,
+      "source": "export const activeStep = (status: string) => !['done', 'cancelled'].includes(status)\n",
+      "calls": [],
+      "covered_by": "packages.redtrace-engine.src.graph-content.foldedFactIds",
+      "owner": null,
+      "records": {}
+    },
+    {
+      "id": "packages.redtrace-engine.src.store.addStep",
+      "file": "packages/redtrace-engine/src/store.ts",
+      "line": 635,
+      "end_line": 668,
+      "name": "addStep",
+      "qualname": "addStep",
+      "module": "packages.redtrace-engine.src.store",
+      "kind": "method",
+      "ncalls": 0,
+      "tottime": 0.0,
+      "cumtime": 0.000314,
+      "share": 0.0022972191942174456,
+      "portability": 0.0,
+      "score": 0.0,
+      "blockers": [
+        "method or nested function (top-level functions and static methods only for now)",
+        "uses this"
+      ],
+      "warnings": [],
+      "params": [
+        {
+          "name": "id",
+          "annotation": "string",
+          "default": null,
+          "kwonly": false
+        },
+        {
+          "name": "input",
+          "annotation": "{ description: string; sourceIds: string[]; goalId?: string; creator?: string; priority?: number; executionProfile?: Step['executionProfile']; bootstrap?: boolean; dependsOn?: string[] } & Pick<LegionAssignment, 'role' | 'taskKey' | 'parentStepId' | 'specialist' | 'reportFindingId' | 'plannerId'>",
+          "default": null,
+          "kwonly": false
+        }
+      ],
+      "returns": "Step",
+      "source": "  addStep(id: string, input: { description: string; sourceIds: string[]; goalId?: string; creator?: string; priority?: number; executionProfile?: Step['executionProfile']; bootstrap?: boolean; dependsOn?: string[] } & Pick<LegionAssignment, 'role' | 'taskKey' | 'parentStepId' | 'specialist' | 'reportFindingId' | 'plannerId'>): Step {\n    return this.transaction(() => {\n      if (isReportStep(input)) this.project(id); else this.writable(id)\n      const goal = this.node<Goal>(id, input.goalId ?? this.rootGoalId(id), 'goal')\n      const graphId = goal.graphId ?? undefined, goalId = goal.id\n      if (!isReportStep(input) && goal.status !== 'open') throw new HttpError(409, 'Goal is closed')\n      const profile = input.executionProfile ?? 'direct'; if (!['direct', 'isolated'].includes(profile)) throw new HttpError(422, 'Invalid execution profile')\n      const mode = this.project(id).mode\n      if (input.role === 'scout') throw new HttpError(422, `Invalid ${mode} role`)\n      if (mode === 'general' && input.parentStepId) throw new HttpError(422, 'General mode has no executor squads')\n      if (input.role !== undefined && input.role !== 'soldier') throw new HttpError(422, `Invalid ${mode} role`)\n      if (input.specialist) input = {...input,role:executorRole(mode)}\n      if (input.role !== undefined || input.taskKey !== undefined || input.parentStepId !== undefined) requiredText(input.taskKey, 'taskKey')\n      if (input.parentStepId) {\n        const parent = this.node<Step>(id, input.parentStepId, 'step')\n        if (parent.taskKey !== input.taskKey) throw new HttpError(422, 'Parent Step belongs to another task')\n      }\n      const dependencies = [...new Set(input.dependsOn ?? [])].map(ref => {\n        const dependency = this.node<Step>(id, ref, 'step')\n        if(dependency.graphId !== graphId) throw new HttpError(422, 'Cross-Graph Step prerequisite')\n        if(dependency.deleted) throw new HttpError(422, 'Step prerequisite is deleted')\n        return dependency.id\n      })\n      const step: Step = { ...(dependencies.length ? {dependsOn:dependencies} : {}), id: this.next(id, 'step', 'i'), projectId: id, kind: 'step', description: requiredText(input.description, 'description'),\n        sourceIds: this.evidenceIds(id, input.sourceIds.map(ref => ref==='origin'?this.originId(id):ref), true), goalId, creator: input.creator ?? (mode==='general'?'planner':'commander'), priority: integer(input.priority ?? 0, 'priority', -2147483648),\n        status: 'pending', factIds: [], worker: null, executionProfile: profile, attempts: 0,\n        endedAt: null, failure: null, createdAt: now(), bootstrap: input.bootstrap ?? false, planVersion: 1,\n        ...(input.specialist ? { specialist: { name: requiredText(input.specialist.name, 'specialist.name'), responsibilities: requiredText(input.specialist.responsibilities, 'specialist.responsibilities'), capabilities: input.specialist.capabilities.map(c => requiredText(c, 'capability')), scope: requiredText(input.specialist.scope, 'specialist.scope') } } : {}),\n        ...(input.reportFindingId ? { reportFindingId: input.reportFindingId } : {}), ...(input.plannerId?{plannerId:input.plannerId}:{}), role: input.role ?? executorRole(mode), taskKey: input.taskKey ?? goalId, ...(input.parentStepId ? { parentStepId: input.parentStepId } : {}) }\n      this.saveNode(step)\n      this.initializeTaskTodos(step)\n      this.event(id, 'step.added', step, step); return step\n    })\n  }",
+      "calls": [],
+      "covered_by": null,
+      "owner": null,
+      "records": {}
+    }
+  ],
+  "ports": {},
+  "bench": null
+}

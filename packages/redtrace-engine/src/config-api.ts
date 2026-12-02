@@ -34,7 +34,7 @@ export function configRoutes(router: Router, configuration: Configuration, probe
       try {
         if (!probeModel) throw new Error('DSH model service is unavailable')
         await probeModel(config, worker, AbortSignal.any([signal, AbortSignal.timeout(30000)]))
-      } catch { throw new HttpError(422, 'Provider connection test failed; verify the endpoint, model and credentials') }
+      } catch (error) { throw new HttpError(422, 'Provider connection test failed: ' + (error instanceof Error ? error.message : String(error))) }
     }
     const result = { ok: true, status: worker.backend === 'mock' ? null : 200, duration_ms: Date.now() - start, detail: worker.backend === 'mock' ? 'mock worker needs no connection' : 'Connection successful', cached: false }
     testCache.set(key, { at: Date.now(), value: result }); return result
