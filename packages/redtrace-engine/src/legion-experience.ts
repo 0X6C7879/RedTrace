@@ -24,7 +24,7 @@ export class LegionExperience {
   search(query:string,family?:string){
     const words=requiredText(query,'query').match(/[\p{L}\p{N}_-]+/gu)??[];if(!words.length)return[]
     const match=words.map(word=>'"'+word.replaceAll('"','""')+'"').join(' OR ')
-    return this.store.db.prepare('SELECT e.id,e.project_id AS projectId,e.family,e.title,e.artifact_id AS artifactId,snippet(legion_experience_fts,1,\'[\',\']\',\'…\',32) AS snippet FROM legion_experience_fts JOIN legion_experience e ON e.id=legion_experience_fts.rowid WHERE legion_experience_fts MATCH ?'+(family?' AND e.family=?':'')+' ORDER BY bm25(legion_experience_fts) LIMIT 20').all(...(family?[match,family]:[match]))
+    return this.store.db.prepare('SELECT e.id,e.project_id AS projectId,e.family,e.title,e.body,e.artifact_id AS artifactId FROM legion_experience_fts JOIN legion_experience e ON e.id=legion_experience_fts.rowid WHERE legion_experience_fts MATCH ?'+(family?' AND e.family=?':'')+' ORDER BY bm25(legion_experience_fts) LIMIT 20').all(...(family?[match,family]:[match]))
   }
   transfer(sourceId:number,targetProject:string,taskKey:string,brief:string){
     const source=this.store.db.prepare('SELECT * FROM legion_experience WHERE id=?').get(sourceId);if(!source)throw new HttpError(404,'Experience not found')
