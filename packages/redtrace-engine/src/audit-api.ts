@@ -28,7 +28,7 @@ export function auditRoutes(router: Router, store: Store, workspaceRoot: string)
   const graphId=(c:RequestContext)=>{const id=c.url.searchParams.get('graphId');if(id)store.projectGraph(c.params.project,id);return id}
   const runs = (id: string, graph?:string|null): Record<string, any>[] => store.db.prepare('SELECT data FROM audit_runs WHERE project_id=?'+(graph?" AND json_extract(data,'$.graph_id')=?":'')).all(...(graph?[id,graph]:[id])).map(r => JSON.parse(String(r.data)))
   router.add('GET','/audit/usage',()=>tokenUsage(store))
-  router.add('GET', '/audit/tasks', () => store.projects().map(p => {
+  router.add('GET', '/audit/tasks', c => c.url.searchParams.get('summary') === 'names' ? store.projects().map(({id,title})=>({id,title})) : store.projects().map(p => {
     const r = store.db.prepare("SELECT COUNT(*) AS run_count,CASE WHEN COUNT(*)=COUNT(json_extract(data,'$.started_at')) THEN MAX(json_extract(data,'$.started_at')) END AS last_run_at,COUNT(*) FILTER(WHERE json_extract(data,'$.status')='running') AS running_count FROM audit_runs WHERE project_id=?").get(p.id)!
     return { id: p.id, title: p.title, status: p.status, created_at: p.createdAt, run_count: r.run_count, last_run_at: r.last_run_at, running_count: r.running_count, token_total: tokenUsage(store,p.id).total }
   }).sort((a, b) => String(b.last_run_at ?? b.created_at).localeCompare(String(a.last_run_at ?? a.created_at))))
@@ -59,10 +59,14 @@ export function auditRoutes(router: Router, store: Store, workspaceRoot: string)
     store.project(c.params.project); const relative = c.url.searchParams.get('path') ?? '', { root, target } = await workspacePath(workspaceRoot, c.params.project, relative)
     if (!(await stat(target)).isDirectory()) throw new HttpError(404, 'Directory not found')
     const questionNames = path.relative(root, target) === 'agents' ? new Map(store.projectGraphs(c.params.project).map(g => [g.id, g.title])) : null
-    const entries = await Promise.all((await readdir(target, { withFileTypes: true })).filter(d => !d.isSymbolicLink()).map(async d => { const name = path.join(target, d.name), info = await stat(name); return { name: d.name, display_name: d.isDirectory() ? questionNames?.get(d.name) : undefined, path: path.relative(root, name).replaceAll('\\', '/'), type: d.isDirectory() ? 'directory' : 'file', size: info.size, modified_at: info.mtimeMs / 1000 } }))
-    entries.sort((a, b) => Number(a.type !== 'directory') - Number(b.type !== 'directory') || a.name.toLowerCase().localeCompare(b.name.toLowerCase()))
+    const files = (await readdir(target, { withFileTypes: true })).filter(d => !d.isSymbolicLink())
+    files.sort((a,b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.name.localeCompare(b.name))
     const offset = queryNumber(c.url, 'offset', 0), end = offset + 500
-    return { path: relative, source: 'local', entries: entries.slice(offset, end), total: entries.length, nextOffset: end < entries.length ? end : null }
+    const entries = await Promise.all(files.slice(offset,end).map(async d => {
+      const name = path.join(target,d.name), info = await stat(name)
+      return { name:d.name, display_name:d.isDirectory()?questionNames?.get(d.name):undefined, path:path.relative(root,name).replaceAll('\\','/'), type:d.isDirectory()?'directory':'file', size:info.size, modified_at:info.mtimeMs/1000 }
+    }))
+    return { path: relative, source:'local', entries, total:files.length, nextOffset:end<files.length?end:null }
   })
   router.add('GET', '/audit/tasks/:project/workspace/download', async c => {
     store.project(c.params.project)
@@ -84,12 +88,17 @@ export function auditRoutes(router: Router, store: Store, workspaceRoot: string)
     } finally { await file.close() }
   })
   router.add('GET', '/projects/:project/export', c => {
+    const format = c.url.searchParams.get('format') ?? 'yaml'
+    if (!['yaml', 'timeline'].includes(format)) throw new HttpError(400, 'Supported formats: yaml, timeline')
     if(store.project(c.params.project).mode==='benchmark'&&!graphId(c)){
+      if(format==='timeline'){
+        const events=store.db.prepare('SELECT created_at,type,graph_id FROM events WHERE project_id=? ORDER BY id').all(c.params.project)
+        c.res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8'});c.res.end(events.map(e=>`[${e.created_at}] ${e.type}${e.graph_id?' · '+e.graph_id:''}`).join('\n')+'\n');return
+      }
       const graphs=store.projectGraphs(c.params.project).map(g=>{const state=store.forGraph(c.params.project,g.id).graph(c.params.project);return {...g,fgs:{...state,...projectFgs(state)}}})
       c.res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8'});c.res.end(stringify({project:store.project(c.params.project),graphs}));return
     }
-    const format = c.url.searchParams.get('format') ?? 'yaml', view=graphId(c)?store.forGraph(c.params.project,graphId(c)!):store, graph = view.graph(c.params.project), detail = legacyProject(graph, format === 'timeline' ? [] : view.runs(c.params.project))
-    if (!['yaml', 'timeline'].includes(format)) throw new HttpError(400, 'Supported formats: yaml, timeline')
+    const view=graphId(c)?store.forGraph(c.params.project,graphId(c)!):store, graph = view.graph(c.params.project), detail = legacyProject(graph, format === 'timeline' ? [] : view.runs(c.params.project))
     const resources = (store.db.prepare('SELECT * FROM shared_resources WHERE project_id=? ORDER BY created_at').all(c.params.project) as any[]).map(row => {
       const metadata = JSON.parse(row.metadata_json), secret = JSON.parse(row.secret_json)
       return { id: row.id, kind: row.kind, name: row.name, status: row.status, target: row.target, summary: row.summary, metadata, ...(row.kind === 'credential_ref' ? { secret } : {}), worker: row.worker, intent: row.intent_id, fact: row.fact_id, parent: row.parent_resource_id, source_task: row.source_task_id, locked_by: row.locked_by ? `${row.locked_by_type}:${row.locked_by}` : null, worker_paused: !!row.worker_paused, created_at: row.created_at, updated_at: row.updated_at, last_seen_at: row.last_seen_at }
