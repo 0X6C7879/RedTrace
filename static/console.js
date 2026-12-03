@@ -3,7 +3,7 @@ window.systemLogsPage = function () {
   return {
     active:false,etag:'',entries:[],query:'',level:'',autoFollow:true,loading:false,error:'',timer:0,updatedAt:'',
     get filtered(){const q=this.query.trim().toLowerCase();return this.entries.filter(e=>(!this.level||e.level===this.level)&&(!q||(e.source+' '+e.message).toLowerCase().includes(q)))},
-    async setActive(active){if(this.active===active)return;this.active=active;clearInterval(this.timer);if(active){await this.load();if(this.active)this.timer=setInterval(()=>{if(this.autoFollow)void this.load()},2000)}},
+    async setActive(active){if(this.active===active)return;this.active=active;clearInterval(this.timer);if(active){this.timer=setInterval(()=>{if(this.autoFollow)void this.load()},2000);await this.load()}},
     destroy(){clearInterval(this.timer)},
     async load(){if(this.loading)return;this.loading=true;try{const el=this.$refs?.logList,atEnd=!el||el.scrollHeight-el.scrollTop-el.clientHeight<48;const response=await fetch('/console/logs',{headers:this.etag?{'If-None-Match':this.etag}:{},cache:'no-store'});if(response.status!==304){if(!response.ok)throw new Error('HTTP '+response.status);this.entries=await response.json();this.etag=response.headers.get('ETag')||'';}this.error='';this.updatedAt=new Date().toLocaleTimeString();if(this.autoFollow&&atEnd&&el)this.$nextTick(()=>{el.scrollTop=el.scrollHeight})}catch(e){this.error=e.message}finally{this.loading=false}},
   };
@@ -18,7 +18,6 @@ window.findingsPage = function () {
     get stats() { return ['critical','high','medium','low'].map(key => ({key,label:this.severityLabel(key),count:this.items.filter(f=>f.severity===key).length})); },
     get tasks() { return [...new Map(this.items.map(f=>[f.projectId,{id:f.projectId,title:f.projectTitle}])).values()]; },
     get types() { return [...new Set(this.items.map(f=>f.type))].sort(); },
-    get roles(){return [...new Set(this.data.tools.flatMap(t=>t.roles||[]))].sort()},
     get filtered() { const q=this.query.trim().toLowerCase();return this.items.filter(f=>(!this.severity||f.severity===this.severity)&&(!this.task||f.projectId===this.task)&&(!this.type||f.type===this.type)&&(!this.status||f.projectStatus===this.status)&&(!q||[f.title,f.description,f.type,...(f.assetIds||[])].join(' ').toLowerCase().includes(q))); },
     get groups() { const groups=new Map();for(const f of this.filtered){if(!groups.has(f.projectId))groups.set(f.projectId,{id:f.projectId,title:f.projectTitle,status:f.projectStatus,items:[]});groups.get(f.projectId).items.push(f)}return [...groups.values()]; },
     async setActive(active) { if(active===this.active)return;this.active=active;if(active)await this.load(); },
@@ -31,16 +30,16 @@ window.findingsPage = function () {
 };
 window.filesPage = function () {
   return {
-    projects:[],projectId:'',path:'',directories:{},expanded:{},preview:null,error:'',loading:false,active:false,
+    selection:0,projects:[],projectId:'',path:'',directories:{},expanded:{},preview:null,error:'',loading:false,active:false,
     key(project,path=''){return project+':'+path},
     get rows(){const result=[];const walk=(project,path,depth)=>{for(const e of this.directories[this.key(project,path)]||[]){const key=this.key(project,e.path);result.push({...e,key,projectId:project,depth});if(e.type==='directory'&&this.expanded[key])walk(project,e.path,depth+1)}};for(const p of this.projects){const key=this.key(p.id);result.push({key,root:true,projectId:p.id,path:'',name:p.title,type:'directory',depth:0});if(this.expanded[key])walk(p.id,'',1)}return result},
     get entries(){return this.directories[this.key(this.projectId,this.path)]||[]},
     get downloadUrl(){return this.preview?'/audit/tasks/'+this.projectId+'/workspace/download?path='+encodeURIComponent(this.preview.path):''},
     async setActive(active){if(active===this.active)return;this.active=active;if(active)await this.refresh()},
-    async refresh(){this.loading=true;this.error='';try{this.projects=await capabilityRequest('GET','/audit/tasks');const ids=new Set(this.projects.map(p=>p.id));for(const map of [this.directories,this.expanded])for(const key of Object.keys(map))if(!ids.has(key.split(':')[0]))delete map[key];if(!ids.has(this.projectId)){this.projectId='';this.path='';this.preview=null}if(this.projectId)await this.loadDirectory(this.path)}catch(e){this.error=e.message}finally{this.loading=false}},
+    async refresh(){this.loading=true;this.error='';try{this.projects=await capabilityRequest('GET','/audit/tasks?summary=names');const ids=new Set(this.projects.map(p=>p.id));for(const map of [this.directories,this.expanded])for(const key of Object.keys(map))if(!ids.has(key.split(':')[0]))delete map[key];if(!ids.has(this.projectId)){this.projectId='';this.path='';this.preview=null}if(this.projectId)await this.loadDirectory(this.path)}catch(e){this.error=e.message}finally{this.loading=false}},
     async loadDirectory(path,project=this.projectId){if(!project)return;this.loading=true;this.error='';try{let offset=0,data;const entries=[];do{data=await capabilityRequest('GET','/audit/tasks/'+project+'/workspace?path='+encodeURIComponent(path)+'&offset='+offset);entries.push(...data.entries);offset=data.nextOffset}while(offset!=null);if(!this.projects.some(p=>p.id===project))return;this.directories[this.key(project,path)]=entries;}catch(e){this.error=e.message}finally{this.loading=false}},
     async openDirectory(path){this.path=path;this.preview=null;this.expanded[this.key(this.projectId,path)]=true;await this.loadDirectory(path)},
-    async select(entry){const project=entry.projectId||this.projectId;this.projectId=project;this.preview=null;this.error='';if(entry.type==='directory'){const key=this.key(project,entry.path);this.expanded[key]=!this.expanded[key];this.path=entry.path;if(this.expanded[key])await this.loadDirectory(entry.path,project)}else{this.path=entry.path.split('/').slice(0,-1).join('/');try{const data=await capabilityRequest('GET','/audit/tasks/'+project+'/workspace/file?path='+encodeURIComponent(entry.path));if(project===this.projectId&&this.path===entry.path.split('/').slice(0,-1).join('/'))this.preview=data}catch(e){this.error=e.message}}},
+    async select(entry){const selection=++this.selection,project=entry.projectId||this.projectId;this.projectId=project;this.preview=null;this.error='';if(entry.type==='directory'){const key=this.key(project,entry.path);this.expanded[key]=!this.expanded[key];this.path=entry.path;if(this.expanded[key])await this.loadDirectory(entry.path,project)}else{this.path=entry.path.split('/').slice(0,-1).join('/');try{const data=await capabilityRequest('GET','/audit/tasks/'+project+'/workspace/file?path='+encodeURIComponent(entry.path));if(project===this.projectId&&selection===this.selection)this.preview=data}catch(e){if(project===this.projectId&&selection===this.selection)this.error=e.message}}},
     size(bytes){return bytes<1024?bytes+' B':bytes<1048576?(bytes/1024).toFixed(1)+' KB':(bytes/1048576).toFixed(1)+' MB'},
   };
 };

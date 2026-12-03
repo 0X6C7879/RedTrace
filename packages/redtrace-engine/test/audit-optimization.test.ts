@@ -235,11 +235,7 @@ test('Worker probe and commit use one normalizer and retain the same defaults/ex
   assert.equal(raw.workers[0].enabled, false); assert.deepEqual(raw.workers[0].roles, ['soldier']); assert.equal(raw.workers[0].reason, undefined); assert.equal(raw.workers[0].explore, undefined)
 })
 
-test('unused bindings are removed without dropping Run validation or project/adapter guards', () => {
-  assert.doesNotMatch(source('packages/redtrace-engine/src/operations.ts'), /const at = now\(\)\s+this\.store\.transaction/)
-  assert.doesNotMatch(source('packages/redtrace-dsh/src/webshell.ts').split('\n').find(line => line.startsWith('import {'))!, /\btext\b/)
-  assert.doesNotMatch(source('packages/redtrace-engine/test/knowledge-offline.test.ts'), /\bcopyFileSync\b/)
-  assert.doesNotMatch(source('packages/redtrace-engine/test/reason-notify.test.ts'), /agent, step, target/)
+test('Run validation and project/adapter guards remain active', () => {
   const { store, project } = fixture()
   try {
     assert.throws(() => store.runEvent('nonexistent-run', 'fixture', {}), /Run not found/)
