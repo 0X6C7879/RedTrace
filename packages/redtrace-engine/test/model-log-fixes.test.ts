@@ -54,9 +54,9 @@ test('system log endpoint reads existing native logger buffer, formats errors, r
 })
 
 test('system log view searches, filters, refreshes only while visible and preserves history reading position',async()=>{
- let tick:()=>void=()=>{},cleared=0;const c=vm.createContext({window:{},setInterval:(fn:()=>void)=>{tick=fn;return 1},clearInterval:()=>cleared++});vm.runInContext(readFileSync(root+'/static/console.js','utf8'),c)
+ const timers=new Map<number,()=>void>();let next=0;const c=vm.createContext({window:{},setInterval:(fn:()=>void)=>{timers.set(++next,fn);return next},clearInterval:(id:number)=>timers.delete(id)});vm.runInContext(readFileSync(root+'/static/console.js','utf8'),c)
  let calls=0;c.fetch=async()=>{calls++;return Response.json([{id:1,level:'warn',source:'scheduler',message:'capacity'},{id:2,level:'info',source:'plugins',message:'ready'}])};const a=c.window.systemLogsPage(),scroller={scrollHeight:500,scrollTop:100,clientHeight:100};a.$refs={logList:scroller};a.$nextTick=(fn:()=>void)=>fn()
- await a.setActive(true);assert.equal(calls,1);assert.equal(scroller.scrollTop,100);a.level='warn';assert.equal(a.filtered.length,1);a.query='plugins';assert.equal(a.filtered.length,0);a.level='';assert.equal(a.filtered.length,1);a.autoFollow=false;tick();assert.equal(calls,1);await a.setActive(false);assert(cleared>=2)
+ await a.setActive(true);assert.equal(calls,1);assert.equal(scroller.scrollTop,100);a.level='warn';assert.equal(a.filtered.length,1);a.query='plugins';assert.equal(a.filtered.length,0);a.level='';assert.equal(a.filtered.length,1);a.autoFollow=false;for(const tick of timers.values())tick();assert.equal(calls,1);await a.setActive(false);assert.equal(timers.size,0);const gate=Promise.withResolvers<Response>();c.fetch=()=>gate.promise;const first=a.setActive(true);await a.setActive(false);await a.setActive(true);gate.resolve(Response.json(a.entries));await first;assert.equal(timers.size,1);await a.setActive(false);assert.equal(timers.size,0)
  c.fetch=async()=>{throw new Error('unavailable')};await a.load();assert.equal(a.error,'unavailable');assert.equal(a.entries.length,2)
 })
 
