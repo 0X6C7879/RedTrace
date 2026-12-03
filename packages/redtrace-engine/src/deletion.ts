@@ -18,7 +18,9 @@ export class ProjectDeletion {
   private root: string
   private workspaceRoot: string
   private readonly completing = new Map<number, Promise<boolean>>()
-  constructor(store: Store, operations: Operations, root: string, workspaceRoot: string) { this.store = store; this.operations = operations; this.root = root; this.workspaceRoot = workspaceRoot }
+  constructor(store: Store, operations: Operations, root: string, workspaceRoot: string) { this.store = store; this.operations = operations; this.root = root; this.workspaceRoot = workspaceRoot
+    store.db.prepare("UPDATE project_deletions SET state='failed',updated_at=?,last_error=? WHERE state='pending'").run(now(),'Project deletion was interrupted; confirm again to retry')
+  }
   confirmation(id: string) {
     this.store.project(projectId(id)); const token = randomBytes(32).toString('base64url'), at = now()
     this.store.transaction(() => {

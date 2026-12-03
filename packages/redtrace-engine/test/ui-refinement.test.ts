@@ -23,7 +23,7 @@ test('conversation and graph timelines share audit pairing, skill, shell, MCP an
 })
 test('workspace roots use task names, isolate identical paths and remove deleted task rows and cache',async()=>{
  const c=ui();let projects=[{id:'proj_001',title:'First'},{id:'proj_002',title:'Second'}],calls:string[]=[]
- c.capabilityRequest=async(_method:string,url:string)=>{calls.push(url);if(url==='/audit/tasks')return projects;return {entries:[{path:'same.txt',name:'same.txt',type:'file'}],nextOffset:null}}
+ c.capabilityRequest=async(_method:string,url:string)=>{calls.push(url);if(url==='/audit/tasks?summary=names')return projects;return {entries:[{path:'same.txt',name:'same.txt',type:'file'}],nextOffset:null}}
  const a=c.window.filesPage();await a.setActive(true);assert.equal(a.rows.length,2);assert.equal(a.rows[0].name,'First');assert.equal(calls.length,1)
  await a.select(a.rows[0]);await a.select(a.rows.find((e:any)=>e.root&&e.projectId==='proj_002'));const files=a.rows.filter((e:any)=>!e.root);assert.equal(files.length,2);assert.notEqual(files[0].key,files[1].key);assert.equal(a.projectId,'proj_002');projects=projects.slice(0,1);await a.refresh();assert.equal(a.projectId,'');assert(!a.rows.some((e:any)=>e.projectId==='proj_002'));assert(!Object.keys(a.directories).some(k=>k.startsWith('proj_002:')))
  assert(!html.includes('aria-label="工作空间任务"'))
@@ -83,7 +83,7 @@ test('native conversation streaming grows one bubble, replaces deltas, decodes s
 
 test('conversation deletion uses the shared dialog; cancellation leaves all conversation state untouched',async()=>{
  const c=ui();let opened=0,closed=0,removed=0;const a={...c.window.redtraceWorkbench,$refs:{chatDeleteDialog:{showModal(){opened++},close(){closed++}}},chats:[{id:'a',title:'A'},{id:'b',title:'B'}],chatId:'a',chatEvents:[{content:'old'}],chatDraft:'draft',uploadsByChat:{a:[],b:[{id:'keep'}]},pendingUploads:{a:[]},inputErrors:{a:[]},api:async()=>{removed++},selectChat:async()=>{}};c.localStorage.removeItem=()=>{};
- a.requestChatDeletion(a.chats[0]);assert.equal(opened,1);assert.equal(removed,0);assert.equal(a.chatEvents.length,1);assert.equal(a.chatDraft,'draft');await a.deleteChat();assert.equal(removed,1);assert.equal(closed,1);assert.equal(a.chatEvents.length,0);assert.equal(a.chatDraft,'');assert.equal(a.uploadsByChat.a,undefined);assert.equal(a.uploadsByChat.b[0].id,'keep');assert.equal(a.chatDeleting,false);assert(html.includes('aria-labelledby="chat-delete-title"'));assert(!sourceHasNativeConfirm());
+ a.requestChatDeletion(a.chats[0]);assert.equal(opened,1);const cancel=html.match(/<button[^>]*@click="([^"]+)"[^>]*aria-label="取消删除对话"/)![1];vm.runInNewContext(cancel,{$refs:a.$refs});assert.equal(closed,1);assert.equal(removed,0);assert.equal(a.chatEvents.length,1);assert.equal(a.chatDraft,'draft');a.requestChatDeletion(a.chats[0]);await a.deleteChat();assert.equal(removed,1);assert.equal(closed,2);assert.equal(a.chatEvents.length,0);assert.equal(a.chatDraft,'');assert.equal(a.uploadsByChat.a,undefined);assert.equal(a.uploadsByChat.b[0].id,'keep');assert.equal(a.chatDeleting,false);assert(html.includes('aria-labelledby="chat-delete-title"'));assert(!sourceHasNativeConfirm());
  function sourceHasNativeConfirm(){return readFileSync(root+'/static/workbench.js','utf8').includes('confirm(')}
 });
 
@@ -92,3 +92,15 @@ test('runtime settings expose both patrol intervals and submit them through the 
  for(const field of ['inspection_interval','idle_inspection_interval']){assert(html.includes('runtimeTaskForm.tasks.commander.'+field));assert(html.includes(field+':Number(value.tasks.commander.'+field+')'))}
  const css=readFileSync(root+'/static/console.css','utf8');assert(css.includes('grid-template-rows:1fr auto'));assert(css.includes('grid-column:1/-1;align-self:end'));assert(css.includes('.runtime-settings .runtime-task-grid{grid-template-columns:repeat(3,minmax(0,1fr))'));
 });
+
+test('late file and chat responses cannot replace the latest selection', async () => {
+ const c=ui(), fileA=Promise.withResolvers<any>(), chatA=Promise.withResolvers<any>()
+ c.capabilityRequest=async (_:string,url:string)=>url.endsWith('A')?fileA.promise:{path:'B'}
+ const files=c.window.filesPage(), pick=(path:string)=>files.select({projectId:'proj_001',type:'file',path})
+ const first=pick('A');await pick('B');fileA.resolve({path:'A'});await first
+ assert.equal(files.preview.path,'B');assert.match(files.downloadUrl,/path=B$/)
+ const chats={...c.window.redtraceWorkbench,chats:[{id:'A'},{id:'B'}],loadUploads:async()=>{},syncComposerModel(){},
+   api:async (_:string,url:string)=>url.includes('/A')?chatA.promise:url.includes('/events')?{events:[{content:'B history'}],hasMore:false,nextOffset:1}:{id:'B'}}
+ const old=chats.selectChat('A');await chats.selectChat('B');chatA.resolve({});await old
+ assert.equal(chats.chatEvents[0].content,'B history');assert.equal(chats.chatId,'B')
+})
