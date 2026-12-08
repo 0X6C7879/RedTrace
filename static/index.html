@@ -17,7 +17,7 @@
 <!-- Previous cache key: operations.js?v=20260810-performance-1 -->
 <script defer src="/static/operations.js?v=20261124-readpaths-1"></script>
 <script defer src="/static/console.js?v=20261201-resource-1"></script>
-<script defer src="/static/workbench.js?v=20261124-readpaths-1"></script>
+<script defer src="/static/workbench.js?v=20261204-stop-reply"></script>
 <script defer src="/static/vendor/alpine.min.js"></script>
 <style>
   dialog::backdrop { background: rgb(15 23 42 / 55%); }
@@ -251,7 +251,7 @@
 </script>
 <link rel="stylesheet" href="/static/redtrace-theme.css?v=20261129-hover-palette-3">
   <link rel="stylesheet" href="/static/legion.css?v=20261115-artex-todo-1">
-<link rel="stylesheet" href="/static/workbench.css?v=20261116-role-tools-2">
+<link rel="stylesheet" href="/static/workbench.css?v=20261204-message-errors">
 <style>
 </style>
 <link rel="stylesheet" href="/static/console.css?v=20261116-role-tools-2">
@@ -307,30 +307,45 @@
       <form @submit.prevent="deleteChat()"><header><h2 id="chat-delete-title">删除对话</h2><button type="button" @click="$refs.chatDeleteDialog.close()" :disabled="chatDeleting" aria-label="取消删除对话">×</button></header><p>删除“<span x-text="chatDeleteTarget?.title"></span>”？</p><p class="console-note">会话及消息记录将永久删除，无法恢复。</p><p class="console-error" role="alert" x-show="chatError" x-text="chatError"></p><footer><button type="button" autofocus @click="$refs.chatDeleteDialog.close()" :disabled="chatDeleting">取消</button><button type="submit" :disabled="chatDeleting" x-text="chatDeleting?'删除中…':'删除对话和消息记录'"></button></footer></form>
     </dialog>
     <div class="wb-layout wb-global-layout"><aside class="wb-sessions" aria-label="全局会话列表"><form class="wb-new-chat" @submit.prevent="createChat()"><input x-model="newChatTitle" aria-label="新对话标题" placeholder="对话标题"><button aria-label="创建对话">＋</button></form><input class="wb-search" x-model="chatQuery" @input.debounce.200ms="loadChats()" aria-label="搜索全局对话" placeholder="搜索对话"><template x-for="item in chats" :key="item.id"><div class="wb-session-row"><button class="wb-session" @click="selectChat(item.id)" :aria-current="chatId===item.id?'page':null"><b x-text="item.title"></b><small x-text="item.status==='running'?'回复中':new Date(item.updatedAt).toLocaleString()"></small></button><button class="wb-session-delete" @click="requestChatDeletion(item)" :disabled="item.status==='running'||!!chatSendingIds[item.id]" :aria-label="'删除对话：'+item.title" title="删除对话和消息记录"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg></button></div></template></aside>
-      <section class="wb-conversation" aria-label="全局助手消息"><header class="wb-conversation-heading"><div><h2 x-text="chat?.title||'选择或创建对话'"></h2></div><button class="legion-button" @click="loadChats()">刷新</button></header><p class="console-error" role="alert" x-show="inputErrors[chatId]||chatError" x-text="inputErrors[chatId]||chatError"></p><div class="wb-messages" role="log" aria-label="全局对话消息"><button class="wb-history" x-show="chatHasMore" @click="loadChat()">更多记录</button><p class="wb-empty" x-show="!chatEvents.length">发送消息开始对话</p><div x-data="runtimeLog()" x-effect="setRuntimeEvents(globalChatRows(),[],chatId)"></div></div><form class="wb-composer" x-show="chatId" @submit.prevent="sendChat()">
-          <textarea @paste="pasteImages($event,'global')" x-model="chatDraft" x-effect="if(!chatDraft) $el.style.height='auto'" @input="resizeComposer($event.target)" @keydown.enter="submitComposer($event)" rows="1" aria-label="全局对话输入" placeholder="发送消息…"></textarea>
+      <section class="wb-conversation" aria-label="全局助手消息"><header class="wb-conversation-heading"><div><h2 x-text="chat?.title||'选择或创建对话'"></h2></div><button class="legion-button" @click="loadChats()">刷新</button></header><p class="console-error" role="alert" x-show="!chatId && chatError" x-text="chatError"></p><div class="wb-messages" role="log" aria-label="全局对话消息"><button class="wb-history" x-show="chatHasMore" @click="loadChat()">更多记录</button><p class="wb-empty" x-show="!chatEvents.length && !liveChatEvents[chatId]?.length && !globalSendState()">发送消息开始对话</p><div x-data="runtimeLog()" x-effect="setRuntimeEvents(globalChatRows(),[],chatId)"></div></div><form class="wb-composer" x-show="chatId" @submit.prevent="sendChat()">
+          <textarea @paste="pasteImages($event,'global')" x-model="chatDrafts[chatId]" :readonly="globalSendState()==='sending'" x-effect="if(!chatDrafts[chatId]) $el.style.height='auto'" @input="resizeComposer($event.target)" @keydown.enter="submitComposer($event)" rows="1" aria-label="全局对话输入" placeholder="写下消息…" :placeholder="globalSendState()==='replying'?'可以先写下一条消息…':'写下消息…'"></textarea>
           <div class="wb-upload-controls" x-show="pendingFiles('global').length||uploadingIds[composerChatId('global')]">
             <span role="status" x-show="uploadingIds[composerChatId('global')]">正在上传…</span>
             <template x-for="file in pendingFiles('global')" :key="file.id"><span class="wb-upload-chip"><span x-text="file.attachment.name||'图片'"></span><button type="button" @click="removeUpload('global',file.id)" :aria-label="'移除 '+(file.attachment.name||'图片')">×</button></span></template>
           </div>
           <div class="wb-composer-toolbar">
             <label class="wb-upload-button" title="添加文件或图片"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><input type="file" multiple aria-label="上传全局对话文件或图片" @change="uploadFiles($event,'global')" :disabled="uploadingIds[composerChatId('global')]" class="wb-file-input"></label>
-            <details class="wb-model-picker" @click.outside="$el.open=false" @keydown.escape.prevent.stop="$el.open=false">
-              <summary @click="loadConversationModels()" aria-label="模型与思考"><span x-text="modelSelections[composerChatId('global')]?composerModel('global')?.model:'自动'"></span><small x-text="reasoningLabel(reasoningSelections[composerChatId('global')]||'')"></small><span aria-hidden="true">⌄</span></summary>
+            <span class="chat-send-status" role="status" x-text="globalSendState()==='sending'?'正在发送…':globalSendState()==='stopping'?'正在停止…':globalSendState()?'正在回复…':''"></span>
+            <details class="wb-model-picker" @toggle="if($el.open)loadConversationModels()" @click.outside="$el.open=false" @keydown.escape.prevent.stop="$el.open=false;$el.querySelector('summary').focus()">
+              <summary aria-label="模型与思考">
+                <span x-text="modelSelections[chatId]?(composerModel('global')?.model||'已选模型'):'选择模型'"></span>
+                <small x-show="reasoningSelections[chatId]" x-text="reasoningLabel(reasoningSelections[chatId])"></small>
+                <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m5 8 5 5 5-5"/></svg>
+              </summary>
               <div class="wb-model-panel">
-                <label>模型<select aria-label="全局对话模型" x-model="modelSelections[composerChatId('global')]" @change="changeComposerModel('global')"><option value="">自动</option><template x-for="model in conversationModels||[]" :key="model.name"><option :value="model.name" x-text="model.model+' · '+model.provider"></option></template></select></label>
+                <fieldset class="chat-model-list"><legend>对话模型</legend>
+                  <label><input type="radio" name="global-model" aria-label="自动选择" :checked="!modelSelections[chatId]" @change="modelSelections[chatId]='';changeComposerModel('global')"><span>自动选择</span></label>
+                  <template x-for="model in conversationModels||[]" :key="model.name">
+                    <label><input type="radio" name="global-model" :aria-label="model.model+' · '+model.provider+' · '+model.worker" :checked="modelSelections[chatId]===model.name" @change="modelSelections[chatId]=model.name;changeComposerModel('global')"><span x-text="model.model"></span><small x-text="model.provider+' · '+model.worker"></small></label>
+                  </template>
+                </fieldset>
+                <p x-show="!conversationModels" role="status">正在读取模型列表…</p>
+                <p x-show="modelError" role="alert" class="chat-picker-error"><span x-text="'模型列表加载失败：'+modelError"></span> <button type="button" @click="loadConversationModels()">重新加载</button></p>
+                <p x-show="conversationModels?.length===0 && !modelError">尚未配置可用的对话模型。</p>
+                <div x-show="!!conversationModels?.length">
                 <div class="wb-reasoning-heading"><span>思考强度</span><strong x-text="reasoningLabel(reasoningSelections[composerChatId('global')]||'')"></strong></div>
-                <div class="wb-reasoning-slider" :style="'--reasoning-progress:'+(100*reasoningPosition('global')/Math.max(1,reasoningOptions('global').length-1))+'%'">
+                <div x-show="reasoningOptions('global').length>1" class="wb-reasoning-slider" :style="'--reasoning-progress:'+(100*reasoningPosition('global')/Math.max(1,reasoningOptions('global').length-1))+'%'">
                   <div class="wb-reasoning-ticks" aria-hidden="true"><template x-for="effort in reasoningOptions('global')" :key="effort"><i></i></template></div>
                   <input type="range" min="0" step="1" :max="Math.max(1,reasoningOptions('global').length-1)" :value="reasoningPosition('global')" :disabled="reasoningOptions('global').length===1" aria-label="思考强度" :aria-valuetext="reasoningLabel(reasoningSelections[composerChatId('global')]||'')" @input="chooseReasoning('global',reasoningOptions('global')[Number($event.target.value)])">
                 </div>
-                <div class="wb-reasoning-scale"><span>默认</span><span x-text="reasoningLabel(reasoningOptions('global').at(-1))"></span></div>
-                <p x-show="reasoningOptions('global').length===1">未确认可选档位</p>
+                <div x-show="reasoningOptions('global').length>1" class="wb-reasoning-scale"><span>默认</span><span x-text="reasoningLabel(reasoningOptions('global').at(-1))"></span></div>
+                <p x-show="reasoningOptions('global').length===1">此模型未提供可调档位，将使用模型默认设置。</p>
+                </div>
               </div>
             </details>
-            <button class="wb-send" type="submit" :disabled="chatSendingIds[chatId]||chat?.status==='running'||uploadingIds[composerChatId('global')]||!chatDraft.trim()&&!pendingFiles('global').length" aria-label="发送消息" :aria-busy="!!chatSendingIds[chatId]"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+            <button class="wb-send" :type="globalSendState()?'button':'submit'" @click="if(globalSendState()==='replying')stopChat()" :disabled="globalSendState()?globalSendState()!=='replying':uploadingIds[chatId]||!chatDrafts[chatId]?.trim()&&!pendingFiles('global').length" :aria-label="globalSendState()==='sending'?'正在发送':globalSendState()==='stopping'?'正在停止':globalSendState()?'停止回复':'发送消息'" :aria-busy="globalSendState()==='sending'||globalSendState()==='stopping'" :title="globalSendState()==='replying'?'停止回复':globalSendState()==='stopping'?'正在停止…':globalSendState()?'正在发送…':'发送消息 (Enter)'"><svg x-show="!globalSendState()" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5m-7 7 7-7 7 7"/></svg><svg x-show="globalSendState()==='replying'" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button>
           </div>
-          <p class="wb-model-error" role="alert" x-show="modelError" x-text="modelError"></p>
+          <p class="chat-send-error" role="alert" x-show="inputErrors[chatId]||chatError" x-text="inputErrors[chatId]||chatError"></p>
         </form></section>
     </div>
   </section>
@@ -4329,6 +4344,9 @@ function redtraceApp() {
                 <div class="wb-attachments" x-show="event.attachments?.length"><template x-for="(file,index) in event.attachments||[]" :key="index"><a :href="uploadUrl(file,event.attachmentTarget||'workbench')||null" target="_blank" rel="noopener"><img x-show="file.type==='image'&&uploadUrl(file,event.attachmentTarget||'workbench')" :src="file.type==='image'?uploadUrl(file,event.attachmentTarget||'workbench'):null" :alt="file.attachment.name||'图片'" loading="lazy"><span x-text="file.attachment.name||'附件'"></span></a></template></div>
                 <template x-if="isMessage(event)">
                   <div class="max-h-72 overflow-auto whitespace-pre-wrap break-words text-[13px] leading-6 text-slate-700" x-text="displayText(event.content)"></div>
+                </template>
+                <template x-if="event.kind==='user.message' && event.replyError">
+                  <p class="chat-message-error" role="alert"><strong>回复失败</strong><span x-text="event.replyError"></span></p>
                 </template>
                 <template x-if="isThinking(event)">
                   <details class="audit-terminal audit-thinking overflow-hidden" :open="isThinkingOpen(event)">

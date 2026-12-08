@@ -82,8 +82,8 @@ test('native conversation streaming grows one bubble, replaces deltas, decodes s
 });
 
 test('conversation deletion uses the shared dialog; cancellation leaves all conversation state untouched',async()=>{
- const c=ui();let opened=0,closed=0,removed=0;const a={...c.window.redtraceWorkbench,$refs:{chatDeleteDialog:{showModal(){opened++},close(){closed++}}},chats:[{id:'a',title:'A'},{id:'b',title:'B'}],chatId:'a',chatEvents:[{content:'old'}],chatDraft:'draft',uploadsByChat:{a:[],b:[{id:'keep'}]},pendingUploads:{a:[]},inputErrors:{a:[]},api:async()=>{removed++},selectChat:async()=>{}};c.localStorage.removeItem=()=>{};
- a.requestChatDeletion(a.chats[0]);assert.equal(opened,1);const cancel=html.match(/<button[^>]*@click="([^"]+)"[^>]*aria-label="取消删除对话"/)![1];vm.runInNewContext(cancel,{$refs:a.$refs});assert.equal(closed,1);assert.equal(removed,0);assert.equal(a.chatEvents.length,1);assert.equal(a.chatDraft,'draft');a.requestChatDeletion(a.chats[0]);await a.deleteChat();assert.equal(removed,1);assert.equal(closed,2);assert.equal(a.chatEvents.length,0);assert.equal(a.chatDraft,'');assert.equal(a.uploadsByChat.a,undefined);assert.equal(a.uploadsByChat.b[0].id,'keep');assert.equal(a.chatDeleting,false);assert(html.includes('aria-labelledby="chat-delete-title"'));assert(!sourceHasNativeConfirm());
+ const c=ui();let opened=0,closed=0,removed=0;const a={...c.window.redtraceWorkbench,$refs:{chatDeleteDialog:{showModal(){opened++},close(){closed++}}},chats:[{id:'a',title:'A'},{id:'b',title:'B'}],chatId:'a',chatEvents:[{content:'old'}],chatDrafts:{a:'draft'},uploadsByChat:{a:[],b:[{id:'keep'}]},pendingUploads:{a:[]},inputErrors:{a:[]},api:async()=>{removed++},selectChat:async()=>{}};c.localStorage.removeItem=()=>{};
+ a.requestChatDeletion(a.chats[0]);assert.equal(opened,1);const cancel=html.match(/<button[^>]*@click="([^"]+)"[^>]*aria-label="取消删除对话"/)![1];vm.runInNewContext(cancel,{$refs:a.$refs});assert.equal(closed,1);assert.equal(removed,0);assert.equal(a.chatEvents.length,1);assert.equal(a.chatDrafts.a,'draft');a.requestChatDeletion(a.chats[0]);await a.deleteChat();assert.equal(removed,1);assert.equal(closed,2);assert.equal(a.chatEvents.length,0);assert.equal(a.chatDrafts.a,undefined);assert.equal(a.uploadsByChat.a,undefined);assert.equal(a.uploadsByChat.b[0].id,'keep');assert.equal(a.chatDeleting,false);assert(html.includes('aria-labelledby="chat-delete-title"'));assert(!sourceHasNativeConfirm());
  function sourceHasNativeConfirm(){return readFileSync(root+'/static/workbench.js','utf8').includes('confirm(')}
 });
 
@@ -103,4 +103,76 @@ test('late file and chat responses cannot replace the latest selection', async (
    api:async (_:string,url:string)=>url.includes('/A')?chatA.promise:url.includes('/events')?{events:[{content:'B history'}],hasMore:false,nextOffset:1}:{id:'B'}}
  const old=chats.selectChat('A');await chats.selectChat('B');chatA.resolve({});await old
  assert.equal(chats.chatEvents[0].content,'B history');assert.equal(chats.chatId,'B')
+})
+
+test('global draft follows stream acceptance, not model completion',async()=>{
+ const c=ui(),a=c.window.redtraceWorkbench;
+ a.chatId='a';a.chatDrafts.a='first';a.pendingUploads.a=[{id:'file'}];a.loadChat=async()=>{};
+ let stream!:ReadableStreamDefaultController;const encode=new TextEncoder();
+ c.TextDecoder=TextDecoder;c.fetch=async()=>new Response(new ReadableStream({start(controller){stream=controller}}));
+ const turn=a.sendChat();assert.equal(a.chatDrafts.a,'');assert.equal(a.globalSendState(),'sending');
+ stream.enqueue(encode.encode('{"kind":"user.message","event_uid":"first","content":"first"}\n'));await new Promise(r=>setImmediate(r));
+ assert.equal(a.globalSendState(),'replying');assert.equal(a.pendingUploads.a.length,0);
+ a.chatDrafts.a='next';stream.enqueue(encode.encode('{"kind":"chat.error","error":"HTTP 429"}\n'));stream.close();await turn;
+ assert.equal(a.chatDrafts.a,'next');assert.equal(a.inputErrors.a,'');assert.match(a.globalChatRows()[0].replyError,/429/);assert.equal(a.inputErrors[a.chatId]||a.chatError||'','');assert.equal(a.globalSendState(),'');
+ a.chatEvents=[{kind:'user.message',event_uid:'first',content:'first'}];delete a.liveChatEvents.a;assert.match(a.globalChatRows()[0].replyError,/429/,'accepted stream errors survive loading persisted rows');
+ c.fetch=async()=>new Response('{"detail":"not accepted"}',{status:409});
+ const rejected=a.sendChat();a.chatId='b';a.chatDrafts.b='other';await rejected;
+ assert.equal(a.chatDrafts.a,'next');assert.equal(a.chatDrafts.b,'other');assert.match(a.inputErrors.a,/草稿已保留.*not accepted/);
+});
+
+test('failed turns stay on their original human message after later replies and reload',async()=>{
+ const a=ui().window.redtraceWorkbench;
+ a.chatId='chat';a.chat={status:'idle'};
+ a.chatEvents=[{kind:'user.message',event_uid:'failed',content:'hi'},
+   {kind:'user.message',event_uid:'context',content:'internal',source:{kind:'runtime-context'}},
+   {kind:'assistant.message',event_uid:'partial',content:'partial reply'},
+   {kind:'turn.completed',event_uid:'end-1',replyError:'HTTP 429'},
+   {kind:'user.message',event_uid:'next',content:'next'},
+   {kind:'assistant.message',event_uid:'ok',content:'OK'},
+   {kind:'turn.completed',event_uid:'end-2'}];
+ const check=()=>{const rows=a.globalChatRows();assert.match(rows.find((e:any)=>e.event_uid==='failed').replyError,/429/);assert(!rows.some((e:any)=>e.event_uid==='context'));assert.equal(rows.find((e:any)=>e.event_uid==='next').replyError,undefined)};
+ check();assert.equal(a.chatEvents[0].replyError,undefined);
+ const history=a.chatEvents;a.chatEvents=[];a.chat={status:'failed',error:'HTTP 429'};
+ a.api=async (_:string,url:string)=>url.includes('/events')?{events:history.slice(0,4),hasMore:false,nextOffset:4}:{...a.chat,id:'chat'};a.loadUploads=async()=>{};
+ await a.loadChat();assert.equal(a.inputErrors[a.chatId]||a.chatError||'','');
+ a.chatEvents=history;check();
+ a.chatReplyErrors.chat={next:'连接中断'};assert.equal(a.globalChatRows().find((e:any)=>e.event_uid==='next').replyError,undefined,'a durable successful turn clears a transient stream failure');
+ a.chatId='other';a.chatEvents=[];assert.equal(a.globalChatRows().length,0);
+})
+
+test('native reply failure hides its Error wrapper without hiding a different startup failure',async()=>{
+ const a=ui().window.redtraceWorkbench;
+ a.chatId='chat';a.chat={id:'chat',status:'failed',error:'Error: Provider unavailable'};a.loadUploads=async()=>{};
+ a.api=async (_:string,url:string)=>url.includes('/events')?{events:[{kind:'user.message',event_uid:'sent',content:'hi'},{kind:'turn.completed',event_uid:'end',replyError:'Provider unavailable'}],hasMore:false,nextOffset:2}:a.chat;
+ await a.loadChat();assert.equal(a.globalChatRows()[0].replyError,'Provider unavailable');assert.equal(a.chatError,'');
+ a.chat.error='Error: Session activation failed';await a.loadChat();assert.equal(a.chatError,'Session activation failed');
+})
+
+test('global reply button stops its native turn, preserves partial output and next draft, then sends again',async()=>{
+ const c=ui(),a=c.window.redtraceWorkbench,button=html.match(/<button class="wb-send"[^>]*>/)![0];
+ const attr=(name:string)=>Function('with(this){return '+button.match(new RegExp(':'+name+'="([^"]+)"'))![1]+'}').call(a);
+ a.chatId='chat';a.chat={id:'chat',status:'idle'};a.chatDrafts.chat='first';a.loadChat=async()=>{};
+ let stream!:ReadableStreamDefaultController;const encode=new TextEncoder(),stop=Promise.withResolvers<any>();
+ c.TextDecoder=TextDecoder;c.fetch=async()=>new Response(new ReadableStream({start(controller){stream=controller}}));
+ const turn=a.sendChat();assert.equal(attr('disabled'),true);assert.equal(attr('aria-label'),'正在发送');
+ stream.enqueue(encode.encode('{"kind":"user.message","event_uid":"first","content":"first"}\n{"kind":"assistant.delta","content":"partial"}\n'));await new Promise(r=>setImmediate(r));
+ assert.equal(attr('type'),'button');assert.equal(attr('disabled'),false);assert.equal(attr('aria-label'),'停止回复');assert.equal(attr('aria-busy'),false);
+ a.chatDrafts.chat='next';let calls=0;
+ a.api=async(method:string,url:string)=>{calls++;assert.equal(method,'POST');assert.equal(url,'/v2/chats/chat/stop');return stop.promise};
+ const stopping=a.stopChat();assert.equal(a.globalSendState(),'stopping');assert.equal(attr('disabled'),true);assert.equal(attr('aria-label'),'正在停止');await a.stopChat();assert.equal(calls,1);
+ stream.enqueue(encode.encode('{"kind":"turn.completed"}\n{"kind":"chat.completed"}\n'));stream.close();await turn;
+ assert.equal(a.globalSendState(),'stopping','wait for stop API cleanup even when stream ended');
+ stop.resolve({id:'chat',status:'idle'});await stopping;
+ assert.equal(a.globalSendState(),'');assert.equal(a.chatDrafts.chat,'next');assert.equal(a.globalChatRows().find((e:any)=>e.kind==='assistant.delta').content,'partial');assert.equal(a.chatError,'');assert.equal(a.inputErrors.chat,'');assert.equal(attr('type'),'submit');assert.equal(attr('disabled'),false);
+ c.fetch=async()=>new Response('{"kind":"user.message","event_uid":"second","content":"next"}\n{"kind":"chat.completed"}\n');await a.sendChat();assert.equal(a.chatDrafts.chat,'');assert.equal(a.globalSendState(),'');
+})
+
+test('stop failure stays visible without stopping another chat or triggering stop through Enter',async()=>{
+ const a=ui().window.redtraceWorkbench;a.chatId='a';a.chat={id:'a',status:'running'};a.chatDrafts.a='next';a.loadChat=async()=>{};
+ let calls=0;a.api=async()=>{calls++;throw new Error('host unavailable')};await a.stopChat();
+ assert.equal(a.globalSendState(),'replying');assert.match(a.inputErrors.a,/停止失败.*host unavailable/);assert.equal(a.chatDrafts.a,'next');
+ a.chatSendingIds.a='sending';await a.stopChat();assert.equal(calls,1);
+ let submit=0;a.submitComposer({target:{form:{querySelector:()=>null,requestSubmit(){submit++}}},preventDefault(){}});assert.equal(submit,0);
+ a.chatSendingIds.a='replying';const stop=Promise.withResolvers<any>();a.api=()=>stop.promise;const pending=a.stopChat();a.chatId='b';a.chat={id:'b',status:'idle'};a.chatDrafts.b='other';stop.resolve({id:'a',status:'idle'});await pending;assert.equal(a.chat.id,'b');assert.equal(a.chatDrafts.b,'other');assert.equal(a.globalSendState(),'');
 })

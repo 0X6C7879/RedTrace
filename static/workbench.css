@@ -164,3 +164,43 @@ body .wb-message pre { font-size: .8125rem; line-height: 1.7; color: var(--rt-te
 .wb-conversation-heading{align-items:center;padding:.5rem 1rem;flex-wrap:wrap}.wb-conversation-heading>div:first-child{flex:1;min-width:8rem}.wb-conversation-heading h2{margin:0}.wb-token-summary+button{margin-left:0}.wb-project-actions button:active{background:var(--rt-surface-active)}
 
 .wb-conversation-heading>div:first-child{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}.wb-conversation-heading .wb-task-state{margin-top:0}.wb-project-header>button:last-child{margin-left:0}
+
+/* Global chat: action, selection, and delivery each have a distinct state. */
+.wb-global-layout .wb-composer { transition: border-color 150ms ease, box-shadow 150ms ease; }
+.wb-global-layout .wb-model-picker > summary { background: var(--rt-surface-raised); border: 1px solid var(--rt-border-soft); gap: .4rem; padding: .38rem .7rem; }
+.wb-global-layout .wb-model-picker > summary:hover, .wb-global-layout .wb-model-picker[open] > summary { background: var(--rt-surface-active); }
+.wb-global-layout summary svg { flex: none; transition: transform 140ms ease; }
+.wb-global-layout details[open] > summary svg { transform: rotate(180deg); }
+.wb-global-layout .wb-model-panel { width: min(23rem, 54vw); max-height: 58vh; overflow-y: auto; padding: .85rem; }
+.chat-model-list { margin: 0; padding: 0; min-width: 0; border: 0; max-height: 30vh; overflow-y: auto; }
+.chat-model-list legend { padding: 0 .5rem .5rem; color: var(--rt-text-muted); font-size: .72rem; }
+.wb-model-panel .chat-model-list label { position: relative; display: grid; grid-template-columns: 1rem minmax(0,1fr); align-items: center; gap: 0 .6rem; padding: .45rem .55rem; border-radius: .55rem; cursor: pointer; }
+.chat-model-list input[type=radio] { grid-row: span 2; width: .9rem; height: .9rem; margin: 0; accent-color: var(--rt-coral-bright); }
+.chat-model-list label:hover, .chat-model-list label:focus-within { background: var(--rt-surface-active); }
+.chat-model-list label:has(:checked) { background: var(--rt-coral-soft); }
+.chat-model-list label span { overflow-wrap: anywhere; }
+.chat-model-list small { grid-column: 2; color: var(--rt-text-muted); font-size: .68rem; }
+.wb-global-layout .wb-reasoning-heading { border-top: 1px solid var(--rt-border-soft); padding-top: .7rem; margin: .7rem 0 .5rem; }
+body .wb-global-layout .wb-reasoning-slider { height: 1.5rem; margin-top: .5rem; }
+body .wb-global-layout .wb-reasoning-slider input[type=range], body .wb-global-layout .wb-reasoning-slider input[type=range]:is(:focus,:hover), .wb-global-layout .wb-reasoning-slider input::-webkit-slider-runnable-track { height: 1.5rem; }
+.wb-global-layout .wb-reasoning-slider input::-webkit-slider-thumb { width: 1.5rem; height: 1.5rem; border-width: 2px; }
+.wb-global-layout .wb-reasoning-slider input::-moz-range-thumb { width: 1.5rem; height: 1.5rem; border-width: 2px; }
+.wb-global-layout .wb-reasoning-ticks { inset-inline: .75rem; }
+.chat-send-status { color: var(--rt-text-secondary); font-size: .75rem; }
+.wb-global-layout .wb-send svg { transform: none; }
+body .wb-global-layout .wb-send { transition: transform 140ms ease, opacity 140ms ease; }
+body .wb-global-layout .wb-send:not(:disabled):hover { transform: translateY(-1px); }
+body .wb-global-layout .wb-send:not(:disabled):active { transform: scale(.92); }
+body .wb-global-layout .wb-send[aria-busy=true] { opacity: .85; cursor: progress; }
+.wb-global-layout .wb-send[aria-busy=true] svg { display: none; }
+.wb-global-layout .wb-send[aria-busy=true]::after { content: ''; width: 1rem; height: 1rem; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: wb-spin .8s linear infinite; }
+.chat-send-error, .wb-global-layout .chat-picker-error { color: var(--rt-danger); font-size: .78rem; overflow-wrap: anywhere; }
+.chat-send-error { margin: .3rem .35rem 0; padding-top: .5rem; border-top: 1px solid var(--rt-border-soft); }
+.chat-picker-error button { text-decoration: underline; }
+@media (prefers-reduced-motion: reduce) {
+  .wb-global-layout .wb-composer, .wb-global-layout summary svg, body .wb-global-layout .wb-send { transition: none; }
+  .wb-global-layout .wb-send[aria-busy=true]::after { animation: none; }
+}
+
+.wb-global-layout .chat-message-error { display: grid; gap: .25rem; margin: .6rem 0 0; padding-top: .6rem; border-top: 1px solid var(--rt-border-soft); color: var(--rt-danger); font-size: .75rem; line-height: 1.6; overflow-wrap: anywhere; }
+.wb-global-layout .chat-message-error strong { font-size: .7rem; font-weight: 500; }

@@ -33,6 +33,7 @@ export class ChatStore {
   readonly store:Store
   removeSession?: (chat:Chat)=>Promise<void>
   stopProject?: (projectId:string)=>Promise<void>
+  stop?: (chat:Chat)=>Promise<Chat>
   runtime?: (chat:Chat,content:string,uploads?:Upload[],worker?:string|null,reasoning?:string|null,emit?:(event:Record<string,unknown>)=>void)=>Promise<unknown>
   models?:(mode?:ProjectMode)=>Promise<ConversationModel[]>
   upload?: (chat:Chat,req:import('node:http').IncomingMessage)=>Promise<Upload>
@@ -68,6 +69,7 @@ export function chatRoutes(router:Router,chats:ChatStore,configuration:()=>Engin
   router.add('POST','/v2/chats',async c=>chats.create((await body(c.req,Type.Object({title:text},{additionalProperties:false}))).title))
   router.add('DELETE','/v2/chats/:chat',c=>chats.remove(c.params.chat))
   router.add('GET','/v2/chats/:chat',c=>chats.get(c.params.chat))
+  router.add('POST','/v2/chats/:chat/stop',c=>{const chat=chats.get(c.params.chat);if(!chats.stop)throw new HttpError(503,'Stopping conversations requires the DSH host');return chats.stop(chat)})
   router.add('POST','/v2/chats/:chat/messages',async c=>{
     const input=await body(c.req,Type.Object({content:Type.String(),worker:Type.Optional(Type.Union([text,Type.Null()])),reasoning:Type.Optional(Type.Union([text,Type.Null()])),attachmentIds:Type.Optional(Type.Array(text,{uniqueItems:true}))},{additionalProperties:false})),content=input.content,chat=chats.get(c.params.chat),uploads=chats.owned(chat.id,input.attachmentIds??[])
     if(chat.kind==='commander-input')throw new HttpError(422,'Use the existing Commander mailbox for this Project')
