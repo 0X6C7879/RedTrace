@@ -10,7 +10,7 @@ window.redtraceWorkbench = {
   chooseReasoning(target,effort){const id=this.composerChatId(target);if(effort&&!this.modelSelections[id])this.modelSelections[id]=this.composerModel(target)?.name||'';this.reasoningSelections[id]=effort},
   changeComposerModel(target){this.reasoningSelections[this.composerChatId(target)]=''},
   resizeComposer(el){el.style.height='auto';el.style.height=Math.min(el.scrollHeight,160)+'px'},
-  submitComposer(event){if(event.shiftKey||event.isComposing||event.keyCode===229)return;event.preventDefault();const form=event.target.form;if(!form.querySelector('button[type=submit]').disabled)form.requestSubmit()},
+  submitComposer(event){if(event.shiftKey||event.isComposing||event.keyCode===229)return;event.preventDefault();const form=event.target.form,submit=form.querySelector('button[type=submit]');if(submit&&!submit.disabled)form.requestSubmit()},
   conversationRole(row){if(row.actor==='Commander'||row.actor==='Planner')return this.workbench?.project?.mode==='general'?'general':'commander';if(['参谋长','全局助手'].includes(row.actor))return 'chief';if(row.actor==='你')return 'user';const match=w=>w.id===row.run_id||w.label===row.actor;const worker=this.workbench?.workers.find(match)||(this.workerHistoryProject===this.legionProjectId?this.workerHistory.find(match):null);return worker?.role||(['commander','general','soldier'].includes(row.task_type)?row.task_type:'system')},
 
 
@@ -72,7 +72,7 @@ window.redtraceWorkbench = {
   commanderSessions(){return [...new Set([...(this.legion?.campaign?.sessionHistory||[]),this.legion?.campaign?.previousSessionId,this.legion?.campaign?.sessionId].filter(Boolean))]},
   async selectCommanderHistory(){this.commanderHistory=[];this.commanderOffset=0;this.commanderSession='';await this.loadConversation();},
   commanderOffset:0,commanderHistory:[],commanderSession:'',commanderHasMore:false,conversationLoading:false,conversationError:'',conversationQuery:'',workbenchCommand:'',workbenchSending:false,
-  chats:[],chatId:'',chat:null,chatQuery:'',chatDraft:'',chatEvents:[],chatOffset:0,chatHasMore:false,chatLoadSequence:0,chatLoading:false,chatSendingIds:{},chatError:'',newChatTitle:'',
+  chats:[],chatId:'',chat:null,chatQuery:'',chatDrafts:{},chatEvents:[],chatOffset:0,chatHasMore:false,chatLoadSequence:0,chatLoading:false,chatSendingIds:{},chatStoppingIds:{},chatError:'',newChatTitle:'',
   transferTaskKeys(project){return project?.mode==='benchmark'?[...new Set([...project.graphs.map(g=>g.taskKey).filter(Boolean),...project.steps.map(s=>s.taskKey??s.goalId)])]:[]},
   workerHistory:[],workerHistoryProject:'',workerHistoryBefore:undefined,workerHistoryLoading:false,
   displayedWorkers(){return [...new Map([...(this.workerHistoryProject===this.legionProjectId?this.workerHistory:[]),...(this.workbench?.workers||[])].map(w=>[w.id,w])).values()]},
@@ -143,20 +143,31 @@ window.redtraceWorkbench = {
   conversationGraphId(){return this.activeConversation()?.graphId||''},
   conversationWorkers(){const c=this.activeConversation();return c ? this.displayedWorkers().filter(w=>c.runId?w.id===c.runId:w.graphId===c.graphId) : []},
   visibleChatEvents(events){return events.filter(e=>!['system.prompt','session.context'].includes(e.kind)&&!(e.kind==='user.message'&&e.source?.kind&&e.source.kind!=='user'))},
-  liveChatEvents:{},
+  liveChatEvents:{},chatReplyErrors:{},
   chatRows(events,id){const live=this.liveChatEvents[id]||[],seen=new Set(events.map(e=>e.event_uid));return this.visibleChatEvents([...events,...live.filter(e=>!seen.has(e.event_uid))])},
-  async streamChat(id,payload){
+  async streamChat(id,payload,onAccepted){
     this.liveChatEvents[id]=[];
     const response=await fetch('/v2/chats/'+encodeURIComponent(id)+'/messages',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/x-ndjson'},body:JSON.stringify(payload)});
     if(!response.ok){const error=await response.json();throw new Error(error.detail||'发送失败')}
     const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='',completed=false;
-    const consume=line=>{if(!line.trim())return;const event=JSON.parse(line);if(event.kind==='chat.error')throw new Error(event.error);if(event.kind==='chat.completed'){completed=true;return}const rows=this.liveChatEvents[id];if(event.kind==='assistant.message'||event.kind==='thinking.message'){const kind=event.kind==='assistant.message'?'assistant.delta':'thinking.delta';this.liveChatEvents[id]=rows.filter(e=>e.kind!==kind);this.liveChatEvents[id].push(event)}else if(event.kind==='assistant.delta'||event.kind==='thinking.delta'){const last=rows.at(-1);if(last?.kind===event.kind&&!last.closed)last.content+=event.content;else rows.push(event)}else{for(const row of rows)if(row.kind.endsWith('.delta'))row.closed=true;rows.push(event)}};
+    const consume=line=>{if(!line.trim())return;const event=JSON.parse(line);if(event.kind==='chat.error')throw new Error(event.error);if(event.kind==='chat.completed'){completed=true;return}if(event.kind==='user.message'&&(!event.source?.kind||event.source.kind==='user'))onAccepted?.(event);const rows=this.liveChatEvents[id];if(event.kind==='assistant.message'||event.kind==='thinking.message'){const kind=event.kind==='assistant.message'?'assistant.delta':'thinking.delta';this.liveChatEvents[id]=rows.filter(e=>e.kind!==kind);this.liveChatEvents[id].push(event)}else if(event.kind==='assistant.delta'||event.kind==='thinking.delta'){const last=rows.at(-1);if(last?.kind===event.kind&&!last.closed)last.content+=event.content;else rows.push(event)}else{for(const row of rows)if(row.kind.endsWith('.delta'))row.closed=true;rows.push(event)}};
     try{for(;;){const {done,value}=await reader.read();buffer+=decoder.decode(value,{stream:!done});let end;while((end=buffer.indexOf('\n'))>=0){consume(buffer.slice(0,end));buffer=buffer.slice(end+1)}if(done)break}consume(buffer);if(!completed)throw new Error('回复连接中断，请刷新查看已保存记录')}finally{reader.releaseLock()}
   },
   chatDeleteTarget:null,chatDeleting:false,
   requestChatDeletion(item){this.chatDeleteTarget=item;this.chatError='';this.$refs.chatDeleteDialog.showModal()},
-  async deleteChat(){const item=this.chatDeleteTarget;if(!item||this.chatDeleting)return;this.chatDeleting=true;try{await this.api('DELETE','/v2/chats/'+encodeURIComponent(item.id));this.chats=this.chats.filter(c=>c.id!==item.id);for(const values of [this.uploadsByChat,this.pendingUploads,this.inputErrors,this.liveChatEvents,this.modelSelections,this.reasoningSelections])delete values[item.id];if(this.chatId===item.id){this.chatId='';this.chat=null;this.chatEvents=[];this.chatDraft='';this.chatOffset=0;this.chatHasMore=false;localStorage.removeItem('redtrace-global-chat');if(this.chats.length)await this.selectChat(this.chats[0].id)}this.$refs.chatDeleteDialog.close();this.chatDeleteTarget=null}catch(e){this.chatError=e.message}finally{this.chatDeleting=false}},
-  globalChatRows(){return this.chatRows(this.chatEvents,this.chatId).map(e=>({...e,key:e.event_uid,actor:e.kind==='user.message'?'你':'全局助手',task_type:'commander',attachmentTarget:'global'}))},
+  async deleteChat(){const item=this.chatDeleteTarget;if(!item||this.chatDeleting)return;this.chatDeleting=true;try{await this.api('DELETE','/v2/chats/'+encodeURIComponent(item.id));this.chats=this.chats.filter(c=>c.id!==item.id);for(const values of [this.uploadsByChat,this.pendingUploads,this.inputErrors,this.liveChatEvents,this.chatReplyErrors,this.chatDrafts,this.modelSelections,this.reasoningSelections])delete values[item.id];if(this.chatId===item.id){this.chatId='';this.chat=null;this.chatEvents=[];this.chatOffset=0;this.chatHasMore=false;localStorage.removeItem('redtrace-global-chat');if(this.chats.length)await this.selectChat(this.chats[0].id)}this.$refs.chatDeleteDialog.close();this.chatDeleteTarget=null}catch(e){this.chatError=e.message}finally{this.chatDeleting=false}},
+  globalChatRows(){
+    const rows=this.chatRows(this.chatEvents,this.chatId).map(e=>({...e,key:e.event_uid,actor:e.kind==='user.message'?'你':'全局助手',task_type:'commander',attachmentTarget:'global'}));
+    let message;
+    for(const row of rows){
+      if(row.kind==='user.message'){
+        message=row;message.replyError=this.chatReplyErrors[this.chatId]?.[row.event_uid];
+      }else if(row.kind==='turn.completed'&&message){
+        message.replyError=row.replyError?this.chatErrorText(row.replyError):undefined;message=null;
+      }
+    }
+    return rows;
+  },
   conversationRows(){
     if(this.conversationId==='chief')return this.chatRows(this.chiefEvents,this.workbench?.chief?.id).map(e=>({...e,key:e.event_uid,actor:e.kind==='user.message'?'你':'助手',task_type:'commander'}));
     if(this.conversationId==='commander')return [...this.commanderHistory.map(e=>({...e,key:e.event_uid,kind:e.kind==='user.message'?'session.context':e.kind,actor:this.workbench?.project?.mode==='general'?'Planner':'Commander',task_type:this.workbench?.project?.mode==='general'?'general':'commander'})),...(this.legion?.messages||[]).filter(m=>m.receiver==='commander'&&!this.workbench?.workers.some(w=>w.id===m.sender)).map(m=>({key:m.id,kind:'user.message',content:this.messageText(m.content),attachments:m.attachments,timestamp:m.createdAt,actor:m.sender==='global-assistant'?'全局助手':m.sender==='chief'?'助手':'你',task_type:'commander',status:m.status}))].sort((a,b)=>String(a.timestamp).localeCompare(String(b.timestamp)));
@@ -168,7 +179,38 @@ window.redtraceWorkbench = {
   runningSteps(){return (this.workbench?.steps||[]).filter(s=>s.status==='running');},
   async loadChats(){if(this.conversationModels===null||this.conversationModelsMode!==null)void this.loadConversationModels();try{this.chats=await this.api('GET','/v2/chats?query='+encodeURIComponent(this.chatQuery));if(!this.chatId){const saved=localStorage.getItem('redtrace-global-chat');if(this.chats.some(c=>c.id===saved))await this.selectChat(saved);}if(this.chatId)await this.loadChat();}catch(e){this.chatError=e.message}},
   async createChat(){try{const chat=await this.api('POST','/v2/chats',{title:this.newChatTitle.trim()||'新对话'});this.newChatTitle='';this.chats.unshift(chat);await this.selectChat(chat.id);}catch(e){this.chatError=e.message}},
-  async selectChat(id){this.chatLoading=false;this.chatDraft='';this.chatId=id;this.chat=this.chats.find(c=>c.id===id)||null;this.chatEvents=[];this.chatOffset=0;this.chatHasMore=false;localStorage.setItem('redtrace-global-chat',id);await this.loadChat();},
-  async loadChat(){if(!this.chatId||this.chatLoading)return;const id=this.chatId,seq=++this.chatLoadSequence;this.chatLoading=true;try{const [chat,page]=await Promise.all([this.api('GET','/v2/chats/'+id),this.api('GET','/v2/chats/'+id+'/events?offset='+this.chatOffset+'&limit=100')]);if(seq!==this.chatLoadSequence||id!==this.chatId)return;this.chat=chat;this.syncComposerModel('global');await this.loadUploads(id);if(seq!==this.chatLoadSequence||id!==this.chatId)return;this.chatEvents.push(...page.events);if(!this.chatSendingIds[id]&&!page.hasMore)delete this.liveChatEvents[id];this.chatOffset=page.nextOffset;this.chatHasMore=page.hasMore;this.chatError=chat.error||'';}catch(e){if(seq===this.chatLoadSequence&&id===this.chatId)this.chatError=e.message}finally{if(seq===this.chatLoadSequence)this.chatLoading=false}},
-  async sendChat(){if(!this.chatDraft.trim()&&!this.pendingFiles('global').length||this.chatSendingIds[this.chatId]||this.uploadingIds[this.chatId])return;const id=this.chatId,text=this.chatDraft;this.inputErrors[id]='';this.chatSendingIds[id]=true;try{await this.streamChat(id,{content:text,worker:this.modelSelections[id]||null,reasoning:this.reasoningSelections[id]||null,attachmentIds:(this.pendingUploads[id]||[]).map(u=>u.id)});this.pendingUploads[id]=[];if(id===this.chatId){this.chatDraft='';await this.loadChat();}}catch(e){this.inputErrors[id]=e.message}finally{delete this.chatSendingIds[id];if(id===this.chatId)await this.loadChat()}},
+  async selectChat(id){this.chatLoading=false;this.chatId=id;this.chat=this.chats.find(c=>c.id===id)||null;this.chatEvents=[];this.chatOffset=0;this.chatHasMore=false;localStorage.setItem('redtrace-global-chat',id);await this.loadChat();},
+  async loadChat(){if(!this.chatId||this.chatLoading)return;const id=this.chatId,seq=++this.chatLoadSequence;this.chatLoading=true;try{const [chat,page]=await Promise.all([this.api('GET','/v2/chats/'+id),this.api('GET','/v2/chats/'+id+'/events?offset='+this.chatOffset+'&limit=100')]);if(seq!==this.chatLoadSequence||id!==this.chatId)return;this.chat=chat;this.syncComposerModel('global');await this.loadUploads(id);if(seq!==this.chatLoadSequence||id!==this.chatId)return;this.chatEvents.push(...page.events);if(!this.chatSendingIds[id]&&!page.hasMore)delete this.liveChatEvents[id];this.chatOffset=page.nextOffset;this.chatHasMore=page.hasMore;const replyError=this.globalChatRows().findLast(row=>row.kind==='user.message')?.replyError,error=this.chatErrorText(chat.error||'');this.chatError=error===replyError?'':error;}catch(e){if(seq===this.chatLoadSequence&&id===this.chatId)this.chatError=e.message}finally{if(seq===this.chatLoadSequence)this.chatLoading=false}},
+  globalSendState(){return this.chatStoppingIds[this.chatId]?'stopping':this.chatSendingIds[this.chatId]||(this.chat?.status==='running'?'replying':'')},
+  async stopChat(){
+    const id=this.chatId;if(this.globalSendState()!=='replying')return;
+    this.chatStoppingIds[id]=true;this.inputErrors[id]='';
+    try{const chat=await this.api('POST','/v2/chats/'+encodeURIComponent(id)+'/stop');if(id===this.chatId)this.chat=chat}
+    catch(e){this.inputErrors[id]='停止失败：'+this.chatErrorText(e.message)}
+    finally{delete this.chatStoppingIds[id];if(id===this.chatId)await this.loadChat()}
+  },
+  chatErrorText(error){return /\b429\b/.test(error)?'模型服务返回 429：请求受限或配额不足。可切换模型或稍后再试。':error.replace(/^Error: /,'')},
+  async sendChat(){
+    const id=this.chatId,text=this.chatDrafts[id]||'',files=this.pendingFiles('global');
+    if(!id||!text.trim()&&!files.length||this.globalSendState()||this.uploadingIds[id])return;
+    const attachmentIds=files.map(u=>u.id);
+    this.inputErrors[id]='';this.chatError='';this.chatSendingIds[id]='sending';this.chatDrafts[id]='';
+    let acceptedMessage;
+    const accepted=event=>{
+      if(this.chatSendingIds[id]!=='sending')return;
+      acceptedMessage=event?.event_uid;
+      this.chatSendingIds[id]='replying';
+      this.pendingUploads[id]=(this.pendingUploads[id]||[]).filter(u=>!attachmentIds.includes(u.id));
+    };
+    try{
+      await this.streamChat(id,{content:text,worker:this.modelSelections[id]||null,reasoning:this.reasoningSelections[id]||null,attachmentIds},accepted);
+      accepted();
+    }catch(e){
+      const received=this.chatSendingIds[id]==='replying';
+      if(received)(this.chatReplyErrors[id]??={})[acceptedMessage]=this.chatErrorText(e.message);
+      else{this.chatDrafts[id]=text;this.inputErrors[id]='发送未确认，草稿已保留：'+this.chatErrorText(e.message)}
+    }finally{
+      delete this.chatSendingIds[id];if(id===this.chatId)await this.loadChat();
+    }
+  },
 };

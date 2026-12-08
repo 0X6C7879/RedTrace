@@ -129,6 +129,9 @@ export function eventProjection(task: RuntimeTask, event: SessionEvent): Record<
       ...(text === '' ? {} : { content: text }),
     }]
   }
-  if (event.type === 'turn/end') return [{ ...base, kind: 'turn.completed' }]
+  if (event.type === 'turn/end') {
+    const reason = data.reason as { kind?: string; error?: { message?: string } } | undefined
+    return [{ ...base, kind: 'turn.completed', ...(reason?.kind === 'error' ? { replyError: reason.error?.message } : {}) }]
+  }
   return []
 }

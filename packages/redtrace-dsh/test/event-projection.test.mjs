@@ -236,3 +236,10 @@ test('native section admissions preserve instruction boundaries, updates and ret
   assert.equal(admission(5, ['Workspace instructions no longer apply.'], [{ name: 'workspace', state: 'retired', noticeIndex: [0] }])[0].content,
     'Workspace instructions no longer apply.')
 })
+
+test('keeps failed native turn reasons for both history and live replies', () => {
+  const task = { sessionId: 'chat' }
+  const project = reason => eventProjection(task, { type: 'turn/end', seq: 8, ts: '2026-12-04T08:00:00Z', data: { reason } })[0]
+  assert.equal(project({ kind: 'error', error: { message: 'HTTP 429' } }).replyError, 'HTTP 429')
+  assert(!('replyError' in project({ kind: 'completed' })))
+})
