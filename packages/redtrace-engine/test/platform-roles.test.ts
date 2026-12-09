@@ -34,7 +34,7 @@ test('fixed role schemas preserve planning ownership and specialists inherit Sol
      assert(resources.includes('resource_register'))
     }
     if(role==='soldier'||role==='soldier')plain=names
-    if(role==='specialist')assert.deepEqual(names,plain.filter(name=>!TASK_PLANNING_TOOLS.has(name)&&name!=='legion_experience_search'))
+    if(role==='specialist')assert.deepEqual(names.slice().sort(),[...plain.filter(name=>!TASK_PLANNING_TOOLS.has(name)&&name!=='legion_experience_search'),'finish_step'].sort())
     store.finishRun(run.id,'cancelled')
    }
   }

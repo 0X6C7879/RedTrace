@@ -21,6 +21,12 @@ test('runtime source copying preserves portable relative symlinks', async () => 
       await writeFile(path.join(source, 'packages/fixture', name, 'generated.js'), 'generated')
     }
     await writeFile(path.join(source, 'packages/fixture/tsconfig.tsbuildinfo'), 'generated')
+    // The closure validator rejects a source missing its profile packages, so stub the closure dirs.
+    const { planDshRuntime } = await import(pathToFileURL(path.resolve(import.meta.dirname, '../../../scripts/dsh-runtime.mjs')).href)
+    for (const directory of planDshRuntime().buildPackages) {
+      await mkdir(path.join(source, directory), { recursive: true })
+      await writeFile(path.join(source, directory, 'package.json'), JSON.stringify({ name: directory }))
+    }
     // The sparse source stops at scripts/types after the runtime directories have been copied.
     await assert.rejects(prepareRuntime(source, destination), { code: 'ENOENT' })
     assert.equal(await readlink(path.join(destination, 'packages/CLAUDE.md')), 'AGENTS.md')
