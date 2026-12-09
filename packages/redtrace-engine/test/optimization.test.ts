@@ -154,3 +154,25 @@ test('domain validation reports only the chosen action while preserving nested a
  for(const args of [{...valid,evidenceIds:[42]},{...valid,expectedVersion:0},{...valid,action:'unknown'},{action:'goal',description:''}])assert.throws(()=>validateToolArguments(tool.name,tool.parameters,args),/Invalid tool arguments/)
  assert.match(tool.description,/accept\(expectedVersion,evidenceIds\)/)
 })
+
+test('delivery and scheduler share one deliverable-event filter: audit bookkeeping is recorded but never delivered',()=>{
+ const store=new Store(':memory:')
+ try{
+  const p=store.createProject({mode:'benchmark',title:'t',origin:'o',goal:'g',bootstrap:false}).project
+  const g=store.createGraph(p.id,{taskKey:'t',title:'t',origin:'o',goal:'g'}),scoped=store.forGraph(p.id,g.id)
+  const cur=store.graphDelta(p.id,0,100).cursor
+  // run.fingerprint (and peers) are audit bookkeeping a patrol emits into its own Project; they must not
+  // re-deliver as unprocessed work, or every Commander stays perpetually pending (regression guard).
+  for(const type of ['run.fingerprint','run.completed','step.completed','task.started','task.completed']){
+   store.event(p.id,type,null,{graphId:g.id,runId:'r'})
+   const d=store.graphDelta(p.id,cur,100)
+   assert.equal(d.events.length,0,type+' must not be delivered')
+   assert.equal(d.hasMore,false,type+' must not advance hasMore')
+  }
+  assert.ok(Number(store.db.prepare('SELECT COUNT(*) AS n FROM events WHERE project_id=? AND type=?').get(p.id,'run.fingerprint').n)>=1,'audit event is recorded, only filtered from delivery')
+  const before=store.graphDelta(p.id,cur,100).cursor
+  scoped.addFact(p.id,'real change',{evidence:[{description:'e'}]})
+  const after=store.graphDelta(p.id,cur,100)
+  assert.ok(after.events.length>0&&after.cursor>before,'a real deliverable change advances the delivery cursor')
+ }finally{store.close()}
+})
