@@ -5,7 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { existsSync } from 'node:fs'
-import { prepareDshRuntime } from './dsh-runtime.mjs'
+import { prepareDshRuntime, planDshRuntime } from './dsh-runtime.mjs'
 
 const repository = fileURLToPath(new URL('../', import.meta.url))
 const ignored = new Set(['node_modules', 'lib', '.git', 'dist', 'bin'])
@@ -46,7 +46,13 @@ function run(command, args, cwd, env = {}) {
 
 export async function prepareRuntime(source, destination) {
   await mkdir(destination, { recursive: true })
-  for (const name of ['packages', 'vendor', 'native', 'patches']) await cp(path.join(source, name), path.join(destination, name), { recursive: true, verbatimSymlinks: true, filter: filename => !['tests', 'test', 'docs', '.agents', '.claude', 'lib', 'node_modules'].includes(path.basename(filename)) && !/^README(?:\.|$)/.test(path.basename(filename)) && !filename.endsWith('.tsbuildinfo') })
+  // Vendor only the runtime+build closure; planDshRuntime throws if the profile no longer matches upstream.
+  const kept = new Set(planDshRuntime(source).buildPackages.filter(directory => directory.startsWith('packages/')))
+  const inClosure = filename => {
+    const parts = path.relative(source, filename).replaceAll('\\', '/').split('/')
+    return parts[0] !== 'packages' || parts.length < 3 || kept.has(parts.slice(0, 3).join('/'))
+  }
+  for (const name of ['packages', 'vendor', 'native', 'patches']) await cp(path.join(source, name), path.join(destination, name), { recursive: true, verbatimSymlinks: true, filter: filename => inClosure(filename) && !['tests', 'test', 'docs', '.agents', '.claude', 'lib', 'node_modules'].includes(path.basename(filename)) && !/^README(?:\.|$)/.test(path.basename(filename)) && !filename.endsWith('.tsbuildinfo') })
   await cp(path.join(source, 'scripts/types'), path.join(destination, 'scripts/types'), { recursive: true })
   for (const name of ['client-build-environment.ts', 'experimental-package-policy.ts', 'bundle-input-isolation.ts', 'typert-faces.ts', 'workspace-package-globs.ts']) {
     if (existsSync(path.join(source, 'scripts', name))) await cp(path.join(source, 'scripts', name), path.join(destination, 'scripts', name))
