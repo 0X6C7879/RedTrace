@@ -3,8 +3,8 @@
  * @module redtrace-domain
  */
 
-import type { CordisFiber, Json, RuntimeContext } from './types.js'
-import { load, mount } from './loader.js'
+import type { Json, RuntimeContext } from './types.js'
+import { load } from './loader.js'
 import { initState, disposeState } from './state.js'
 
 export const name = 'redtrace-domain'
@@ -60,23 +60,29 @@ export function applyCommonEnv(
 
 export async function apply(ctx: RuntimeContext, config: { mcpConfigs?: Record<string, Json>[] } = {}): Promise<void> {
   const shared = initState()
-  const mcpFibers: CordisFiber[] = []
+  // The vendor retired the exported connectionStatusOf; its status cell now
+  // reaches managers only through the McpClientHost service, whose mount()
+  // returns the same cell plus the instance's disposer.
+  const { McpClientHost } = await load(MCP_CLIENT)
+  const host = new McpClientHost(ctx)
+  let instances: Array<{ status: { current(): { state: string; toolCount?: number; lastError?: string } | undefined }; dispose: () => Promise<unknown> }> = []
   let serverNames = (config.mcpConfigs ?? []).map(mcp => String(mcp.serverName))
-  const { connectionStatusOf } = await load(MCP_CLIENT)
-  shared.mcpStatuses = () => mcpFibers.map((fiber, index) => ({ name: serverNames[index], ...(connectionStatusOf(fiber)?.current() ?? { state: 'connecting' }) }))
-  for (const mcp of config.mcpConfigs ?? []) {
-    mcpFibers.push(await mount(ctx, MCP_CLIENT, mcp as Record<string, Json>))
+  shared.mcpStatuses = () => instances.map((instance, index) => ({ name: serverNames[index], ...(instance.status.current() ?? { state: 'connecting' }) }))
+  const mountServer = async (mcp: Record<string, Json>) => {
+    const instance = host.mount(host.validate(mcp, [String(mcp.serverName)]))
+    instances.push({ status: await instance.ready, dispose: instance.dispose })
   }
+  for (const mcp of config.mcpConfigs ?? []) await mountServer(mcp as Record<string, Json>)
   shared.mcpSignature = mcpSignature((config.mcpConfigs ?? []) as Array<Record<string, Json>>)
-  // Owned here because the fibers mount on this plugin's context; the
+  // Owned here because the instances mount on this plugin's context; the
   shared.remountMcp = async (configs) => {
-    for (const fiber of mcpFibers.splice(0)) {
-      await fiber.dispose().catch(error => { ctx.logger?.warn(error) })
+    for (const instance of instances.splice(0)) {
+      await instance.dispose().catch(error => { ctx.logger?.warn(error) })
     }
     serverNames = []
     for (const mcp of configs) {
       try {
-        mcpFibers.push(await mount(ctx, MCP_CLIENT, mcp))
+        await mountServer(mcp)
         serverNames.push(String(mcp.serverName))
       } catch (error) {
         // A broken MCP config must not take down the scheduler tick; the

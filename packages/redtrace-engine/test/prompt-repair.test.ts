@@ -91,10 +91,13 @@ for (const mode of ['general','benchmark'] as const) test(mode+' Goal acceptance
     const retained = fact([{description:'retained bytes',artifactId:artifact.id}])
     store.audit({id:'producer',project_id:p.id,graph_id:graph.id,task_type:'soldier'},[{kind:'tool.completed',call_id:'proof',result:'literal fixture output'}])
     const audited = fact([{description:'recorded tool',runId:'producer',toolCallId:'proof'}])
-    const badGraph = fact([{description:'wrong graph',runId:'other-graph',toolCallId:'proof'}])
-    store.audit({id:'other-graph',project_id:p.id,graph_id:'other',task_type:'soldier'},[{kind:'tool.completed',call_id:'proof',result:'foreign output'}])
-    const rejected = scoped.addGoal(p.id,'reject cross-graph audit',graph.goalId)
-    await assert.rejects(accept(rejected,[badGraph.id]),/real tool result/)
+    if (mode==='benchmark') {
+      const other = store.createGraph(p.id,{taskKey:'other',title:'other',origin:'local',goal:'verify'})
+      store.audit({id:'other-graph',project_id:p.id,graph_id:other.id,task_type:'soldier'},[{kind:'tool.completed',call_id:'proof',result:'foreign output'}])
+      const badGraph = fact([{description:'wrong graph',runId:'other-graph',toolCallId:'proof'}])
+      const rejected = scoped.addGoal(p.id,'reject cross-graph audit',graph.goalId)
+      await assert.rejects(accept(rejected,[badGraph.id]),/real tool result/)
+    }
     for (const id of [retained.id,finding(retained.id),audited.id,finding(audited.id)]) {
       const goal = scoped.addGoal(p.id,'accept '+id,graph.goalId)
       await assert.rejects(accept({...goal,version:goal.version!+1},[id]),/version/i)

@@ -63,11 +63,14 @@ export function domainTools<T extends Tool>(tools:T[], allowed:(name:string)=>bo
     const anyOf=[...branches.values()].map(branch=>({type:'object',additionalProperties:false,properties:{action:branch.actions.length===1?{const:branch.actions[0]}:{enum:branch.actions},...branch.properties},...(branch.required.length?{required:branch.required}:{})}))
     const parameters={type:'object',properties,required:['action',...common],additionalProperties:false,...(branches.size>1||conflicts.size?{anyOf}:{})}
     result.push({...members[0].tool,name,label:name,parameters,
-      description: (descriptions[name] ?? '') + '\n' + members.map(({action,tool}) => {
+      // List only branch-specific fields; fields hoisted into the common
+      // top-level required are already enforced by the schema, so restating
+      // them (e.g. step(description)) is redundant prompt text.
+      description: (descriptions[name] ?? '') + members.map(({action,tool}) => {
         const required = new Set(tool.parameters.required ?? [])
-        const fields = Object.keys(tool.parameters.properties ?? {}).map(key => key + (required.has(key) ? '' : '?')).join(',')
-        return action + '(' + fields + ')'
-      }).join('; '),
+        const fields = Object.keys(tool.parameters.properties ?? {}).filter(key => !common.includes(key)).map(key => key + (required.has(key) ? '' : '?')).join(',')
+        return fields ? '\n' + action + '(' + fields + ')' : ''
+      }).join(''),
       execute(...args:any[]){
         const input=typeof args[0]==='string'?args[1]:args[0],{action,...values}=input
         const member=members.find(m=>m.action===action)

@@ -49,11 +49,6 @@ export class LegionStore {
   constructor(store: Store, projectId?: string) {
     this.projectId = projectId ?? store.projectScope
     this.store = this.projectId ? store.forProject(this.projectId) : store
-    store.db.exec(
-      'CREATE TABLE IF NOT EXISTS legion_messages(id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,' +
-      'sender TEXT NOT NULL, receiver TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL);' +
-      'CREATE TABLE IF NOT EXISTS legion_tasks(project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,task_key TEXT NOT NULL,data TEXT NOT NULL,PRIMARY KEY(project_id,task_key));' +
-      'CREATE TABLE IF NOT EXISTS legion_platform_events(id INTEGER PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,task_key TEXT NOT NULL,action TEXT NOT NULL,data TEXT NOT NULL,created_at TEXT NOT NULL);')
   }
   private owner(projectId = this.projectId): string {
     const id = projectId ?? (this.store.projects().length===1 ? this.store.projects()[0].id : undefined)
