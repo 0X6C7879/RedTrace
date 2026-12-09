@@ -7,6 +7,7 @@ import { platformToolEnabled } from './console.mjs'
 import { accumulateUsage, eventProjection } from '../../redtrace-dsh/lib/audit.js'
 import { chatSlots, conversationWorkers, conversationWorker, configuredConversationModels } from '../src/chat.ts'
 import { HttpError } from '../src/types.ts'
+import { STATE_EVENT_SQL } from '../src/store.ts'
 import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -222,8 +223,13 @@ export function createCommanderController(ctx, engine, canRun=()=>true) {
   const needsQuestionRefill=projectId=>{const limit=engine.configuration.resolvedSnapshot().config.maxBenchmarkTasks;return limit!=null && new LegionStore(store,projectId).questionCapacity(limit).taskSlots>0}
   const release=async id=>{const resident=residents.get(id);residents.delete(id);await resident?.handle.dispose()}
   const pending=projectId=>{
-    const cursor=Number(store.db.prepare('SELECT COALESCE(MAX(id),0) AS n FROM events WHERE project_id=?').get(projectId).n)
-    return cursor>(legion.campaign(projectId).cursors[projectId]?.acknowledged??0)||legion.messages(projectId,'commander').some(m=>m.status==='pending')
+    // Count only deliverable events (the STATE_EVENT_SQL filter used by graphDelta/readChanges);
+    // run.fingerprint and other audit bookkeeping a patrol emits into its own project are never
+    // delivered, so counting raw MAX(id) left every Commander perpetually pending and let any
+    // Project's wake re-patrol every other Project.
+    const acknowledged=legion.campaign(projectId).cursors[projectId]?.acknowledged??0
+    const more=store.db.prepare('SELECT 1 FROM events WHERE project_id=? AND id>? AND '+STATE_EVENT_SQL+' LIMIT 1').get(projectId,acknowledged)
+    return !!more||legion.messages(projectId,'commander').some(m=>m.status==='pending')
   }
   // ARTEX coalesces graph/completion/finding bursts for 800 ms; Benchmark patrol stays on its clock.
   const debounce=projectId=>{
