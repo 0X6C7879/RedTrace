@@ -6,13 +6,31 @@ on:
   pull_request:
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      include: ${{ steps.pick.outputs.include }}
+    steps:
+      # Mainline runs the full 3-OS x 2-node grid; PRs run a reduced grid (all OSes + both node majors, without the cross-product corners).
+      - id: pick
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            echo 'include=[{"os":"ubuntu-latest","node":"24.22.3"},{"os":"ubuntu-latest","node":"26.13.1"},{"os":"macos-latest","node":"24.22.3"},{"os":"macos-latest","node":"26.13.1"},{"os":"windows-latest","node":"24.22.3"},{"os":"windows-latest","node":"26.13.1"}]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'include=[{"os":"ubuntu-latest","node":"24.22.3"},{"os":"ubuntu-latest","node":"26.13.1"},{"os":"macos-latest","node":"26.13.1"},{"os":"windows-latest","node":"26.13.1"}]' >> "$GITHUB_OUTPUT"
+          fi
+
   test:
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
-        node: ['24.22.3', '26.13.1']
+        include: ${{ fromJSON(needs.plan.outputs.include) }}
     runs-on: ${{ matrix.os }}
+    env:
+      # Pin the cargo target dir so rust-cache persists it; build-native.mjs honours CARGO_TARGET_DIR.
+      CARGO_TARGET_DIR: ${{ github.workspace }}/packages/redtrace-engine/src/native/target
+      npm_config_store_dir: ${{ github.workspace }}/.pnpm-store
     steps:
       - uses: actions/checkout@v4
         with:
@@ -20,7 +38,20 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            packages/redtrace-engine/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/redtrace-engine/src/native
+          key: ${{ matrix.os }}
+      - uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.pnpm-store
+          key: pnpm-${{ matrix.os }}-${{ hashFiles('vendor/deepseek-harness/pnpm-lock.yaml') }}
+          restore-keys: pnpm-${{ matrix.os }}-
       - uses: actions/setup-python@v5
         id: python
         with:
