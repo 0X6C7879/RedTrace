@@ -14,6 +14,7 @@ import { randomUUID } from 'node:crypto'
 import { mountLegionContext } from './legion-context.mjs'
 import { validateToolArguments } from '../src/tool-validation.ts'
 import { legionTools } from '../src/legion-tools.ts'
+import { benchmarkInstance } from '../src/benchmark.ts'
 import { LegionStore } from '../src/legion-store.ts'
 import { capacityFull } from '../src/scheduler.ts'
 import { legionMission } from '../src/legion-missions.ts'
@@ -318,6 +319,16 @@ export function createCommanderController(ctx, engine, canRun=()=>true) {
             current.restarts=(c.restarts??0)+1;current.nextInspectionAt=Date.now();legion.saveCampaign(current);store.event(project.id,project.mode==='general'?'legion.planner_restarted':'legion.commander_restarted',null,{restarts:current.restarts,model:current.nextWorker,failureCode:c.failureCode})}
         }else if(c.status==='idle')await recoverLegion(ctx,engine,false,project.id,false)
       }
+      // Abandoned (goal cancelled) Benchmark tasks keep no agent to release their platform instance; reclaim the slot so the hard concurrency cap is not starved by dead tasks.
+      const config=engine.configuration.resolvedSnapshot().config
+      for(const project of store.projects().filter(p=>p.mode==='benchmark'&&p.status==='active'))
+        for(const graph of store.projectGraphs(project.id).filter(g=>g.type==='benchmark_task'&&store.node(project.id,g.goalId,'goal').status==='cancelled')) {
+          const record=store.db.prepare('SELECT data FROM legion_tasks WHERE project_id=? AND task_key=?').get(project.id,graph.taskKey)
+          const instance=record&&JSON.parse(String(record.data)).platformInstance
+          if(!instance||['stopped','unknown'].includes(instance.status))continue
+          try{await benchmarkInstance(store,config,project.id,graph.taskKey,'close')}
+          catch(error){ctx.logger.warn('reclaim '+graph.taskKey+' instance: '+String(error))}
+        }
       engine.scheduler.wake();wake()
     }finally{checking=false}
   }

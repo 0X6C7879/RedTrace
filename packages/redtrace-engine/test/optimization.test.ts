@@ -169,7 +169,7 @@ test('delivery and scheduler share one deliverable-event filter: audit bookkeepi
    assert.equal(d.events.length,0,type+' must not be delivered')
    assert.equal(d.hasMore,false,type+' must not advance hasMore')
   }
-  assert.ok(Number(store.db.prepare('SELECT COUNT(*) AS n FROM events WHERE project_id=? AND type=?').get(p.id,'run.fingerprint').n)>=1,'audit event is recorded, only filtered from delivery')
+  assert.ok(Number(store.db.prepare('SELECT COUNT(*) AS n FROM events WHERE project_id=? AND type=?').get(p.id,'run.fingerprint')!.n)>=1,'audit event is recorded, only filtered from delivery')
   const before=store.graphDelta(p.id,cur,100).cursor
   scoped.addFact(p.id,'real change',{evidence:[{description:'e'}]})
   const after=store.graphDelta(p.id,cur,100)
