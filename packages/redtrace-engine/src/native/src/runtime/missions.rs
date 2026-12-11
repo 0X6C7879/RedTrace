@@ -49,25 +49,20 @@ fn mission(
 ) -> Result<Vec<u16>, String> {
     if !match mode {
         "benchmark" => matches!(role, "commander" | "general" | "soldier"),
-        "general" => matches!(role, "general" | "soldier"),
+        "general" => matches!(role, "main" | "planner" | "worker"),
         _ => false,
     } {
         return Err(format!("Invalid {mode} role: {role}"));
     }
-    if assets.len() != 4 {
-        return Err("Four cached mission assets required".into());
+    if assets.len() != 5 {
+        return Err("Five cached mission assets required".into());
     }
-    let task_plan = format!(
-        "{TASK_PREFIX}{}{TASK_SUFFIX}",
-        if mode == "general" {
-            "projectId,graphId,"
-        } else {
-            ""
-        }
-    );
+    let task_plan = format!("{TASK_PREFIX}{TASK_SUFFIX}");
     let output = if role == "commander" {
         join(&[assets[1].to_vec(), units(EXPRESSION)], "\n")
-    } else if role == "general" && mode == "general" {
+    } else if role == "main" {
+        join(&[assets[4].to_vec(), units(EXPRESSION)], "\n")
+    } else if role == "planner" {
         join(
             &[
                 assets[2].to_vec(),
@@ -75,9 +70,11 @@ fn mission(
                 units(CAPACITY),
                 units(PLANNER),
                 units(DIAGNOSTIC_PLAN),
-                units(
-                    "用 legion_finish 保存 STATE/确认已处理 cursor 并结束本轮；DSH 管 Session/自动压缩/后台任务。",
-                ),
+                units(BENCHMARK_FINISH),
+                units(PLANNER_OWNERSHIP),
+                units(&format!("{SHARED_PREFIX}{platform}{SHARED_SUFFIX}")),
+                units(GENERAL_EVIDENCE),
+                assets[0].to_vec(),
                 units(EXPRESSION),
             ],
             "\n\n",

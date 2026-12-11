@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module'
-import { executorRole, executionRole, isReportStep } from '../../redtrace-dsh/src/roles.ts'
+import { executorRole, executionRole, isReportStep, isGraphPlannerRole } from '../../redtrace-dsh/src/roles.ts'
 import { Type } from 'typebox'
 import type { TSchema, Static } from 'typebox'
 import type { AgentTool, AgentToolResult } from './tool-types.ts'
@@ -11,7 +11,6 @@ import type { Store } from './store.ts'
 import type { TaskContext } from './scheduler.ts'
 import type { EngineConfig, Fact, Json, Step, Run, Goal, Input, TaskAssignment, GraphPlanner } from './types.ts'
 import { ProjectEvidence } from './project-evidence.ts'
-import { LegionStore } from './legion-store.ts'
 import { legionTools } from './legion-tools.ts'
 import { benchmarkPlatformView } from './benchmark-metadata.ts'
 import { missionPrompt } from './legion-missions.ts'
@@ -90,19 +89,19 @@ export function graphTools(context: TaskContext, finish: (error?: string) => voi
     const content = `Evidence ${args.id} | byte ${offset}-${offset + chunk.length}/${bytes.length} | nextOffset=${nextOffset ?? 'none'}\n${chunk.toString('utf8')}`
     return { content: [{ type: 'text', text: content }], details: { id: args.id, offset, bytes: chunk.length, totalBytes: bytes.length, nextOffset } }
   } } as unknown as AgentTool)
-  tools.push(...reporterTools({ ...context, store }, finish).filter(t => reporting || t.name === 'read_execution' || store.project(run.projectId).mode==='general'&&step?.role==='soldier'))
-  if (!reporting && step?.role!=='general') {
+  tools.push(...reporterTools({ ...context, store }, finish).filter(t => reporting || t.name === 'read_execution' || store.project(run.projectId).mode==='general'&&step?.role===executorRole('general')))
+  if (!reporting && !isGraphPlannerRole(step?.role)) {
 
     tools.push(tool('sync_step', "先读 planVersion，再在安全边界同步最新 Step；返回 Goal/活动依赖，旧调用树仍禁用，按新契约生成下一动作。", Type.Object({ planVersion: Type.Integer({ minimum: 1 }) }), args => store.syncStep(run.id, args.planVersion)))
     tools.push(
-      tool('submit_fact', "发布增量确证 Fact（含有目标/方法/范围/观察的实测否定，不含模型/API/工具故障及未测方向）；title 简明，description 写增量结论，doc 保留命令/输出/约束。path 须为已有文件，立即留存，不填节点 ID；保留 Artifact/Run/Tool Call 来源，紧急证明/前提/阻塞立即提交。", Type.Object({ title: Type.String({ minLength: 1 }), description: Type.String(), doc: Type.Optional(Type.String()), evidence: Type.Array(Type.Object({ description: Type.String(), path: Type.Optional(Type.String()), artifactId: Type.Optional(Type.String()), runId: Type.Optional(Type.String()), toolCallId: Type.Optional(Type.String()) }), {minItems:1}) }), args => {
+      tool('submit_fact', "发布增量确证 Fact（含有目标/方法/范围/观察的实测否定，不含模型/API/工具故障及未测方向）；凡提交目标/方法/范围明确的否定性观察（如某身份被拒、某路径不通），必须填 observation：outcome 选对应枚举（denied-for-identity/blocked/not-applicable/inconclusive/confirmed），并在 leavesUntested 列出仍未覆盖的轴（哪些身份/路径/方法还没测）；不得把还未测的方向写成 confirmed。title 简明，description 写增量结论，doc 保留命令/输出/约束。path 须为已有文件，立即留存，不填节点 ID；保留 Artifact/Run/Tool Call 来源，紧急证明/前提/阻塞立即提交。", Type.Object({ title: Type.String({ minLength: 1 }), description: Type.String(), doc: Type.Optional(Type.String()), evidence: Type.Array(Type.Object({ description: Type.String(), path: Type.Optional(Type.String()), artifactId: Type.Optional(Type.String()), runId: Type.Optional(Type.String()), toolCallId: Type.Optional(Type.String()) }), {minItems:1}), observation: Type.Optional(Type.Object({ subject: Type.String({ minLength: 1 }), vector: Type.Optional(Type.String()), outcome: Type.Union(['confirmed','denied-for-identity','blocked','not-applicable','inconclusive'].map(v => Type.Literal(v))), leavesUntested: Type.Optional(Type.Array(Type.String())) })) }), args => {
         const storage = new ProjectEvidence(store, config.workspaceRoot)
         const evidence = args.evidence.map(source => {
           if (source.artifactId && !(source.path && source.artifactId.startsWith('ev-'))) storage.read(run.projectId, source.artifactId)
           return source.path ? { ...source, artifactId: storage.promoteFile(run.projectId, { ...source, runId: run.id }, run.workspaceRoot).id, runId: run.id } : source
         })
         const doc = args.doc ? { artifactId: storage.publish(run.projectId, Buffer.from(args.doc), { description: args.title+' — doc', runId: run.id }).id, description: args.title+' — doc', runId: run.id } : undefined
-        return store.addFact(run.projectId, args.description, { title: args.title, doc, runId: run.id, evidence, creator: worker.name })
+        return store.addFact(run.projectId, args.description, { title: args.title, doc, runId: run.id, evidence, creator: worker.name, observation: args.observation })
       }),
       tool('submit_finding', "仅注册本目标已触发且验证的漏洞，不凭版本/CVE/猜测。title 名称、type 类别、description 摘要，severity/assetIds/factIds 保留。Benchmark 仅存结构化 Finding；General 仅按 Planner 请求在原 Worker Session 写报告，不自动建报告 Agent。新 Finding 经 FGS 增量通知调度者。", Type.Object({ title: Type.String(), description: Type.String(), type: Type.String(), severity: Type.Union(['critical','high','medium','low'].map(v => Type.Literal(v))), assetIds: Type.Array(Type.String()), factIds: refs }), args => store.addFinding(run.projectId, { ...args, creator: worker.name, runId: run.id })),
     )
@@ -114,10 +113,10 @@ export function graphTools(context: TaskContext, finish: (error?: string) => voi
         }, true),
     )
   }
-  if (!reporting && step?.role!=='general') tools.push(...knowledgeTools(evidenceRoot, context))
+  if (!reporting && !isGraphPlannerRole(step?.role)) tools.push(...knowledgeTools(evidenceRoot, context))
   const plannerTools = new Set(['read_graph','read_graph_delta','evidence_read','project_evidence_read', ...roleTools.map(t => t.name)])
   const general = store.project(run.projectId).mode === 'general'
-  return tools.filter(t => step?.role !== 'general' || plannerTools.has(t.name)).map(t => ({ ...t, description:general?t.description.replaceAll('Commander','Planner').replaceAll('Soldier','Worker').replaceAll('Sapper','FGS'):t.description, execute: async (...args) => {
+  return tools.filter(t => !isGraphPlannerRole(step?.role) || plannerTools.has(t.name)).map(t => ({ ...t, description:general?t.description.replaceAll('Commander','Main').replaceAll('Soldier','Worker').replaceAll('Sapper','FGS'):t.description, execute: async (...args) => {
     validateToolArguments(t.name, t.parameters, args[1])
     if (!efficiencyToolAvailable(context, t.name)) throw new Error('Efficiency tool plugin is disabled')
     if (signal.aborted || store.run(run.id).status !== 'running') throw new Error('Activity has stopped')
@@ -137,12 +136,8 @@ export function graphTools(context: TaskContext, finish: (error?: string) => voi
 export const activityPrompt = (step?: TaskAssignment, mode: 'benchmark' | 'general' = 'benchmark', planner = true) => missionPrompt(isReportStep(step) ? executorRole(mode) : executionRole(mode, step?.role), mode, planner, step ? { projectId: String(step.projectId), graphId: String(step.graphId), taskKey: String(step.taskKey), ...('specialist' in step && step.specialist ? {specialist: JSON.stringify(step.specialist)} : {}), bootstrap: !!('bootstrap' in step && step.bootstrap), reporting: isReportStep(step) } : undefined)
 
 export function taskPlanningContext(store: Store, step: TaskAssignment): { coordinator: { receiver: string }; taskPlanner?: { stepId: string; role: Step['role']; receiver?: string; sessionId?: string } | null; planningTodos?: Todo[] } {
-  if (store.project(step.projectId).mode === 'general') {
-    const campaign = store.db.prepare('SELECT data FROM project_campaigns WHERE project_id=?').get(step.projectId)
-    return { coordinator: { receiver: 'commander' }, taskPlanner: { stepId: 'commander', role: 'general', receiver: 'commander', ...(campaign ? { sessionId: JSON.parse(String(campaign.data)).sessionId } : {}) } }
-  }
   const planner = taskTodoPlanner(step, store)
-  return { coordinator: { receiver: 'commander' }, taskPlanner: planner ? { stepId: planner.id, role: planner.role, receiver: store.forGraph(step.projectId,step.graphId!).runs(step.projectId,{activity:planner.role==='general'?'plan':'execute',...(planner.role==='general'?{}:{stepId:planner.id}),limit:1})[0]?.id } : null,
+  return { coordinator: { receiver: 'commander' }, taskPlanner: planner ? { stepId: planner.id, role: planner.role, receiver: store.forGraph(step.projectId,step.graphId!).runs(step.projectId,{activity:isGraphPlannerRole(planner.role)?'plan':'execute',...(isGraphPlannerRole(planner.role)?{}:{stepId:planner.id}),limit:1})[0]?.id } : null,
     ...(planner?.id === step.id ? { planningTodos: new CommanderTodos(store, step.projectId).list(step.graphId!) } : {}) }
 }
 
@@ -235,26 +230,11 @@ export function plannerContext(store: Store, run: Run, maxSteps: number | null, 
   const compact=(node:import('./types.ts').GraphNode)=>{const {projectId,graphId,creator,createdAt,...index}=nodeContent(node);return index}
   const page=(kind:'goal'|'step'|'fact'|'finding'|'hint',limit:number)=>{const order=kind==='fact'||kind==='finding'?'newest':'oldest',total=scoped.nodeCount(run.projectId,kind,true);return{items:scoped.nodes(run.projectId,[kind],{limit,context:true,order}).map(compact),total,offset:0,limit,order,nextOffset:total>limit?limit:null}}
   const changes=store.plannerEvents(planner),runs=scoped.runs(run.projectId,{activity:'execute',limit:12}),active=scoped.runs(run.projectId,{activity:'execute',statuses:['running','paused','unknown']}),queued=scoped.nodes<Step>(run.projectId,['step'],{statuses:['pending'],limit:40}),queueTotal=scoped.nodeCount(run.projectId,'step',false,['pending']),goal=scoped.node<Goal>(run.projectId,graph.goalId,'goal')
-  const progress=benchmarkPlatformView(store,run.projectId)[graph.taskKey!]
-  return {platformProgress:`${progress?.correct_flag_count??'?'}/${progress?.flag_count??'?'} (platform, not local submissions)`,projectId:run.projectId,graphId:graph.id,step:undefined,dependencies:undefined,hints:undefined,taskPlanner:undefined,...(!incremental ? {scope:{id:graph.originId,description:scoped.node<Fact>(run.projectId,graph.originId,'fact').description},goal:{id:goal.id,description:goal.description,status:goal.status,version:goal.version}} : {}),planningCapacity:scoped.planningCapacity(run.projectId,maxSteps),...(!incremental ? taskPlanningContext(scoped,planner) : {planningTodos:new CommanderTodos(scoped,run.projectId).list(graph.id).filter(t=>t.status!=='completed')}),plannerRound:{state:planner.handoff??'',
+  const progress=store.project(run.projectId).mode==='general'?undefined:benchmarkPlatformView(store,run.projectId)[graph.taskKey!]
+  return {...(progress?{platformProgress:`${progress.correct_flag_count??'?'}/${progress.flag_count??'?'} (platform, not local submissions)`}:{}),projectId:run.projectId,graphId:graph.id,step:undefined,dependencies:undefined,hints:undefined,taskPlanner:undefined,...(!incremental ? {scope:{id:graph.originId,description:scoped.node<Fact>(run.projectId,graph.originId,'fact').description},goal:{id:goal.id,description:goal.description,status:goal.status,version:goal.version}} : {}),planningCapacity:scoped.planningCapacity(run.projectId,maxSteps),...(!incremental ? taskPlanningContext(scoped,planner) : {planningTodos:new CommanderTodos(scoped,run.projectId).list(graph.id).filter(t=>t.status!=='completed')}),plannerRound:{state:planner.handoff??'',
     triggers:{...changes,events:changes.events.map(e=>({id:e.id,type:e.type,nodeId:e.nodeId,payload:e.payload,...(e.message?{message:e.message}:{}),...(!e.graphId?{projectEvent:true}:{})}))},
     ...(incremental ? {frontier:{goals:scoped.nodes<Goal>(run.projectId,['goal'],{statuses:['open'],limit:20}).map(compact),changedNodes:[...new Set(changes.events.map(e=>e.nodeId).filter((id):id is string=>!!id))].slice(0,40).map(id=>scoped.readNode(run.projectId,id))}} : {overview:{goals:page('goal',20),steps:page('step',40),facts:page('fact',24),findings:page('finding',24),hints:page('hint',12)}}),
     activeSteps:active.map(r=>({stepId:r.stepId,runId:r.id,status:r.status})),
     queue:{ids:queued.map(s=>s.id),total:queueTotal,nextOffset:queueTotal>40?40:null},
     workers:runs.map(r=>({id:r.id,stepId:r.stepId,status:r.status,error:r.error,failureCode:r.failureCode})),totalRuns:scoped.runCount(run.projectId,'execute')}}
-}
-
-/** General uses its existing campaign Session and cursors, not a second planning actor. */
-export function generalPlanningContext(store: Store, projectId: string, incremental = false) {
-  const legion = new LegionStore(store,projectId), campaign=legion.campaign(), graph=store.projectGraphs(projectId)[0], scoped=store.forGraph(projectId,graph.id)
-  const todos=legion.planningTodos(projectId).list(graph.id), changes=legion.readChanges(projectId)
-  return {projectId,graphId:graph.id,continue:incremental,taskPlanner:{stepId:'commander',role:'general',receiver:'commander',sessionId:campaign.sessionId},
-    ...(!incremental?{scope:scoped.readNode(projectId,graph.originId),goal:scoped.readNode(projectId,graph.goalId)}:{}),
-    planningTodos:incremental?todos.filter(t=>t.status!=='completed'):todos,
-    frontier:{goals:scoped.nodes<Goal>(projectId,['goal'],{statuses:['open'],limit:20}).map(n=>nodeContent(n)),
-      steps:scoped.nodes<Step>(projectId,['step'],{statuses:['pending','running','paused','blocked'],limit:40}).map(n=>nodeContent(n))},
-    ...(!incremental?{overview:{facts:scoped.nodes(projectId,['fact'],{context:true,order:'newest',limit:24}).map(n=>nodeContent(n)),findings:scoped.nodes(projectId,['finding'],{order:'newest',limit:24}).map(n=>nodeContent(n))}}:{}),
-    changes,workers:scoped.runs(projectId,{activity:'execute',limit:12}).map(r=>({id:r.id,stepId:r.stepId,status:r.status,error:r.error})),
-    activeSteps:scoped.runs(projectId,{activity:'execute',statuses:['running','paused','unknown']}).map(r=>({runId:r.id,stepId:r.stepId,status:r.status})),
-    planningCapacity:scoped.planningCapacity(projectId,store.stepLimit?.()??null),cursors:legion.campaign().cursors}
 }

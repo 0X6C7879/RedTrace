@@ -10,8 +10,8 @@ import { queryNumber } from './http.ts'
 
 interface WorkerPageOptions { before?: number; limit: number; includeActive?: boolean; selectedRun?: string }
 
-/** Label every run from its persisted position; load full records only for the requested page. */
-export function readWorkerInstances(store: Store, projectId: string, page?: WorkerPageOptions) {
+/** Resolve stable Run identities without loading checkpoints, evidence or execution history. */
+function readWorkerIndex(store: Store, projectId: string) {
   store.project(projectId)
   const scope = store.graphScope
   const planners = new Map(store.db.prepare("SELECT id,json_extract(data,'$.planner') AS planner FROM project_graphs WHERE project_id=? AND json_extract(data,'$.planner') IS NOT NULL").all(projectId)
@@ -26,11 +26,17 @@ export function readWorkerInstances(store: Store, projectId: string, page?: Work
     const step = row.activity === 'plan' ? planners.get(String(row.graph_id)) : steps.get(String(row.step_id))
     if (!step) throw new HttpError(404, 'Run assignment not found')
     const specialist = 'specialist' in step ? step.specialist : undefined
-    const label = specialist?.name ?? ({soldier:'Soldier',general:'General',scout:'Scout',reporter:'Reporter',worker:'Worker'}[step.role??'soldier'])
+    const label = specialist?.name ?? ({soldier:'Soldier',general:'General',scout:'Scout',reporter:'Reporter',worker:'Worker',main:'Main',planner:'Planner'}[step.role??'soldier'])
     const key = JSON.stringify([row.graph_id, label]), ordinal = (counts.get(key) ?? 0) + 1
     counts.set(key, ordinal)
     return { id: String(row.id), cursor: Number(row.rowid), status: row.status, step, specialist, label, key, ordinal }
   })
+  return indexed.map(w => ({ ...w, label: counts.get(w.key)! > 1 ? w.label + w.ordinal : w.label }))
+}
+
+/** Label every run from its persisted position; load full records only for the requested page. */
+export function readWorkerInstances(store: Store, projectId: string, page?: WorkerPageOptions) {
+  const indexed = readWorkerIndex(store, projectId)
   const recent = page ? indexed.filter(w => w.cursor < (page.before ?? Number.MAX_SAFE_INTEGER)).slice(-(page.limit + 1)) : indexed
   const hasMore = !!page && recent.length > page.limit, entries = hasMore ? recent.slice(1) : recent
   const nextBefore = hasMore ? entries[0].cursor : null
@@ -44,8 +50,7 @@ export function readWorkerInstances(store: Store, projectId: string, page?: Work
   const at = Date.now()
   const workers = visible.map(w => {
     const run = details.get(w.id)!, step = w.step
-    const label = counts.get(w.key)! > 1 ? w.label + w.ordinal : w.label
-    return { ...run, cursor: w.cursor, role: step.role, label, specialist: w.specialist, mission: step.description, taskKey: step.taskKey,
+    return { ...run, cursor: w.cursor, role: step.role, label: w.label, specialist: w.specialist, mission: step.description, taskKey: step.taskKey,
       handoff: run.handoff ?? step.handoff, facts: evidence.get(run.id) ?? 0,
       tokens: run.inputTokens + run.outputTokens + run.cacheReadTokens + run.cacheWriteTokens,
       elapsedMs: Math.max(0, (run.endedAt ? Date.parse(run.endedAt) : at) - Date.parse(run.startedAt)) }
@@ -72,23 +77,31 @@ export function workbenchRoutes(router:Router,store:Store,legion:LegionStore) {
     return readWorkerInstances(graph?store.forGraph(id,graph):store,id,{before:queryNumber(c.url,'before',Number.MAX_SAFE_INTEGER),limit:queryNumber(c.url,'limit',100,1,500)})
   })
   router.add('GET','/v2/projects/:project/conversation',c=>{
-    const id=c.params.project;store.project(id)
-    const graph=c.url.searchParams.get('graphId'),runId=c.url.searchParams.get('runId')
+    const id=c.params.project,general=store.project(id).mode==='general'
+    const graph=c.url.searchParams.get('graphId'),runId=c.url.searchParams.get('runId'),activity=c.url.searchParams.get('activity')
+    if(activity!==null&&!['plan','execute'].includes(activity))throw new HttpError(422,'Invalid conversation activity')
     if(graph)store.projectGraph(id,graph)
     const run=runId?store.run(runId):undefined
     if(run && (run.projectId!==id || graph&&run.graphId!==graph)) throw new HttpError(404,'Run does not belong to conversation')
     const before=c.url.searchParams.has('before'),cursor=queryNumber(c.url,before?'before':'after',before?Number.MAX_SAFE_INTEGER:0),limit=queryNumber(c.url,'limit',100,1,500)
-    const filter=(graph?' AND run_id IN (SELECT id FROM runs WHERE project_id=? AND graph_id=?)':'')+(runId?' AND run_id=?':'')
-    const params=[id,...(graph?[id,graph]:[]),...(runId?[runId]:[]),cursor,limit]
+    const runFilter=(graph?' AND graph_id=?':'')+(runId?' AND id=?':'')+(activity?' AND activity=?':'')
+    const runParams=[id,...(graph?[graph]:[]),...(runId?[runId]:[]),...(activity?[activity]:[])]
+    const filter=runFilter?' AND run_id IN (SELECT id FROM runs WHERE project_id=?'+runFilter+')':''
+    const params=[id,...(runFilter?runParams:[]),cursor,limit]
     const rows=store.db.prepare('SELECT id,data FROM audit_events WHERE project_id=?'+filter+' AND id'+(before?'<':'>')+'? ORDER BY id '+(before?'DESC':'ASC')+' LIMIT ?').all(...params)
-    const events=rows.flatMap(row=>conversationAuditEvents({...JSON.parse(String(row.data)),id:Number(row.id)})).filter(e=>!['assistant.delta','thinking.delta'].includes(String(e.kind)))
-    const ids=new Set(store.db.prepare("SELECT id FROM runs WHERE project_id=? AND (step_id IS NOT NULL OR activity='plan')"+(graph?' AND graph_id=?':'')+(runId?' AND id=?':'')).all(id,...(graph?[graph]:[]),...(runId?[runId]:[])).map(row=>String(row.id)))
-    const messages=store.db.prepare('SELECT data FROM legion_messages WHERE project_id=? ORDER BY created_at DESC LIMIT 500').all(id).map(r=>JSON.parse(String(r.data))).filter(m=>ids.has(m.sender)||ids.has(m.receiver))
+    const events=rows.flatMap(row=>{const event={...JSON.parse(String(row.data)),id:Number(row.id)},projected=conversationAuditEvents(event);return general&&!projected.length?[event]:projected}).filter(e=>general||!['assistant.delta','thinking.delta'].includes(String(e.kind)))
+    const ids=new Set(store.db.prepare("SELECT id FROM runs WHERE project_id=? AND (step_id IS NOT NULL OR activity='plan')"+runFilter).all(...runParams).map(row=>String(row.id)))
+    let messages=(general?store.db.prepare("SELECT data FROM legion_messages WHERE project_id=? AND (json_extract(data,'$.sender') IN (SELECT value FROM json_each(?)) OR json_extract(data,'$.receiver') IN (SELECT value FROM json_each(?))) ORDER BY created_at").all(id,JSON.stringify([...ids]),JSON.stringify([...ids])):store.db.prepare('SELECT data FROM legion_messages WHERE project_id=? ORDER BY created_at DESC LIMIT 500').all(id)).map(r=>JSON.parse(String(r.data))).filter(m=>ids.has(m.sender)||ids.has(m.receiver))
+    if(general&&messages.length){
+      const senders=new Map<string,{senderRole:Step['role']|GraphPlanner['role']|'main';senderLabel:string}>(readWorkerIndex(store,id).map(w=>[w.id,{senderRole:w.step.role,senderLabel:w.label}]))
+      senders.set('commander',{senderRole:'main',senderLabel:'参谋长'})
+      messages=messages.map(message=>({...message,...senders.get(message.sender)!}))
+    }
     const view=graph?store.forGraph(id,graph):store
     const rawGraphEvents=view.events(id,queryNumber(c.url,'eventAfter',0),100)
     const graphEvents=rawGraphEvents.filter(e=>!run||e.nodeId===run.stepId)
     const planner=graph?store.projectGraph(id,graph).planner??store.forGraph(id,graph).nodes<Step>(id,['step']).map(s=>taskTodoPlanner(s,store)).find(Boolean):undefined
     return {usage:tokenUsage(store,id,graph??undefined,runId??undefined),taskPlanner:planner?{stepId:planner.id,role:planner.role,status:planner.status}:null,todos:graph?legion.planningTodos(id).list(graph):[],eventCursor:rawGraphEvents.at(-1)?.id??queryNumber(c.url,'eventAfter',0),events:events.sort((a,b)=>Number(a.id)-Number(b.id)),messages,graphEvents,
-      cursor:rows.length?Math.max(...rows.map(r=>Number(r.id))):cursor,before:rows.length?Math.min(...rows.map(r=>Number(r.id))):null,hasMore:rows.length===limit}
+      cursor:rows.length?Math.max(...rows.map(r=>Number(r.id))):before?0:cursor,before:rows.length?Math.min(...rows.map(r=>Number(r.id))):null,hasMore:rows.length===limit}
   })
 }

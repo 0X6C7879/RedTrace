@@ -30,7 +30,8 @@ function auditPage() {
     RENDER_BATCH: 100,
     EVENT_BUFFER_LIMIT: 2000,
     _completedKeys: new Set(),
-    _openThinking: {},
+    _canonicalStartedKeys: new Set(),
+    _openEvents: {},
     _eventKeys: new Set(),
     _pendingEvents: [],
     _frameRequest: 0,
@@ -106,7 +107,8 @@ function auditPage() {
       this.runs = [];
       this.renderWindow = 150;
       this._completedKeys = new Set();
-      this._openThinking = {};
+      this._canonicalStartedKeys = new Set();
+      this._openEvents = {};
       this._eventKeys = new Set();
       this._hasServerMore = true;
       this._loadingMore = false;
@@ -319,11 +321,18 @@ function auditPage() {
       if (callId && event.run_id && ['command.completed', 'tool.completed', 'skill.completed'].includes(event.kind)) {
         this._completedKeys.add(`${event.run_id}:${callId}`);
       }
+      // A started event carrying a direct call_id is the canonical one; its
+      // call-less duplicates are hidden via this O(1) lookup, not an O(n) scan.
+      if (callId && event.run_id && String(event.call_id ?? '').trim()
+        && ['command.started', 'tool.started', 'skill.started'].includes(event.kind)) {
+        this._canonicalStartedKeys.add(`${event.run_id}:${callId}`);
+      }
     },
 
     reindexEvents() {
       this._eventKeys = new Set();
       this._completedKeys = new Set();
+      this._canonicalStartedKeys = new Set();
       for (const event of this.events) this.indexEvent(event);
     },
 
@@ -361,13 +370,13 @@ function auditPage() {
     },
 
     eventVisible(event) {
-      if (!['system.prompt', 'session.context', 'user.message', 'assistant.message', 'assistant.delta',
+      if (!this.completeHistory && !['system.prompt', 'session.context', 'user.message', 'assistant.message', 'assistant.delta',
         'thinking.message', 'thinking.delta', 'tool.started', 'tool.completed',
         'command.started', 'command.completed', 'skill.started', 'skill.completed',
         'file.changed', 'run.completed', 'error', 'stderr'].includes(event.kind)) return false;
-      if (['system.prompt', 'session.context', 'user.message', 'assistant.message', 'assistant.delta', 'thinking.message', 'thinking.delta'].includes(event.kind)
+      if (!this.completeHistory && ['system.prompt', 'session.context', 'user.message', 'assistant.message', 'assistant.delta', 'thinking.message', 'thinking.delta'].includes(event.kind)
         && !String(event.content || '').trim()) return false;
-      if (['command.started', 'tool.started', 'skill.started'].includes(event.kind)) {
+      if (!this.completeHistory && ['command.started', 'tool.started', 'skill.started'].includes(event.kind)) {
         if (this.hasCompletion(event) || this.isRedundantStarted(event)) return false;
       }
       if (this.selectedRun !== 'all' && event.run_id !== this.selectedRun) return false;
@@ -386,13 +395,7 @@ function auditPage() {
       if (!startKinds.includes(event?.kind) || String(event?.call_id ?? '').trim()) return false;
       const callId = this.eventCallId(event);
       if (!event?.run_id || !callId) return false;
-      return this.events.some(candidate => (
-        candidate !== event
-        && candidate.run_id === event.run_id
-        && startKinds.includes(candidate.kind)
-        && String(candidate.call_id ?? '').trim()
-        && this.eventCallId(candidate) === callId
-      ));
+      return this._canonicalStartedKeys.has(`${event.run_id}:${callId}`);
     },
 
     visibleEvents() {
@@ -459,6 +462,7 @@ function auditPage() {
     providerLabel(provider) {
       return {
         commander: 'Commander',
+        main: '参谋长',
         general: 'General',
         soldier: 'Soldier',
         planner:'Planner', worker:'Worker',
@@ -641,6 +645,7 @@ function auditPage() {
       if (event?.exit_code != null) return '退出码 ' + event.exit_code;
       if (event.kind === 'file.changed') return '变更已记录';
       if (event?.kind?.endsWith('completed')) return '已完成';
+      if (this.completeHistory && event.kind.endsWith('.started') && this.hasCompletion(event)) return '已开始 · 结果已记录';
       const run = this.runFor(event);
       if (run?.status === 'unknown') return '结果待核验';
       if (run?.status === 'paused') return '执行暂停，结果未确认';
@@ -652,17 +657,18 @@ function auditPage() {
       return this.repairMojibake(value || '');
     },
 
-    thinkingKey(event) {
-      return String(event?.event_uid || event?.id || '');
+    eventOpenKey(event) {
+      const key = event.key || event.event_uid || event.id;
+      return key ? String(key) + ':' + event.kind : '';
     },
 
-    isThinkingOpen(event) {
-      return this._openThinking[this.thinkingKey(event)] === true;
+    isEventOpen(event, defaultOpen = false) {
+      return this._openEvents[this.eventOpenKey(event)] ?? defaultOpen;
     },
 
-    toggleThinking(event) {
-      const key = this.thinkingKey(event);
-      if (key) this._openThinking[key] = !this._openThinking[key];
+    toggleEvent(event, defaultOpen = false) {
+      const key = this.eventOpenKey(event);
+      if (key) this._openEvents[key] = !this.isEventOpen(event, defaultOpen);
     },
 
     repairMojibake(value) {
@@ -681,6 +687,7 @@ function auditPage() {
     },
 
     eventPayload(event) {
+      if(this.completeHistory)return this.displayText(typeof event.content==='string'?event.content:JSON.stringify(event.content??event.arguments??event.data??{},null,2));
       let content = event.content || '';
       if (content) {
         const value = this.parseArguments(content);
@@ -822,20 +829,21 @@ function runtimeLog() {
   return {
     ...auditPage(),
     init(){mountConsoleTemplate(this.$el,'runtime-log-events')},
-    runtimeScope:'',runtimeTail:'',showRuntimeContext:false,runtimePage:0,
+    runtimeScope:'',runtimeTail:'',showRuntimeContext:false,runtimePage:0,completeHistory:false,
     runtimeVisibleEvents(){return this.events.filter(event=>this.eventVisible(event))},
     runtimeLastPage(){return Math.max(0,Math.ceil(this.runtimeVisibleEvents().length/this.renderWindow)-1)},
     visibleEvents(){
       const rows=this.runtimeVisibleEvents();
+      if(this.completeHistory)return rows;
       const page=Math.min(this.runtimePage,Math.max(0,Math.ceil(rows.length/this.renderWindow)-1)),end=rows.length-page*this.renderWindow;
       return rows.slice(Math.max(0,end-this.renderWindow),end);
     },
-    setRuntimeEvents(events,runs,scope,projectId='',graphId=''){
+    setRuntimeEvents(events,runs,scope,projectId='',graphId='',mode=''){
       const scroller=this.$el?.closest('.wb-messages,.fgs-runtime-log'),changed=this.runtimeScope!==scope;
       const follow=changed||(!this.runtimePage&&scroller&&scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<48),tail=events.at(-1)?.key||events.at(-1)?.event_uid||events.at(-1)?.id||'';
       const tailContent=events.at(-1)?.content||'';
-      if(changed){this.runtimeScope=scope;this.runtimePage=0;this.selectedRun='all';this.selectedProvider='all';this._openThinking={};this.auditEvidence=null}
-      this.selectedTaskId=projectId;this.auditGraphId=graphId;this.events=events.filter(e=>this.showRuntimeContext||!['session.context','system.prompt'].includes(e.kind));this.runs=runs;this.reindexEvents();
+      if(changed){this.runtimeScope=scope;this.runtimePage=0;this.selectedRun='all';this.selectedProvider='all';this._openEvents={};this.auditEvidence=null}
+      this.completeHistory=mode==='general';this.selectedTaskId=projectId;this.auditGraphId=graphId;this.events=events.filter(e=>this.completeHistory||this.showRuntimeContext||!['session.context','system.prompt'].includes(e.kind));this.runs=runs;this.reindexEvents();
       if(scroller&&follow&&(changed||tail!==this.runtimeTail||tailContent!==this.runtimeTailContent))this.$nextTick(()=>{scroller.scrollTop=scroller.scrollHeight});this.runtimeTail=tail;this.runtimeTailContent=tailContent;
     },
     runtimeRoles(){return [...new Set(this.events.map(e=>this.eventAgent(e)))].filter(Boolean)},

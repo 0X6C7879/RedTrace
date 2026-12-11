@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync, readdirSync} from 'node:fs'
 import {legionMission, reportWorkflowPrompt} from '../src/legion-missions.ts'
+import {executorRole, plannerRole} from '../../redtrace-dsh/src/roles.ts'
 import {domainTools} from '../../redtrace-dsh/src/tool-domains.ts'
 import {frontmatter} from '../src/capabilities.ts'
 
@@ -12,10 +13,10 @@ for (const role of ['general','soldier'] as const) test(`${role}: localized Benc
 })
 
 test('General-mode planning, pure Executors and report-only delivery stay distinct', () => {
-  const general = legionMission('general','general')
-  for (const rule of [/唯一 Planner/, /不执行任务/, /不另建 Planner\/编队/, /800 ms/, /15 秒本地 watchdog/, /不等 Worker\/不重放未知动作/, /legion_finish/, /原 Worker\/Session/, /不自动触发报告/]) assert.match(general, rule)
+  const general = legionMission(plannerRole('general'),'general')
+  for (const rule of [/唯一 Planner/, /不执行任务/, /不另建 Planner\/编队/, /800 ms/, /15 秒本地 watchdog/, /不等 Worker\/不重放未知动作/, /legion_plan\(\{action:"done"/, /原 Worker\/Session/, /不自动触发报告/]) assert.match(general, rule)
   for (const mode of ['benchmark','general'] as const) {
-    const executor = legionMission('soldier',mode,false)
+    const executor = legionMission(executorRole(mode),mode,false)
     for (const rule of [/Step Executor/, /taskPlanner.receiver/, /不用 legion_inspect \(action=roster\)/, /仅指定 Planner 维护 Todo\/验收/, /不委派\/全局调度/, /job_output\(wait:true\)/]) assert.match(executor, rule)
     assert.doesNotMatch(executor, /action=write|action=accept/)
   }

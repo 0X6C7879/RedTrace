@@ -54,6 +54,33 @@ test('Fact stores title/summary plus immutable external doc, file bytes and prod
   assert.equal(new ProjectEvidence(store, root).promoteFacts(project.id).factsReady, true)
 })
 
+test('submit_fact observation facet is optional, round-trips and surfaces at title level unstripped', async t => {
+  const { store, project, activate } = fixture(t)
+  const { call: callWithout } = activate(store.addStep(project.id, { description: 'probe identity A', sourceIds: ['origin'] }))
+  const plain: Fact = await callWithout('submit_fact', { title: 'No observation', description: 'Legacy-shaped submission still works', evidence: [{ description: 'n/a' }] })
+  assert.equal(plain.observation, undefined)
+
+  const { call } = activate(store.addStep(project.id, { description: 'probe identity B', sourceIds: ['origin'] }))
+  const fact: Fact = await call('submit_fact', { title: '403 for identity B', description: 'Endpoint denied identity B on all tested methods',
+    evidence: [{ description: 'n/a' }],
+    observation: { subject: '/admin', vector: 'identity-B', outcome: 'denied-for-identity', leavesUntested: ['identity-C', 'identity-D'] } })
+  assert.deepEqual(fact.observation, { subject: '/admin', vector: 'identity-B', outcome: 'denied-for-identity', leavesUntested: ['identity-C', 'identity-D'] })
+  const indexed = (await call('read_graph', {})).facts.find((f: any) => f.id === fact.id)
+  assert.deepEqual(indexed.observation, fact.observation)
+})
+
+test('submit_fact contract requires observation for scoped negative results, without changing its schema', async t => {
+  const { store, project, activate } = fixture(t)
+  const { tools } = activate(store.addStep(project.id, { description: 'probe', sourceIds: ['origin'] }))
+  const submitFact = tools.find(t => t.name === 'submit_fact')!
+  assert.match(submitFact.description, /必须填 observation/)
+  assert.match(submitFact.description, /denied-for-identity/)
+  assert.match(submitFact.description, /leavesUntested/)
+  const schema = submitFact.parameters as { properties: Record<string, { type: string }>; required?: string[] }
+  assert.equal(schema.properties.observation.type, 'object') // schema stays optional/unchanged; this is a prompt-only requirement
+  assert.ok(!schema.required?.includes('observation'))
+})
+
 test('Fact promotes native HTTP evidence IDs and Run-local tool spills without losing Graph isolation', async t => {
   const { root, store, project, config } = fixture(t)
   const step=store.addStep(project.id,{description:'retain HTTP output',sourceIds:['origin']}),run=store.claim(project.id,'execute',worker,step.id)
@@ -98,7 +125,7 @@ test('explicit General report request uses a Worker workflow, saves/updates an A
   const a = store.addFact(id, 'Local fixture returned literal proof', { title: 'Fixture proof', evidence: [{ description: 'fixture stdout, not live vulnerability proof' }] })
   const finding = store.addFinding(id, { title: 'Fixture vulnerability', description: 'Verified deterministic fixture only', type: 'fixture', severity: 'low', assetIds: ['fixture-target'], factIds: [a.id] })
   const step = store.requestFindingReport(id, finding.id)
-  assert.equal(step.role, 'soldier'); assert.equal(step.reportFindingId,finding.id); assert.deepEqual(step.sourceIds, [finding.id])
+  assert.equal(step.role, 'worker'); assert.equal(step.reportFindingId,finding.id); assert.deepEqual(step.sourceIds, [finding.id])
   assert.equal(store.requestFindingReport(id, finding.id).id, step.id)
   // Reporting is post-verification work: Goal acceptance must not cancel its pending Session.
   store.updateGoal(id, 'goal', { status: 'achieved', evidenceIds: [finding.id] })

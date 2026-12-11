@@ -22,11 +22,11 @@ function fixture(t: any) {
 
 test('shipped DSH host executes Planner/Worker identities, HELP reply, shared FGS acceptance and native Planner resume', { timeout: 90000 }, async () => {
   const result = await exec(process.execPath, [new URL('./legion-runtime.fixture.mjs', import.meta.url).pathname], { maxBuffer: 2 * 1024 * 1024 })
-  assert.match(result.stdout, /MCP_CONFIG_WATCH=true/);assert.match(result.stdout, /commander_acceptance=true/); assert.match(result.stdout, /help_reply_admitted=true/); assert.match(result.stdout, /commander_native_resume=true/)
+  assert.match(result.stdout, /MCP_CONFIG_WATCH=true/);assert.match(result.stdout, /planner_acceptance=true/); assert.match(result.stdout, /main_has_no_plan_tools=true/); assert.match(result.stdout, /planner_dispatches_worker=true/); assert.match(result.stdout, /help_reply_admitted=true/); assert.match(result.stdout, /commander_native_resume=true/)
 })
 
 test('General Worker has no delegation or plan tools and messages never become Facts', async t => {
-  const {store,legion,project}=fixture(t),step=spawnTask(legion,project.id,{role:'soldier',taskKey:'a',description:'work',sourceIds:['origin']}),run=store.claim(project.id,'execute',worker,step.id)
+  const {store,legion,project}=fixture(t),step=spawnTask(legion,project.id,{role:'worker',taskKey:'a',description:'work',sourceIds:['origin']}),run=store.claim(project.id,'execute',worker,step.id)
   const tools=legionTools(store,run.id,project.id,null,()=>{})
   assert(!tools.some(t=>['legion_spawn','legion_step','TodoWrite','legion_todos','legion_accept'].includes(t.name)))
   const count=store.nodeCount(project.id,'fact')

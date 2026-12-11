@@ -87,6 +87,7 @@ export class Configuration {
     let raw: RawConfig
     try { raw = parse(content.toString('utf8')) } catch { throw new HttpError(503, 'Invalid configuration YAML') }
     if (!raw || !Array.isArray(raw.workers)) throw new HttpError(503, 'Configuration workers must be an array')
+    const version = typeof raw.role_version === 'number' ? raw.role_version : 0
     if (raw.role_version !== 2 && raw.role_version !== 3 && raw.role_version !== 4) {
       const mapped = Object.fromEntries(['commander','general','soldier'].map(r=>[r,LEGACY_GENERAL_ROLES[r]]))
       for (const worker of raw.workers) {
@@ -99,7 +100,7 @@ export class Configuration {
       }
       if (raw.tasks) for (const [old,role] of Object.entries(mapped)) if (!raw.tasks[role] && raw.tasks[old]) raw.tasks[role] = { ...raw.tasks[old] }
     }
-    if (raw.role_version !== 4) {
+    if (version < 4) {
       const roles = (values: string[]) => [...new Set(values.map(role => role === 'commander' ? role : LEGACY_GENERAL_ROLES[role] ?? role))] as NonNullable<Worker['roles']>
       for (const worker of raw.workers) if (worker.roles) worker.roles = roles(worker.roles)
       for (const setting of Object.values(raw.tool_settings ?? {})) {
@@ -112,6 +113,16 @@ export class Configuration {
         delete raw.tasks.planner; delete raw.tasks.worker; delete raw.tasks.operator; delete raw.tasks.leader
       }
       raw.role_version = 4
+    }
+    if (version < 5) {
+      const expand = (list?: string[]) => { if (!list) return list; const r = new Set(list); if (r.has('general')) { r.add('planner'); r.add('main') } if (r.has('soldier')) r.add('worker'); return [...r] as NonNullable<Worker['roles']> }
+      for (const worker of raw.workers) if (worker.roles) worker.roles = expand(worker.roles)
+      for (const setting of Object.values(raw.tool_settings ?? {})) {
+        if (setting.roles) setting.roles = expand(setting.roles)
+        for (const action of Object.values(setting.actions ?? {})) if (action.roles) action.roles = expand(action.roles)
+      }
+      if (raw.tasks) { raw.tasks.main ??= raw.tasks.general; raw.tasks.planner ??= raw.tasks.general; raw.tasks.worker ??= raw.tasks.soldier }
+      raw.role_version = 5
     }
     for(const [name,setting] of Object.entries(raw.tool_settings??{})) {
       const mapped=domainAction(name)
@@ -164,7 +175,7 @@ export class Configuration {
         priority: integer(w.priority ?? 0, 'priority', -2147483648), maxRunning: integer(w.max_running ?? 1, 'max_running', 1), backend: w.provider === 'mock' ? 'mock' as const : 'dsh' as const }
     })
     if (new Set(workers.map(w => w.name)).size !== workers.length) throw new HttpError(422, 'Worker names must be unique')
-    return { workers, providers, llmPolling, commanderInspection:{active:integer(raw.tasks?.commander?.inspection_interval??60,'inspection_interval',1),idle:integer(raw.tasks?.commander?.idle_inspection_interval??90,'idle_inspection_interval',1)}, taskLimits: Object.fromEntries(FIXED_ROLES.map(role=>[role,{timeout:integer(raw.tasks?.[role]?.timeout??(['commander','planner'].includes(role)?300:900),role+' timeout',1),concludeTimeout:integer(raw.tasks?.[role]?.conclude_timeout??30,role+' conclude timeout',1)}])), commonEnv: Object.fromEntries(Object.entries(raw.common_env ?? {}).map(([name, value]) => { if (!/^[A-Z][A-Z0-9_]*$/.test(name) || typeof value !== 'string') throw new HttpError(422, 'Invalid common environment'); return [name, resolve(value)!] })), maxProjectWorkers: integer(raw.runtime?.max_project_workers ?? 4, 'max_project_workers', 1), maxRunningProjects: integer(raw.runtime?.max_running_projects ?? 1, 'max_running_projects', 1),
+    return { workers, providers, llmPolling, commanderInspection:{active:integer(raw.tasks?.commander?.inspection_interval??60,'inspection_interval',1),idle:integer(raw.tasks?.commander?.idle_inspection_interval??90,'idle_inspection_interval',1)}, taskLimits: Object.fromEntries(FIXED_ROLES.map(role=>[role,{timeout:integer(raw.tasks?.[role]?.timeout??(['commander','planner','main'].includes(role)?300:900),role+' timeout',1),concludeTimeout:integer(raw.tasks?.[role]?.conclude_timeout??30,role+' conclude timeout',1)}])), commonEnv: Object.fromEntries(Object.entries(raw.common_env ?? {}).map(([name, value]) => { if (!/^[A-Z][A-Z0-9_]*$/.test(name) || typeof value !== 'string') throw new HttpError(422, 'Invalid common environment'); return [name, resolve(value)!] })), maxProjectWorkers: integer(raw.runtime?.max_project_workers ?? 4, 'max_project_workers', 1), maxRunningProjects: integer(raw.runtime?.max_running_projects ?? 1, 'max_running_projects', 1),
       maxBenchmarkTasks: raw.tasks?.commander?.max_benchmark_tasks === undefined ? null : integer(raw.tasks.commander.max_benchmark_tasks, 'max_benchmark_tasks', 1),
       maxSteps: raw.tasks?.commander?.max_intents === undefined ? null : integer(raw.tasks.commander.max_intents, 'max_intents', 1), decideTimeout: integer(raw.tasks?.commander?.timeout ?? 300, 'commander timeout', 1), executeTimeout: integer(raw.tasks?.soldier?.timeout ?? 900, 'execute timeout', 1), concludeTimeout: integer(raw.tasks?.soldier?.conclude_timeout ?? 30, 'conclude timeout', 1),
       bootstrapTimeout: integer(raw.tasks?.soldier?.timeout ?? 900, 'bootstrap timeout', 1), bootstrapConcludeTimeout: integer(raw.tasks?.soldier?.conclude_timeout ?? 30, 'bootstrap conclude timeout', 1), workspaceRoot: this.workspaceRoot }

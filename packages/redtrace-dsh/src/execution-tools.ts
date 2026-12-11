@@ -14,6 +14,10 @@ import type { CordisFiber, RuntimeTask, ScopedContext } from './types.js'
 import { load, mount } from './loader.js'
 import { TOOL_DOMAINS } from './tool-domains.js'
 import { TASK_PLUGINS } from './task-plugins.js'
+import { executorRole } from './roles.js'
+
+/** Both mode executor identities ('soldier' in benchmark, 'worker' in general) receive the heavy execution tools. */
+const EXECUTOR_TASKS: string[] = [executorRole('benchmark'), executorRole('general')]
 
 const VENDOR = 'vendor/deepseek-harness/packages'
 
@@ -142,7 +146,7 @@ export function toolsSectionText(toolsDir: string): string {
 export async function mountExecutionTools(scoped: ScopedContext, config: ExecutionToolsConfig): Promise<ScopedContext> {
   const { scopeOf } = config.onSchemas ? await load('vendor/deepseek-harness/packages/core/scope/lib/index.js') : { scopeOf: undefined }
   const definitions = () => (scoped as any).get('redtraceToolRegistry').catalog(scopeOf!(scoped))
-  if (config.task.type !== 'soldier') return scoped
+  if (!EXECUTOR_TASKS.includes(config.task.type)) return scoped
   const available = config.available ?? (() => false)
   const active = new Map<string, CordisFiber[]>()
   const jobs = available('redtrace-jobs')
@@ -223,7 +227,7 @@ export async function mountExecutionTools(scoped: ScopedContext, config: Executi
   const stacks: Array<[string, (use: Use) => Promise<unknown>]> = [
     ['redtrace-spill', use => use(scoped, 'packages/redtrace-dsh/lib/spill.js', { sessionRoot: config.sessionRoot })],
     ...TASK_PLUGINS.map(entry => [entry.id, (use: Use) => use(scoped, entry.modulePath, { cwd: config.cwd, toolEnabled: config.toolEnabled })] as [string, (use: Use) => Promise<unknown>]),
-    ...(config.task.type === 'soldier' ? ['webshell', 'c2'].map(family => [
+    ...(EXECUTOR_TASKS.includes(config.task.type) ? ['webshell', 'c2'].map(family => [
       `redtrace-${family}`, (use: Use) => use(scoped, `packages/redtrace-dsh/lib/${family}.js`, { toolEnabled: config.toolEnabled }),
     ] as [string, (use: Use) => Promise<unknown>]) : []),
     ['redtrace-web', async use => {

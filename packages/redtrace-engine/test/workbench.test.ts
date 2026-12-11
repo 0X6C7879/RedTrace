@@ -24,32 +24,34 @@ test('Worker labels restart within each FGS and omit a singleton role suffix',()
 import {ChatStore,chatTools} from '../src/chat.ts'
 import {serveEngine} from '../src/index.ts'
 import {Scheduler} from '../src/scheduler.ts'
-import type {EngineConfig,Step} from '../src/types.ts'
-const worker={name:'fixture',roles:['soldier','general','soldier'] as NonNullable<import('../src/types.ts').Worker['roles']>,backend:'mock' as const,provider:'mock',model:'fixture',enabled:true,maxRunning:4,priority:0}
+import type {EngineConfig,Step,Json} from '../src/types.ts'
+const worker={name:'fixture',roles:['soldier','general','worker'] as NonNullable<import('../src/types.ts').Worker['roles']>,backend:'mock' as const,provider:'mock',model:'fixture',enabled:true,maxRunning:4,priority:0}
 const specialist={name:'CodeAudit',responsibilities:'review the assigned endpoint',capabilities:['source audit'],scope:'local fixture endpoint only'}
-for(const mode of ['benchmark','general'] as const)test(mode+(mode==='benchmark'?' preserves custom Agents and STATE relay':' uses Soldier Steps and STATE relay'),async t=>{
+for(const mode of ['benchmark','general'] as const)test(mode+(mode==='benchmark'?' preserves custom Agents and STATE relay':' uses Worker Steps and STATE relay'),async t=>{
  const store=new Store(':memory:');t.after(()=>store.close());const p=store.createProject({mode,title:'fixture',origin:'authorized local fixture',goal:'verify'}).project,legion=new LegionStore(store,p.id)
  const graph=mode==='benchmark'?store.createGraph(p.id,{taskKey:'a',title:'a',origin:'local',goal:'verify'}):store.projectGraphs(p.id)[0]
- const mission={role:(mode==='benchmark'?'soldier':'soldier') as 'soldier'|'soldier',taskKey:'a',graphId:graph.id,description:'first independent angle',sourceIds:[graph.originId],...(mode==='benchmark'?{specialist}:{})},a=spawnTask(legion,p.id,mission),b=spawnTask(legion,p.id,{...mission,description:'second independent angle',specialist:undefined})
+ const mission={role:(mode==='benchmark'?'soldier':'worker') as 'soldier'|'worker',taskKey:'a',graphId:graph.id,description:'first independent angle',sourceIds:[graph.originId],...(mode==='benchmark'?{specialist}:{})},a=spawnTask(legion,p.id,mission),b=spawnTask(legion,p.id,{...mission,description:'second independent angle',specialist:undefined})
  assert.deepEqual(store.node<Step>(p.id,a.id,'step').specialist,mode==='benchmark'?specialist:undefined)
  assert.throws(()=>spawnTask(legion,p.id,mission),/different angle/)
  if(mode==='general')assert.throws(()=>legion.spawn(p.id,{...mission,specialist:undefined,role:'scout' as never}),/Scout is retired/)
  const r=store.claim(p.id,'execute',worker,a.id);store.addFact(p.id,'first run evidence',{runId:r.id,creator:worker.name});legion.requestHandoff(r.id,'confirmed source and failed angle');store.finishRun(r.id,'cancelled');legion.completeHandoff(p.id,a.id);const successor=store.claim(p.id,'execute',worker,a.id)
  store.addFact(p.id,'second run evidence',{runId:successor.id,creator:worker.name});assert.deepEqual(readWorkerInstances(store,p.id).workers.map(w=>w.facts),[1,1]);assert.equal(successor.predecessorRunId,r.id);assert.deepEqual(store.node<Step>(p.id,a.id,'step').specialist,mode==='benchmark'?specialist:undefined)
- const instances=readWorkerInstances(store,p.id).workers;assert.deepEqual(instances.map(w=>w.label),mode==='benchmark'?['CodeAudit1','CodeAudit2']:['Soldier1','Soldier2']);assert.equal(new Set(instances.map(w=>w.id)).size,2)
+ const instances=readWorkerInstances(store,p.id).workers;assert.deepEqual(instances.map(w=>w.label),mode==='benchmark'?['CodeAudit1','CodeAudit2']:['Worker1','Worker2']);assert.equal(new Set(instances.map(w=>w.id)).size,2)
  legion.park(p.id,'a','verified blocker','new evidence');assert.equal(store.node<Step>(p.id,b.id,'step').status,'parked')
 })
 
-test('Benchmark ownership transfers from Soldier planner to General without duplicating TodoList; General Commander alone plans',async t=>{
+test('Benchmark ownership transfers from Soldier planner to General without duplicating TodoList; general Planner alone plans',async t=>{
  const store=new Store(':memory:');t.after(()=>store.close());const p=store.createProject({mode:'benchmark',title:'fixture',origin:'local',goal:'verify'}).project,legion=new LegionStore(store,p.id),g=store.createGraph(p.id,{taskKey:'a',title:'a',origin:'local',goal:'verify'})
  const spawn=(role:'soldier'|'general',description:string)=>{const step=spawnTask(legion,p.id,{role,taskKey:'a',graphId:g.id,description,sourceIds:[g.originId]});const r=role==='general'?store.forGraph(p.id,g.id).claim(p.id,'plan',worker):store.claim(p.id,'execute',worker,step.id);return legionTools(store.forGraph(p.id,g.id),r.id,p.id,null,()=>{})}
  const first=spawn('soldier','first planner'),todo=first.find(t=>t.name==='TodoWrite')!;await todo.execute('write',{todos:[{content:'verified stage',status:'in_progress'}]})
  assert(!spawn('soldier','different angle').some(t=>t.name==='TodoWrite'))
  const general=spawn('general','complex multi-stage escalation');assert(general.some(t=>t.name==='TodoWrite'));await assert.rejects(todo.execute('stale',{todos:[]}),/ownership transferred/)
  assert.equal(legion.planningTodos(p.id).list(g.id).length,1)
- const q=store.createProject({mode:'general',title:'general',origin:'local',goal:'verify'}).project,l=new LegionStore(store,q.id);l.claimCommand()
- assert(legionTools(store,'commander',q.id,null,()=>{},undefined,l.planningTodos(q.id)).some(t=>t.name==='TodoWrite'))
- const s=l.spawn(q.id,{role:'soldier',taskKey:'a',description:'execute only',sourceIds:['origin']}),r=store.claim(q.id,'execute',worker,s.id)
+ const q=store.createProject({mode:'general',title:'general',origin:'local',goal:'verify'}).project,qg=store.projectGraphs(q.id)[0],l=new LegionStore(store,q.id)
+ assert(!legionTools(store,'commander',q.id,null,()=>{}).some(t=>t.name==='TodoWrite'))
+ const qplan=store.forGraph(q.id,qg.id).claim(q.id,'plan',worker)
+ assert(legionTools(store,qplan.id,q.id,null,()=>{}).some(t=>t.name==='TodoWrite'))
+ const s=l.spawn(q.id,{role:'worker',taskKey:'a',description:'execute only',sourceIds:['origin']}),r=store.claim(q.id,'execute',worker,s.id)
  assert(!legionTools(store,r.id,q.id,null,()=>{}).some(t=>['TodoWrite','legion_goal','legion_accept'].includes(t.name)))
 })
 
@@ -80,6 +82,128 @@ test('real API conversation scopes, stable instance labels, paging, human sender
  }finally{await engine.close();const reopened=new Store(dir+'/.redtrace/engine.db');assert.equal(new ChatStore(reopened).list().length,2);reopened.close();rmSync(dir,{recursive:true,force:true})}
 })
 
+test('Planner conversation reads all planning Runs with scoped messages, history paging and incremental events', async t => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'planner-conversation-'))
+  const engine = await serveEngine({ root, port: 0, autoStart: false })
+  t.after(async () => { await engine.close(); rmSync(root, { recursive: true, force: true }) })
+  const store = engine.store, legion = engine.legion
+  const project = store.createProject({ mode: 'general', title: 'Planning history', origin: 'local fixture', goal: 'verify' }).project
+  const graph = store.projectGraphs(project.id)[0], scoped = store.forGraph(project.id, graph.id)
+  const first = scoped.claim(project.id, 'plan', worker)
+  store.runEvent(first.id, 'assistant.message', { content: 'previous Planner transcript' })
+  const previousMessage = legion.message(project.id, 'commander', first.id, 'MESSAGE', 'previous Planner instruction')
+  const previousReport = legion.message(project.id, first.id, 'commander', 'REPORT', 'previous Planner status')
+  store.finishRun(first.id, 'cancelled')
+  const planner = store.projectGraph(project.id, graph.id).planner!
+  planner.nextWorker = 'next-planner'; store.savePlanner(planner)
+  const current = scoped.claim(project.id, 'plan', { ...worker, name: 'next-planner' })
+  assert.notEqual(current.id, first.id)
+  store.runEvent(current.id, 'assistant.message', { content: 'current Planner transcript' })
+  const currentMessage = legion.message(project.id, 'commander', current.id, 'MESSAGE', 'current Planner instruction')
+  const step = store.addStep(project.id, { description: 'independent Worker', sourceIds: [graph.originId] })
+  const execution = store.claim(project.id, 'execute', worker, step.id)
+  store.runEvent(execution.id, 'assistant.message', { content: 'Worker transcript' })
+  const report = legion.message(project.id, execution.id, current.id, 'REPORT', 'evidence for Planner')
+  const workerMessage = legion.message(project.id, 'commander', execution.id, 'MESSAGE', 'Worker instruction')
+  legion.message(project.id, 'commander', 'commander', 'MESSAGE', 'Main-only instruction')
+  const unrelatedMessages = Array.from({ length: 501 }, (_, index) => ({
+    id: `legacy-worker-message-${index}`, projectId: project.id, sender: 'commander', receiver: execution.id,
+    type: 'MESSAGE', content: 'unrelated Worker instruction', status: 'admitted',
+    createdAt: new Date(Date.parse(workerMessage.createdAt) + index + 1).toISOString(),
+  }))
+  store.transaction(() => {
+    const insert = store.db.prepare('INSERT INTO legion_messages(id,project_id,sender,receiver,data,created_at) VALUES (?,?,?,?,?,?)')
+    for (const message of unrelatedMessages) insert.run(message.id, project.id, message.sender, message.receiver, JSON.stringify(message), message.createdAt)
+  })
+  store.finishRun(execution.id, 'failed', 'fixture completed')
+  for (let i = 0; i < 101; i++) store.saveRun({ ...store.run(execution.id), id: `worker-history-${i}` })
+  const foreign = store.createProject({ mode: 'general', title: 'Other project', origin: 'local fixture', goal: 'verify' }).project
+  const foreignRun = store.forGraph(foreign.id, store.projectGraphs(foreign.id)[0].id).claim(foreign.id, 'plan', worker)
+  store.runEvent(foreignRun.id, 'assistant.message', { content: 'foreign Planner transcript' })
+  legion.message(foreign.id, 'commander', foreignRun.id, 'MESSAGE', 'foreign Planner instruction')
+  const base = `http://127.0.0.1:${(engine.server.address() as { port: number }).port}/v2/projects/${project.id}`
+  const read = async (query: string) => {
+    const response = await fetch(base + '/conversation?' + query)
+    assert.equal(response.status, 200)
+    return response.json() as Promise<any>
+  }
+  const overview = await (await fetch(base + '/commander?summary=1')).json() as any
+  assert.equal(overview.workbench.workers.some((run: { id: string }) => run.id === first.id), false)
+  assert.equal(overview.workbench.workers.some((run: { id: string }) => run.id === execution.id), false)
+  const all = await read('activity=plan')
+  assert.deepEqual(all.events.map((event: any) => event.content), ['previous Planner transcript', 'current Planner transcript'])
+  assert(all.events.every((event: any) => event.task_type === 'planner'))
+  assert.deepEqual(all.messages.map((message: any) => message.id).sort(), [previousMessage.id, previousReport.id, currentMessage.id, report.id].sort())
+  const sender = (id: string) => {
+    const message = all.messages.find((message: any) => message.id === id)
+    return { role: message.senderRole, label: message.senderLabel }
+  }
+  assert.deepEqual(sender(previousReport.id), { role: 'planner', label: 'Planner1' })
+  assert.deepEqual(sender(report.id), { role: 'worker', label: 'Worker1' })
+  assert.deepEqual(sender(previousMessage.id), { role: 'main', label: '参谋长' })
+  const latest = await read('activity=plan&before=' + Number.MAX_SAFE_INTEGER + '&limit=1')
+  assert.deepEqual(latest.events.map((event: any) => event.run_id), [current.id])
+  assert.equal(latest.hasMore, true)
+  const older = await read('activity=plan&before=' + latest.before + '&limit=1')
+  assert.deepEqual(older.events.map((event: any) => event.run_id), [first.id])
+  assert.equal((await read('activity=plan&before=' + older.before)).hasMore, false)
+  store.runEvent(current.id, 'assistant.message', { content: 'new Planner result' })
+  const added = await read('activity=plan&after=' + latest.cursor)
+  assert.deepEqual(added.events.map((event: any) => event.content), ['new Planner result'])
+  assert.equal((await read('activity=plan&after=' + added.cursor)).events.length, 0)
+  const metadata = JSON.parse(String(store.db.prepare('SELECT data FROM audit_runs WHERE id=?').get(current.id)!.data))
+  const rawEvents: Record<string, Json>[] = [
+    { event_uid: 'planner-turn-end', kind: 'turn.completed', replyError: 'recorded turn outcome' },
+    { event_uid: 'planner-runtime-notice', kind: 'runtime.notice', data: { note: 'complete recorded notice', count: 2 } },
+  ]
+  store.audit(metadata, rawEvents)
+  const retained = await read('activity=plan&after=' + added.cursor)
+  assert.deepEqual(retained.events.map((event: any) => event.kind), ['turn.completed', 'runtime.notice'])
+  assert.equal(retained.events[0].replyError, 'recorded turn outcome')
+  assert.deepEqual(retained.events[1].data, rawEvents[1].data)
+  const workers = await read('activity=execute')
+  assert.deepEqual(workers.events.map((event: any) => event.content), ['Worker transcript'])
+  assert.deepEqual(workers.messages.map((message: any) => message.id).sort(), [report.id, workerMessage.id, ...unrelatedMessages.map(message => message.id)].sort())
+  assert.equal((await fetch(base + '/conversation?activity=unknown')).status, 422)
+  const benchmark = store.createProject({ mode: 'benchmark', title: 'Unchanged Benchmark projection', origin: 'local fixture', goal: 'verify' }).project
+  const benchmarkGraph = store.createGraph(benchmark.id, { taskKey: 'projection', title: 'Projection', origin: 'local fixture', goal: 'verify' })
+  store.addPlanner(benchmark.id, benchmarkGraph.id, { description: 'existing General planner', sourceIds: [benchmarkGraph.originId] })
+  const benchmarkRun = store.forGraph(benchmark.id, benchmarkGraph.id).claim(benchmark.id, 'plan', worker)
+  const benchmarkMessage = legion.message(benchmark.id, 'commander', benchmarkRun.id, 'MESSAGE', 'Benchmark instruction')
+  const benchmarkMetadata = JSON.parse(String(store.db.prepare('SELECT data FROM audit_runs WHERE id=?').get(benchmarkRun.id)!.data))
+  store.audit(benchmarkMetadata, [
+    ...rawEvents.map(event => ({ ...event, event_uid: 'benchmark-' + event.event_uid })),
+    { event_uid: 'benchmark-message', kind: 'assistant.message', content: 'existing Benchmark transcript' },
+  ])
+  const benchmarkResponse = await fetch(base.replace(project.id, benchmark.id) + '/conversation?activity=plan')
+  assert.equal(benchmarkResponse.status, 200)
+  const benchmarkPage = await benchmarkResponse.json() as any
+  assert.deepEqual(benchmarkPage.events.map((event: any) => event.kind), ['assistant.message'])
+  assert.equal(benchmarkPage.events[0].content, 'existing Benchmark transcript')
+  assert.deepEqual(benchmarkPage.messages, [benchmarkMessage])
+})
+
+test('empty Planner history leaves a usable incremental cursor for the first recorded event', async t => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'empty-planner-conversation-'))
+  const engine = await serveEngine({ root, port: 0, autoStart: false })
+  t.after(async () => { await engine.close(); rmSync(root, { recursive: true, force: true }) })
+  const store = engine.store, project = store.createProject({ mode: 'general', title: 'First planning cycle', origin: 'local fixture', goal: 'verify' }).project
+  const base = `http://127.0.0.1:${(engine.server.address() as { port: number }).port}/v2/projects/${project.id}/conversation?activity=plan`
+  const emptyResponse = await fetch(base + '&before=' + Number.MAX_SAFE_INTEGER)
+  assert.equal(emptyResponse.status, 200)
+  const empty = await emptyResponse.json() as any
+  assert.deepEqual(empty.events, [])
+  assert.equal(empty.cursor, 0)
+  assert.equal(empty.hasMore, false)
+  const run = store.forGraph(project.id, store.projectGraphs(project.id)[0].id).claim(project.id, 'plan', worker)
+  store.runEvent(run.id, 'assistant.message', { content: 'first Planner result' })
+  const response = await fetch(base + '&after=' + empty.cursor)
+  assert.equal(response.status, 200)
+  const page = await response.json() as any
+  assert.deepEqual(page.events.map((event: any) => event.content), ['first Planner result'])
+  assert(page.cursor > empty.cursor)
+})
+
 test('overview bounds recent workers and history keeps stable labels without checkpoint data', async t => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'workbench-history-'))
   const engine = await serveEngine({ root, port: 0, autoStart: false })
@@ -94,16 +218,16 @@ test('overview bounds recent workers and history keeps stable labels without che
   const base = `http://127.0.0.1:${(engine.server.address() as { port: number }).port}/v2/projects/${project.id}`
   const board = await (await fetch(base + '/commander?summary=1')).json() as any
   assert.equal(board.workbench.workers.length, 100)
-  assert.equal(board.workbench.workers[0].label, 'Soldier6')
+  assert.equal(board.workbench.workers[0].label, 'Worker6')
   assert.equal(board.workbench.workers[0].checkpoint, undefined)
   const older = await (await fetch(base + '/workbench/workers?before=' + board.workbench.workerNextBefore)).json() as any
-  assert.deepEqual(older.workers.map((item: { label: string }) => item.label), ['Soldier1', 'Soldier2', 'Soldier3', 'Soldier4', 'Soldier5'])
+  assert.deepEqual(older.workers.map((item: { label: string }) => item.label), ['Worker1', 'Worker2', 'Worker3', 'Worker4', 'Worker5'])
   assert.equal(older.nextBefore, null)
 })
 
 test('global DSH chats consume existing global and route capacity without serializing Workers',async t=>{
  const store=new Store(':memory:');t.after(()=>store.close());const p=store.createProject({mode:'general',title:'parallel',origin:'local',goal:'verify'}).project,legion=new LegionStore(store),chats=new ChatStore(store),chat=chats.create('occupied');chats.save({...chat,status:'running',workerName:worker.name})
- for(let i=0;i<3;i++)spawnTask(legion,p.id,{role:'soldier',taskKey:'angle-'+i,description:'work '+i,sourceIds:['origin']})
+ for(let i=0;i<3;i++)spawnTask(legion,p.id,{role:'worker',taskKey:'angle-'+i,description:'work '+i,sourceIds:['origin']})
  const config={workers:[{...worker,maxRunning:3}],providers:{},maxProjectWorkers:3,maxRunningProjects:1,maxSteps:null,workspaceRoot:'/tmp',executeTimeout:5,concludeTimeout:1} as EngineConfig
  let release!:()=>void;const wait=new Promise<void>(r=>release=r),scheduler=new Scheduler(store,config,async()=>wait)
  try{scheduler.start();await new Promise(r=>setImmediate(r));assert.equal(scheduler.activeRuns.length,2);chats.save({...chats.get(chat.id),status:'idle'});scheduler.wake();await new Promise(r=>setImmediate(r));assert.equal(scheduler.activeRuns.length,3)}finally{release();await scheduler.close()}

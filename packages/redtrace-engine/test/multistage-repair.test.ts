@@ -6,6 +6,7 @@ import type { ParkTrigger } from '../src/legion-store.ts'
 import { legionTools } from '../src/legion-tools.ts'
 import { launchContext } from '../src/runner.ts'
 import { legionMission } from '../src/legion-missions.ts'
+import { executorRole } from '../../redtrace-dsh/src/roles.ts'
 import type { Goal } from '../src/types.ts'
 
 const worker={name:'fixture',backend:'mock' as const}
@@ -84,12 +85,12 @@ test('General succeeded is a round boundary, not Goal acceptance; next Planner g
 })
 
 test('effective Native missions require discriminating experiments and preserve Soldier session boundaries',()=>{
-  for(const [role,mode] of [['general','benchmark'],['general','general'],['soldier','benchmark']] as const) {
+  for(const [role,mode] of [['general','benchmark'],['planner','general'],['soldier','benchmark']] as const) {
     const prompt=legionMission(role,mode)
     for(const rule of ['每个未完 Todo 先写','验收','首个缺失能力/权限/凭据/连接/目标状态','最便宜区分实验','传输失败/认证失败/执行不完整/目标否定/新证据/会话丢失','失败方法无新假设不得重做','超时/拒绝连接属传输失败，输出截断属执行不完整，均非目标否定'])assert(prompt.includes(rule),rule)
   }
   for(const mode of ['benchmark','general'] as const)for(const planning of [false,true]) {
-    const prompt=legionMission('soldier',mode,planning)
+    const prompt=legionMission(executorRole(mode),mode,planning)
     for(const rule of ['cwd/env/交互 stdin 用已有 terminal PTY','在线 Raw TCP channel 复用','WebShell/Direct SSH 默认一次性命令','PTY 不跨 Run','记录事实后重新连接','长时间非交互命令'])assert(prompt.includes(rule),rule)
   }
 })

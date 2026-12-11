@@ -22,32 +22,33 @@ test('legacy Worker/config migration preserves Benchmark and adds only mapped Ge
   try {
     mkdirSync(root+'/.redtrace');writeFileSync(root+'/.redtrace/redtrace.yaml',`workers:\n  - name: shared\n    provider: mock\n    roles: [commander, general, soldier]\n  - name: unqualified\n    provider: mock\n    roles: []\ntasks:\n  soldier: {timeout: 77, conclude_timeout: 9}\ntool_settings:\n  fixture: {enabled: true, workers: [shared]}\n`)
     const config=new Configuration(root),first=config.read()
-    assert.deepEqual(first.raw.workers[0].roles,MODE_ROLES.benchmark)
+    const expanded=['commander','general','soldier','planner','main','worker']
+    assert.deepEqual(first.raw.workers[0].roles,expanded)
     assert.deepEqual(first.raw.workers[1].roles,[])
-    assert.deepEqual(first.raw.tool_settings?.fixture.roles,worker.roles)
+    assert.deepEqual(first.raw.tool_settings?.fixture.roles,expanded)
     assert.equal(first.raw.tool_settings?.fixture.workers,undefined)
     assert.equal(config.resolve(first.raw).taskLimits?.soldier.timeout,77)
     config.commit(first.revision,()=>{})
-    assert.deepEqual(config.read().raw.workers[0].roles,worker.roles)
+    assert.deepEqual(config.read().raw.workers[0].roles,expanded)
     config.commit(config.read().revision,raw=>{raw.workers[0].roles=['commander','soldier']})
     assert.deepEqual(config.resolvedSnapshot().config.workers[0].roles,['commander','soldier'],'explicit new qualifications do not cross-expand')
   } finally {rmSync(root,{recursive:true,force:true})}
 })
 
-test('General is sole Planner; Soldier and custom Executor inherit execution identity without planning tools',async()=>{
+test('Planner is sole planner; Worker and custom Executor inherit execution identity without planning tools',async()=>{
  const store=new Store(':memory:');try{
- const p=store.createProject({mode:'general',title:'roles',origin:'local',goal:'verify'}).project,l=new LegionStore(store,p.id)
- assert.deepEqual(MODE_ROLES.general,['general','soldier']);assert.equal(store.nodeCount(p.id,'step'),0)
- for(const role of ['general','worker','planner','commander','scout','leader','operator'])assert.throws(()=>store.addStep(p.id,{role:role as any,taskKey:role,description:role,sourceIds:['origin']}),/Invalid general role/)
- l.claimCommand();const tools=legionTools(store,'commander',p.id,null,()=>{},undefined,l.planningTodos(p.id))
+ const p=store.createProject({mode:'general',title:'roles',origin:'local',goal:'verify'}).project,g=store.projectGraphs(p.id)[0]
+ assert.deepEqual(MODE_ROLES.general,['main','planner','worker']);assert.equal(store.nodeCount(p.id,'step'),0)
+ for(const role of ['general','main','planner','commander','scout','leader','operator'])assert.throws(()=>store.addStep(p.id,{role:role as any,taskKey:role,description:role,sourceIds:['origin']}),/Invalid general role/)
+ const plan=store.forGraph(p.id,g.id).claim(p.id,'plan',worker);const tools=legionTools(store,plan.id,p.id,null,()=>{})
  assert(tools.some(t=>t.name==='TodoWrite'));assert(tools.some(t=>t.name==='legion_experience_search'));assert(tools.some(t=>t.name==='legion_experience_capture'))
  const create=tools.find(t=>t.name==='legion_step')!,specialist={name:'CodeAudit',responsibilities:'audit',capabilities:['local code'],scope:'local'}
  for(const custom of [false,true]){
- const step=(await create.execute('create',{projectId:p.id,description:custom?'custom audit':'local work',sourceIds:['origin'],...(custom?{specialist}:{})})).details as Step
- assert.equal(step.role,'soldier');assert.deepEqual(step.specialist,custom?specialist:undefined)
+ const step=(await create.execute('create',{description:custom?'custom audit':'local work',sourceIds:['origin'],...(custom?{specialist}:{})})).details as Step
+ assert.equal(step.role,'worker');assert.deepEqual(step.specialist,custom?specialist:undefined)
  const run=store.claim(p.id,'execute',worker,step.id),names=legionTools(store,run.id,p.id,null,()=>{}).map(t=>t.name)
  for(const name of ['TodoWrite','legion_todos','legion_goal','legion_accept','legion_spawn','legion_step','legion_roster','legion_experience_search','legion_experience_capture'])assert(!names.includes(name),name)
- assert.match(legionMission('general','general'),/不执行任务/);assert.match(legionMission('soldier','general',false),/你是 SOLDIER/)
+ assert.match(legionMission('planner','general'),/不执行任务/);assert.match(legionMission('worker','general',false),/你是 SOLDIER/)
  store.finishRun(run.id,'cancelled')
  }
  }finally{store.close()}
@@ -56,13 +57,13 @@ test('General is sole Planner; Soldier and custom Executor inherit execution ide
 test('one Worker schedules the correct identity concurrently across both Project modes', async()=>{
   const store=new Store(':memory:'),root=mkdtempSync(path.join(os.tmpdir(),'role-schedule-'))
   let release!:()=>void;const pending=new Promise<void>(r=>release=r)
-  const config={workers:[{...worker,roles:['soldier'] as FixedRole[]}],maxProjectWorkers:2,maxRunningProjects:2,workspaceRoot:root,maxSteps:null} as EngineConfig
+  const config={workers:[{...worker,roles:['soldier','worker'] as FixedRole[]}],maxProjectWorkers:2,maxRunningProjects:2,workspaceRoot:root,maxSteps:null} as EngineConfig
   const scheduler=new Scheduler(store,config,async()=>pending)
   try {
     for(const mode of ['general','benchmark'] as const){const p=store.createProject({mode,title:mode,origin:'fixture',goal:'verify'}).project,g=mode==='benchmark'?store.createGraph(p.id,{taskKey:'one',title:'one',origin:'fixture',goal:'verify'}):store.projectGraphs(p.id)[0];store.forGraph(p.id,g.id).addStep(p.id,{role:executorRole(mode),taskKey:'one',description:'work',sourceIds:[g.originId]})}
     scheduler.start();for(let i=0;i<30&&scheduler.activeRuns.length<2;i++)await new Promise(r=>setImmediate(r))
     assert.equal(scheduler.activeRuns.length,2);assert(scheduler.activeRuns.every(r=>r.worker==='shared'))
-    assert.deepEqual(scheduler.activeRuns.map(r=>store.node<Step>(r.projectId,r.stepId!,'step').role).sort(),['soldier','soldier'])
+    assert.deepEqual(scheduler.activeRuns.map(r=>store.node<Step>(r.projectId,r.stepId!,'step').role).sort(),['soldier','worker'])
   } finally {release();await scheduler.close();store.close();rmSync(root,{recursive:true,force:true})}
 })
 
@@ -122,7 +123,7 @@ test('conversation model catalogs honor Project mode without copying Workers or 
  try{
   engine.configuration.commit(engine.configuration.read().revision,raw=>{
    raw.providers={fixture:{api:'openai-completions',base_url:'http://127.0.0.1:1/v1',models:[{id:'model',context_window:10000,max_tokens:1000},{id:'unassigned',context_window:10000,max_tokens:1000}]}}
-   raw.workers=[{name:'benchmark-only',provider:'fixture',model:'model',roles:['commander']},{name:'general-only',provider:'fixture',model:'model',roles:['general']}]
+   raw.workers=[{name:'benchmark-only',provider:'fixture',model:'model',roles:['commander']},{name:'general-only',provider:'fixture',model:'model',roles:['main']}]
   })
   const base='http://127.0.0.1:'+(engine.server.address() as {port:number}).port
   for(const [mode,name] of [['benchmark','benchmark-only'],['general','general-only']]){

@@ -21,6 +21,70 @@ test('conversation and graph timelines share audit pairing, skill, shell, MCP an
  a.setRuntimeEvents(events,[{id:'r',role:'reporter',label:'Reporter1'}],'g');assert(!a.eventVisible(events[0]));assert(a.isCommand(events[1]));assert.equal(a.eventCommand(events[1]),'printf proof');assert(a.isSkill(events[2]));assert(a.isTool(events[3]));assert(a.isThinking(events[4]));assert(a.isSystemPrompt(events[5]));a.selectedRun='other';assert.equal(a.visibleEvents().length,0);a.setRuntimeEvents(events,[],'new');assert.equal(a.selectedRun,'all')
  assert.equal((html.match(/id="runtime-log-events"/g)||[]).length,1);assert(!html.includes('aria-label="项目运行态势"'));assert(!html.includes('aria-label="结构化事件记录"'));assert(html.includes("{id:'findings',title:'发现'}"));assert(html.includes('wb-reasoning-slider'))
 })
+test('General runtime shows every context, thought and paired tool record beyond the normal page size',()=>{
+ const c=ui(),a=c.runtimeLog(),events=[
+  {id:1,kind:'system.prompt',content:'full system prompt'},
+  {id:2,kind:'session.context',content:'full native context'},
+  {id:3,kind:'user.message',content:'user request'},
+  {id:4,kind:'assistant.message',content:'assistant reply'},
+  {id:5,kind:'thinking.message',content:'full reasoning'},
+  {id:6,kind:'tool.started',call_id:'read',title:'read_graph',arguments:{id:'fact'}},
+  {id:7,kind:'tool.completed',call_id:'read',title:'read_graph',content:'full result'},
+  ...Array.from({length:160},(_,index)=>({id:index+8,kind:'assistant.message',content:'history '+index})),
+ ].map(event=>({...event,event_uid:'event-'+event.id,run_id:'planner-run',task_type:'planner'}))
+ a.setRuntimeEvents(events,[{id:'planner-run',role:'planner',label:'Planner',status:'succeeded'},{id:'other-run',role:'planner',label:'Planner2',status:'succeeded'}],'general-history','p','g','general')
+ assert.equal(a.visibleEvents().length,events.length);assert.deepEqual(Array.from(a.visibleEvents(),(event:any)=>event.id),events.map(event=>event.id))
+ for(const event of events.slice(0,7))assert(a.eventVisible(event),event.kind)
+ assert.equal(a.eventStatus(events[5]),'已开始 · 结果已记录');assert.equal(a.eventStatus(events[6]),'已完成');assert.equal(a.eventStatus({...events[5],call_id:'unmatched'}),'未记录完成结果');assert.equal(a.eventStatus({...events[5],run_id:'other-run'}),'未记录完成结果')
+ assert.equal(a.isEventOpen(events[4]),false);a.toggleEvent(events[4]);assert.equal(a.isEventOpen(events[4]),true);a.toggleEvent(events[4]);assert.equal(a.isEventOpen(events[4]),false)
+})
+test('General event drawers start closed and keep their chosen state across new messages and refreshed records',()=>{
+ const a=ui().runtimeLog(),events=[
+  {id:1,event_uid:'context',kind:'system.prompt',content:'system prompt'},
+  {id:2,event_uid:'thinking',kind:'thinking.message',content:'reasoning'},
+  {id:3,event_uid:'start',kind:'tool.started',call_id:'read',title:'read_graph',arguments:{id:'fact'}},
+  {id:4,event_uid:'complete',kind:'tool.completed',call_id:'read',title:'read_graph',content:'result'},
+ ].map(event=>({...event,run_id:'planner',task_type:'planner'}))
+ a.setRuntimeEvents(events,[],'planner','p','g','general');for(const event of events)assert.equal(a.isEventOpen(event),false)
+ for(const event of events.slice(0,3))a.toggleEvent(event)
+ const refreshed=events.map(event=>({...event,content:'updated '+(event.content||'tool')})),next={id:5,event_uid:'new-tool',kind:'tool.started',call_id:'next',title:'read_graph',run_id:'planner',task_type:'planner'}
+ a.setRuntimeEvents([...refreshed,next],[],'planner','p','g','general')
+ for(const event of refreshed.slice(0,3))assert.equal(a.isEventOpen(event),true,event.kind)
+ assert.equal(a.isEventOpen(refreshed[3]),false);assert.equal(a.isEventOpen(next),false)
+ a.toggleEvent(refreshed[0]);a.setRuntimeEvents([...refreshed.map(event=>({...event})),{id:6,event_uid:'new-message',kind:'assistant.message',content:'new reply'}],[],'planner','p','g','general')
+ assert.equal(a.isEventOpen(refreshed[0]),false);assert.equal(a.isEventOpen(refreshed[1]),true);assert.equal(a.isEventOpen(refreshed[2]),true)
+ a.setRuntimeEvents(refreshed,[],'other-planner','p','g','general');for(const event of refreshed)assert.equal(a.isEventOpen(event),false)
+})
+test('Benchmark and unspecified runtime modes retain context hiding, paired starts and paging',()=>{
+ const c=ui(),events=[
+  {id:1,kind:'system.prompt',content:'system prompt'},
+  {id:2,kind:'session.context',content:'native context'},
+  {id:3,kind:'tool.started',call_id:'read',title:'read_graph',arguments:{id:'fact'}},
+  {id:4,kind:'tool.completed',call_id:'read',title:'read_graph',content:'result'},
+  {id:5,kind:'thinking.message',content:'reasoning'},
+  ...Array.from({length:160},(_,index)=>({id:index+6,kind:'assistant.message',content:'history '+index})),
+ ].map(event=>({...event,event_uid:'event-'+event.id,run_id:'general-run',task_type:'general'}))
+ for(const mode of [undefined,'benchmark']){
+  const a=c.runtimeLog();a.setRuntimeEvents(events,[],'legacy-'+mode,'p','g',mode)
+  assert.equal(a.events.some((event:any)=>['system.prompt','session.context'].includes(event.kind)),false);assert.equal(a.eventVisible(events[2]),false);assert.equal(a.eventVisible(events[3]),true);assert.equal(a.isEventOpen(events[4]),false)
+  const latest=Array.from(a.visibleEvents(),(event:any)=>event.id);assert.equal(latest.length,150);assert.equal(latest.at(-1),events.at(-1)!.id)
+  a.runtimePage=1;assert.deepEqual(Array.from(a.visibleEvents(),(event:any)=>event.id),[4,5,...Array.from({length:10},(_,index)=>index+6)])
+  const file={event_uid:'file',kind:'file.changed'};assert.equal(a.isEventOpen(file,true),true);a.toggleEvent(file,true);assert.equal(a.isEventOpen(file,true),false)
+ }
+})
+test('General Chief retains complete native context and deduplicates persisted and live events',()=>{
+ const c=ui(),a={...c.window.redtraceWorkbench,conversationId:'chief',workbench:{project:{mode:'general'},chief:{id:'chief-p'}},chiefEvents:[
+  {event_uid:'system',kind:'system.prompt',content:'chief system prompt'},
+  {event_uid:'session',kind:'session.context',content:'chief session context'},
+  {event_uid:'native',kind:'user.message',source:{kind:'runtime-context'},content:'chief native input'},
+  {event_uid:'human',kind:'user.message',source:{kind:'user'},content:'human input'},
+  {event_uid:'reply',kind:'assistant.message',content:'persisted reply'},
+  {event_uid:'thought',kind:'thinking.message',content:'persisted reasoning'},
+ ],liveChatEvents:{'chief-p':[{event_uid:'reply',kind:'assistant.message',content:'duplicate live reply'},{event_uid:'live',kind:'thinking.message',content:'live reasoning'}]}}
+ const rows=a.conversationRows();assert.deepEqual(Array.from(rows,(event:any)=>event.content),['chief system prompt','chief session context','chief native input','human input','persisted reply','persisted reasoning','live reasoning']);assert(rows.every((event:any)=>event.task_type==='main'))
+ a.workbench.project.mode='benchmark';assert.deepEqual(Array.from(a.conversationRows(),(event:any)=>event.content),['human input','persisted reply','persisted reasoning','live reasoning'])
+ a.chatId='global';a.chatEvents=a.chiefEvents;assert.deepEqual(Array.from(a.globalChatRows(),(event:any)=>event.content),['human input','persisted reply','persisted reasoning'])
+})
 test('workspace roots use task names, isolate identical paths and remove deleted task rows and cache',async()=>{
  const c=ui();let projects=[{id:'proj_001',title:'First'},{id:'proj_002',title:'Second'}],calls:string[]=[]
  c.capabilityRequest=async(_method:string,url:string)=>{calls.push(url);if(url==='/audit/tasks?summary=names')return projects;return {entries:[{path:'same.txt',name:'same.txt',type:'file'}],nextOffset:null}}

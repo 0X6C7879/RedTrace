@@ -16,8 +16,8 @@ test('Soldier native documents work; editable DSH settings hot-load Schema and d
   await mountToolSettings(ctx,engine)
   const {createScope}=await load('vendor/deepseek-harness/packages/core/scope/lib/index.js'),{SessionId}=await load('vendor/deepseek-harness/packages/core/session/lib/index.js')
   let call=0
-  for(const [mode,role] of [['benchmark','soldier'],['general','soldier']] as const){
-   const p=engine.store.createProject({mode,title:role,origin:'local fixture',goal:'verify'}).project,graph=mode==='benchmark'?engine.store.createGraph(p.id,{taskKey:'fixture',title:'fixture',origin:'local',goal:'verify'}):engine.store.projectGraphs(p.id)[0],step=engine.store.forGraph(p.id,graph.id).addStep(p.id,{role:'soldier',taskKey:'fixture',description:'native I/O',sourceIds:[graph.originId]}),run=engine.store.claim(p.id,'execute',{name:'fixture',backend:'mock'},step.id),c={sessionId:run.id},cwd=path.join(root,p.id);mkdirSync(cwd)
+  for(const [mode,role] of [['benchmark','soldier'],['general','worker']] as const){
+   const p=engine.store.createProject({mode,title:role,origin:'local fixture',goal:'verify'}).project,graph=mode==='benchmark'?engine.store.createGraph(p.id,{taskKey:'fixture',title:'fixture',origin:'local',goal:'verify'}):engine.store.projectGraphs(p.id)[0],step=engine.store.forGraph(p.id,graph.id).addStep(p.id,{role,taskKey:'fixture',description:'native I/O',sourceIds:[graph.originId]}),run=engine.store.claim(p.id,'execute',{name:'fixture',backend:'mock'},step.id),c={sessionId:run.id},cwd=path.join(root,p.id);mkdirSync(cwd)
    const carrier=ctx.plugin({inject:['tools','systemPrompt'],apply(){}});await carrier.await()
    const agent:any={options:{},session:ctx.sessions.create(SessionId(c.sessionId),{meta:{cwd}}),model:{current:()=>({provider:'fixture',model:'fixture'})}},scope=createScope(carrier.ctx,agent);agent.ctx=scope.ctx
    await mountExecutionTools(scope.ctx,{task:{type:role,projectId:p.id,worker:'fixture'},cwd,sessionRoot:root,skillsDir:path.join(root,'skills'),available:(id:string)=>['redtrace-fs-search','redtrace-jobs'].includes(id)})

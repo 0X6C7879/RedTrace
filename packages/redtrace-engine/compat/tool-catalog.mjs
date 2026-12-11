@@ -1,5 +1,5 @@
 import {domainTools} from '../../redtrace-dsh/lib/tool-domains.js'
-import { MODE_ROLES, coordinatorRole } from '../../redtrace-dsh/lib/roles.js'
+import { MODE_ROLES, coordinatorRole, plannerRole, executorRole } from '../../redtrace-dsh/lib/roles.js'
 import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -49,13 +49,13 @@ export async function inspectToolCatalog(ctx, engine, manager, runtime) {
       add(legionTools(store, 'commander', project.id, config.maxSteps, () => {}, config, new CommanderTodos(store, project.id)), coordinatorRole(mode))
       for (const role of MODE_ROLES[mode].slice(1)) {
         const graph = mode === 'benchmark' ? store.createGraph(project.id, { taskKey: role, title: role, origin: 'Schema inspection', goal: 'Inspect definitions' }) : store.projectGraphs(project.id)[0]
-        const step = role==='general'?store.addPlanner(project.id,graph.id,{description:'Inspect definitions',sourceIds:[graph.originId]}):store.forGraph(project.id, graph.id).addStep(project.id, { role, taskKey: role, description: 'Inspect definitions', sourceIds: [graph.originId], goalId: graph.goalId })
+        const step = role===plannerRole(mode)?(mode==='benchmark'?store.addPlanner(project.id,graph.id,{description:'Inspect definitions',sourceIds:[graph.originId]}):null):store.forGraph(project.id, graph.id).addStep(project.id, { role, taskKey: role, description: 'Inspect definitions', sourceIds: [graph.originId], goalId: graph.goalId })
         const worker = { name: 'schema', backend: 'mock' }
-        const run = role==='general'?store.forGraph(project.id,graph.id).claim(project.id,'plan',worker):store.claim(project.id, 'execute', worker, step.id)
+        const run = role===plannerRole(mode)?store.forGraph(project.id,graph.id).claim(project.id,'plan',worker):store.claim(project.id, 'execute', worker, step.id)
         const context = { store, run, worker, config, signal: new AbortController().signal, featureAvailable: available }
         const graphSchemas = graphTools(context, () => {})
         add(graphSchemas, role, tool => efficiencyToolAvailable(context, tool.name))
-        if (role !== 'general') {
+        if (role !== plannerRole(mode)) {
           add(resourceTools(context, verbs), role)
           add(verbTools(context, verbs), role, tool => verbToolAvailable(verbs, tool.name))
         }
@@ -63,9 +63,9 @@ export async function inspectToolCatalog(ctx, engine, manager, runtime) {
       }
       if (mode==='general') {
         const graph=store.projectGraphs(project.id)[0]
-        const step=store.addStep(project.id,{role:'soldier',reportFindingId:'finding-schema',taskKey:'report',description:'Report workflow',sourceIds:[graph.originId],goalId:graph.goalId})
+        const step=store.addStep(project.id,{role:executorRole(mode),reportFindingId:'finding-schema',taskKey:'report',description:'Report workflow',sourceIds:[graph.originId],goalId:graph.goalId})
         const worker={name:'schema',backend:'mock'},run=store.claim(project.id,'execute',worker,step.id)
-        add(graphTools({store,run,worker,config,signal:new AbortController().signal},()=>{}),'soldier')
+        add(graphTools({store,run,worker,config,signal:new AbortController().signal},()=>{}),executorRole(mode))
         store.finishRun(run.id,'cancelled')
       }
       if (mode === 'general') add(chatTools(store.forProject(project.id), { id: 'schema', projectId: project.id }, new ChatStore(store)), undefined)

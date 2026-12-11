@@ -32,13 +32,14 @@ test('three Benchmark Graphs isolate nodes, references, Run, events and completi
  assert.throws(()=>s.createGraph(p.id,{taskKey:'A',title:'duplicate',origin:'o',goal:'g'}))
  }finally{s.close()}
 })
-test('General directly funds Soldier or General without Scout classification; scoped tools reject foreign Project',async()=>{
- const s=new Store(':memory:');try{const p=create(s,'General'),other=create(s,'other'),l=new LegionStore(s,p.id);l.claimCommand()
+test('General Planner funds a Worker directly without Scout classification; scoped store rejects foreign Project',async()=>{
+ const s=new Store(':memory:');try{const p=create(s,'General'),other=create(s,'other')
  assert.equal(s.projectGraphs(p.id).length,1);assert.throws(()=>s.createGraph(p.id,{taskKey:'x',title:'x',origin:'o',goal:'g'}))
- const tools=legionTools(s.forProject(p.id),'commander',p.id,null,()=>{}),spawn=tools.find(t=>t.name==='legion_step')!
- for(const role of ['soldier'])await spawn.execute('',{projectId:p.id,description:'direct',sourceIds:['origin']})
- assert.equal(s.graph(p.id).steps.length,1)
- await assert.rejects(()=>spawn.execute('',{projectId:other.id,taskKey:'x',role:'soldier',description:'cross',sourceIds:['origin']}))
+ const g=s.projectGraphs(p.id)[0],planRun=s.forGraph(p.id,g.id).claim(p.id,'plan',worker)
+ const tools=legionTools(s.forGraph(p.id,g.id),planRun.id,p.id,null,()=>{}),spawn=tools.find(t=>t.name==='legion_step')!
+ await spawn.execute('',{description:'direct',sourceIds:['origin']})
+ assert.equal(s.graph(p.id).steps.length,1);assert.equal(s.graph(p.id).steps[0].role,'worker')
+ assert.throws(()=>s.forProject(p.id).node(other.id,'origin'))
  }finally{s.close()}
 })
 

@@ -11,7 +11,7 @@ window.redtraceWorkbench = {
   changeComposerModel(target){this.reasoningSelections[this.composerChatId(target)]=''},
   resizeComposer(el){el.style.height='auto';el.style.height=Math.min(el.scrollHeight,160)+'px'},
   submitComposer(event){if(event.shiftKey||event.isComposing||event.keyCode===229)return;event.preventDefault();const form=event.target.form,submit=form.querySelector('button[type=submit]');if(submit&&!submit.disabled)form.requestSubmit()},
-  conversationRole(row){if(row.actor==='Commander'||row.actor==='Planner')return this.workbench?.project?.mode==='general'?'general':'commander';if(['参谋长','全局助手'].includes(row.actor))return 'chief';if(row.actor==='你')return 'user';const match=w=>w.id===row.run_id||w.label===row.actor;const worker=this.workbench?.workers.find(match)||(this.workerHistoryProject===this.legionProjectId?this.workerHistory.find(match):null);return worker?.role||(['commander','general','soldier'].includes(row.task_type)?row.task_type:'system')},
+  conversationRole(row){if(row.actor==='Planner')return 'planner';if(row.actor==='Commander')return 'commander';if(['参谋长','全局助手'].includes(row.actor))return 'chief';if(row.actor==='你')return 'user';const match=w=>w.id===row.run_id||w.label===row.actor;const worker=this.workbench?.workers.find(match)||(this.workerHistoryProject===this.legionProjectId?this.workerHistory.find(match):null);return worker?.role||(['commander','general','soldier','main','planner','worker','reporter'].includes(row.task_type)?row.task_type:'system')},
 
 
   graphLogEvents:[],graphLogHasMore:false,graphLogError:'',
@@ -29,7 +29,7 @@ window.redtraceWorkbench = {
   sendingWorkbench(){return !!this.chatSendingIds[this.composerChatId('workbench')]},
   canComposeWorkbench(){return this.conversationId==='chief'||this.conversationId==='commander'&&this.workbench?.project?.mode==='benchmark'},
   conversationUsage:null,conversationPlanner:null,
-  conversationTokenRows(){const usage=this.conversationId==='commander'?this.workbench?.usage:this.conversationUsage;const selected=this.conversationId==='commander'?[this.workbench?.project?.mode==='general'?'general':'commander']:['general','soldier','reporter','worker'];return selected.filter(role=>usage?.breakdown?.[role]?.total).map(role=>({role,...usage.breakdown[role]}))},
+  conversationTokenRows(){const pinned=this.conversationId==='commander'||this.conversationId==='chief';const usage=pinned?this.workbench?.usage:this.conversationUsage;const selected=this.conversationId==='chief'?['main']:this.conversationId==='commander'?[this.workbench?.project?.mode==='general'?'planner':'commander']:['general','soldier','reporter','worker'];return selected.filter(role=>usage?.breakdown?.[role]?.total).map(role=>({role,...usage.breakdown[role]}))},
   tokenDetail(row){return '输入 '+this.formatTokens(row.input)+' · 输出 '+this.formatTokens(row.output)+' · 缓存读取 '+this.formatTokens(row.cacheRead)+' · 缓存写入 '+this.formatTokens(row.cacheWrite)+'；Token 非费用'},
   taskGraphStatus(p,g,taskKey=g?.taskKey){
     const completed=p.platform?.[taskKey]?.is_completed;
@@ -69,7 +69,7 @@ window.redtraceWorkbench = {
   workbench:null,conversationId:'commander',conversationEvents:[],conversationMessages:[],conversationGraphEvents:[],conversationCursor:0,conversationBefore:null,conversationHasMore:false,conversationEventCursor:0,
   commanderLogSession:'',
   commanderError(){return this.workbench?.project?.status!=='stopped'&&this.legion?.campaign?.status==='stopped'?this.legion.campaign.error||'':''},
-  commanderSessions(){return [...new Set([...(this.legion?.campaign?.sessionHistory||[]),this.legion?.campaign?.previousSessionId,this.legion?.campaign?.sessionId].filter(Boolean))]},
+  commanderSessions(){return this.workbench?.project?.mode==='general'?[]:[...new Set([...(this.legion?.campaign?.sessionHistory||[]),this.legion?.campaign?.previousSessionId,this.legion?.campaign?.sessionId].filter(Boolean))]},
   async selectCommanderHistory(){this.commanderHistory=[];this.commanderOffset=0;this.commanderSession='';await this.loadConversation();},
   commanderOffset:0,commanderHistory:[],commanderSession:'',commanderHasMore:false,conversationLoading:false,conversationError:'',conversationQuery:'',workbenchCommand:'',workbenchSending:false,
   chats:[],chatId:'',chat:null,chatQuery:'',chatDrafts:{},chatEvents:[],chatOffset:0,chatHasMore:false,chatLoadSequence:0,chatLoading:false,chatSendingIds:{},chatStoppingIds:{},chatError:'',newChatTitle:'',
@@ -90,32 +90,35 @@ window.redtraceWorkbench = {
   },
   conversationChoices(){
     if(this.workbench?.project.mode!=='general')return this.workbench?.conversations||[];
-    return this.displayedWorkers().map(w=>({id:w.id,title:w.label,runId:w.id,graphId:w.graphId,running:w.status==='running',updatedAt:w.endedAt??w.startedAt}));
+    return this.displayedWorkers().filter(w=>w.activity!=='plan').map(w=>({id:w.id,title:w.label,runId:w.id,graphId:w.graphId,running:w.status==='running',updatedAt:w.endedAt??w.startedAt}));
   },
   workbenchConversations(){return this.conversationChoices().filter(c=>!this.conversationQuery||c.title.toLowerCase().includes(this.conversationQuery.toLowerCase())).sort((a,b)=>Number(b.running)-Number(a.running)||b.updatedAt.localeCompare(a.updatedAt)||a.id.localeCompare(b.id));},
   async selectConversation(id){this.conversationId=id;this.conversationUsage=null;this.conversationPlanner=null;this.conversationPlanningTodos=[];this.conversationEvents=[];this.conversationMessages=[];this.conversationGraphEvents=[];this.conversationCursor=0;this.conversationBefore=null;this.conversationEventCursor=0;this.conversationHasMore=false;this.conversationError='';localStorage.setItem('redtrace-conversation-'+this.legionProjectId,id);await this.loadConversation();},
   conversationTitle(){return this.conversationId==='chief'?'会话':this.conversationId==='commander'?(this.workbench?.project?.mode==='general'?'Planner':'Commander'):this.activeConversation()?.title||'Worker';},
+  isPlannerConversation(){return this.conversationId==='commander'&&this.workbench?.project?.mode==='general'},
   activeConversation(){return this.conversationChoices().find(c=>c.id===this.conversationId)},
-  conversationUrl(){const c=this.activeConversation();if(!c)return '';return '/v2/projects/'+encodeURIComponent(this.legionProjectId)+'/conversation?'+(c.runId?'runId='+encodeURIComponent(c.runId):'graphId='+encodeURIComponent(c.graphId));},
+  conversationUrl(){const base='/v2/projects/'+encodeURIComponent(this.legionProjectId)+'/conversation?';if(this.isPlannerConversation())return base+'activity=plan';const c=this.activeConversation();if(!c)return '';return base+(c.runId?'runId='+encodeURIComponent(c.runId):'graphId='+encodeURIComponent(c.graphId));},
   async loadConversation(older=false){
     this.syncComposerModel('workbench');if(this.conversationModels===null||this.conversationModelsMode!==(this.workbench?.project?.mode??null))void this.loadConversationModels('workbench');
-    const projectId=this.legionProjectId,id=this.conversationId,session=this.commanderLogSession;
-    const requestKey=JSON.stringify([projectId,id,id==='commander'?session:'']);
+    const projectId=this.legionProjectId,id=this.conversationId,session=this.commanderLogSession,general=this.workbench?.project?.mode==='general',native=id==='commander'&&!this.isPlannerConversation();
+    const requestKey=JSON.stringify([projectId,id,native?session:'']);
     if(this.conversationRequest?.key===requestKey)return;
     const nonce=(this.conversationRequestNonce||0)+1;
     this.conversationRequestNonce=nonce;
     this.conversationRequest={key:requestKey,nonce};
-    const current=()=>this.conversationRequest?.nonce===nonce&&projectId===this.legionProjectId&&id===this.conversationId&&(id!=='commander'||session===this.commanderLogSession);
+    const current=()=>this.conversationRequest?.nonce===nonce&&projectId===this.legionProjectId&&id===this.conversationId&&(!native||session===this.commanderLogSession);
     this.conversationLoading=true;
     try{
       if(this.workbench?.input?.id)await this.loadUploads(this.workbench.input.id);
       if(!current())return;
       if(id==='chief'){
         const chat=this.workbench?.chief;if(!chat)return;
-        const page=await this.api('GET','/v2/chats/'+chat.id+'/events?offset='+this.chiefOffset+'&limit=100');
-        if(!current())return;
-        this.chiefEvents.push(...page.events);if(!this.chatSendingIds[chat.id]&&!page.hasMore)delete this.liveChatEvents[chat.id];this.chiefOffset=page.nextOffset;this.chiefHasMore=page.hasMore;
-      }else if(id==='commander'){
+        do{
+          const page=await this.api('GET','/v2/chats/'+chat.id+'/events?offset='+this.chiefOffset+'&limit=100');
+          if(!current())return;
+          this.chiefEvents.push(...page.events);if(!this.chatSendingIds[chat.id]&&!page.hasMore)delete this.liveChatEvents[chat.id];this.chiefOffset=page.nextOffset;this.chiefHasMore=page.hasMore;
+        }while(general&&this.chiefHasMore);
+      }else if(native){
         const url='/v2/legion/session/events?projectId='+encodeURIComponent(projectId)+'&limit=100'+(session?'&sessionId='+encodeURIComponent(session):'');
         const offset=this.commanderOffset;
         let page=await this.api('GET',url+'&offset='+offset);
@@ -127,24 +130,33 @@ window.redtraceWorkbench = {
         this.commanderHistory.push(...page.events);this.commanderSession=page.sessionId;this.commanderOffset=page.nextOffset;this.commanderHasMore=page.hasMore;
       }else{
         const url=this.conversationUrl();if(!url)return;const initial=!this.conversationCursor;
-        const page=await this.api('GET',url+(older?'&before='+this.conversationBefore:initial?'&before='+Number.MAX_SAFE_INTEGER:'&after='+this.conversationCursor)+'&eventAfter='+this.conversationEventCursor);
-        if(!current())return;
-        this.conversationEvents=[...new Map([...this.conversationEvents,...page.events].map(e=>[e.event_uid||e.id,e])).values()];
-        if(!older)this.conversationCursor=Math.max(this.conversationCursor,page.cursor);
-        if(initial||older){this.conversationBefore=page.before;this.conversationHasMore=page.hasMore;}
-        this.conversationPlanningTodos=page.todos||[];this.conversationUsage=page.usage||null;this.conversationPlanner=page.taskPlanner||null;
-        this.conversationMessages=page.messages;this.conversationGraphEvents=[...new Map([...this.conversationGraphEvents,...page.graphEvents].map(e=>[e.id,e])).values()];this.conversationEventCursor=page.eventCursor;
+        const history=initial||older,events=[],graphEvents=[];
+        let cursor=older?this.conversationBefore:initial?Number.MAX_SAFE_INTEGER:this.conversationCursor,first=true,page;
+        let latest=this.conversationCursor,before=this.conversationBefore,hasMore=this.conversationHasMore,eventCursor=this.conversationEventCursor;
+        do{
+          page=await this.api('GET',url+(history?'&before=':'&after=')+cursor+'&eventAfter='+eventCursor);
+          if(!current())return;
+          events.push(...page.events);graphEvents.push(...page.graphEvents);
+          if(!older&&(!history||first))latest=Math.max(latest,page.cursor);
+          if(history){before=page.before;hasMore=page.hasMore;}
+          eventCursor=page.eventCursor;
+          cursor=history?page.before:page.cursor;first=false;
+        }while(general&&page.hasMore);
+        this.conversationEvents=[...new Map([...this.conversationEvents,...events].map(e=>[e.event_uid||e.id,e])).values()];
+        this.conversationGraphEvents=[...new Map([...this.conversationGraphEvents,...graphEvents].map(e=>[e.id,e])).values()];
+        this.conversationCursor=latest;this.conversationBefore=before;this.conversationHasMore=hasMore;this.conversationEventCursor=eventCursor;
+        this.conversationPlanningTodos=page.todos||[];this.conversationUsage=page.usage||null;this.conversationPlanner=page.taskPlanner||null;this.conversationMessages=page.messages;
       }this.conversationError='';
     }catch(e){if(current())this.conversationError=e.message;}
     finally{if(this.conversationRequest?.nonce===nonce){this.conversationRequest=null;this.conversationLoading=false;}}
   },
   workerLabel(runId){return this.workbench?.workers.find(w=>w.id===runId)?.label||(this.workerHistoryProject===this.legionProjectId?this.workerHistory.find(w=>w.id===runId)?.label:null)||runId||'Worker';},
   messageText(content){try{const m=JSON.parse(content);return m.content??content}catch{return content}},
-  conversationGraphId(){return this.activeConversation()?.graphId||''},
-  conversationWorkers(){const c=this.activeConversation();return c ? this.displayedWorkers().filter(w=>c.runId?w.id===c.runId:w.graphId===c.graphId) : []},
+  conversationGraphId(){return this.isPlannerConversation()?this.workbench?.graphs?.[0]?.id||'':this.activeConversation()?.graphId||''},
+  conversationWorkers(){if(this.isPlannerConversation())return this.displayedWorkers().filter(w=>w.activity==='plan');const c=this.activeConversation();return c ? this.displayedWorkers().filter(w=>c.runId?w.id===c.runId:w.graphId===c.graphId) : []},
   visibleChatEvents(events){return events.filter(e=>!['system.prompt','session.context'].includes(e.kind)&&!(e.kind==='user.message'&&e.source?.kind&&e.source.kind!=='user'))},
   liveChatEvents:{},chatReplyErrors:{},
-  chatRows(events,id){const live=this.liveChatEvents[id]||[],seen=new Set(events.map(e=>e.event_uid));return this.visibleChatEvents([...events,...live.filter(e=>!seen.has(e.event_uid))])},
+  chatRows(events,id,includeContext=false){const live=this.liveChatEvents[id]||[],seen=new Set(events.map(e=>e.event_uid)),rows=[...events,...live.filter(e=>!seen.has(e.event_uid))];return includeContext?rows:this.visibleChatEvents(rows)},
   async streamChat(id,payload,onAccepted){
     this.liveChatEvents[id]=[];
     const response=await fetch('/v2/chats/'+encodeURIComponent(id)+'/messages',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/x-ndjson'},body:JSON.stringify(payload)});
@@ -169,10 +181,10 @@ window.redtraceWorkbench = {
     return rows;
   },
   conversationRows(){
-    if(this.conversationId==='chief')return this.chatRows(this.chiefEvents,this.workbench?.chief?.id).map(e=>({...e,key:e.event_uid,actor:e.kind==='user.message'?'你':'助手',task_type:'commander'}));
-    if(this.conversationId==='commander')return [...this.commanderHistory.map(e=>({...e,key:e.event_uid,kind:e.kind==='user.message'?'session.context':e.kind,actor:this.workbench?.project?.mode==='general'?'Planner':'Commander',task_type:this.workbench?.project?.mode==='general'?'general':'commander'})),...(this.legion?.messages||[]).filter(m=>m.receiver==='commander'&&!this.workbench?.workers.some(w=>w.id===m.sender)).map(m=>({key:m.id,kind:'user.message',content:this.messageText(m.content),attachments:m.attachments,timestamp:m.createdAt,actor:m.sender==='global-assistant'?'全局助手':m.sender==='chief'?'助手':'你',task_type:'commander',status:m.status}))].sort((a,b)=>String(a.timestamp).localeCompare(String(b.timestamp)));
-    return [...this.conversationEvents.map(e=>({...e,kind:e.kind==='user.message'?'session.context':e.kind,key:'audit-'+(e.event_uid||e.id),actor:this.workerLabel(e.run_id),task_type:this.conversationRole(e)})),
-      ...this.conversationMessages.map(m=>({key:m.id,kind:m.type==='MESSAGE'?'user.message':'assistant.message',content:this.messageText(m.content),timestamp:m.createdAt,actor:m.sender==='commander'?(this.workbench?.project?.mode==='general'?'Planner':'Commander'):this.workerLabel(m.sender),task_type:m.sender==='commander'?(this.workbench?.project?.mode==='general'?'general':'commander'):this.conversationRole({run_id:m.sender}),status:m.status}))].sort((a,b)=>String(a.timestamp).localeCompare(String(b.timestamp))||String(a.key).localeCompare(String(b.key)));
+    if(this.conversationId==='chief'){const general=this.workbench?.project?.mode==='general';return this.chatRows(this.chiefEvents,this.workbench?.chief?.id,general).map(e=>({...e,key:e.event_uid,kind:general&&e.kind==='user.message'&&e.source?.kind&&e.source.kind!=='user'?'session.context':e.kind,actor:e.kind==='user.message'&&(!e.source?.kind||e.source.kind==='user')?'你':'助手',task_type:general?'main':'commander'}));}
+    if(this.conversationId==='commander'&&!this.isPlannerConversation())return [...this.commanderHistory.map(e=>({...e,key:e.event_uid,kind:e.kind==='user.message'?'session.context':e.kind,actor:'Commander',task_type:'commander'})),...(this.legion?.messages||[]).filter(m=>m.receiver==='commander'&&!this.workbench?.workers.some(w=>w.id===m.sender)).map(m=>({key:m.id,kind:'user.message',content:this.messageText(m.content),attachments:m.attachments,timestamp:m.createdAt,actor:m.sender==='global-assistant'?'全局助手':m.sender==='chief'?'助手':'你',task_type:'commander',status:m.status}))].sort((a,b)=>String(a.timestamp).localeCompare(String(b.timestamp)));
+    return [...this.conversationEvents.map(e=>({...e,kind:e.kind==='user.message'?'session.context':e.kind,key:'audit-'+(e.event_uid||e.id),actor:this.isPlannerConversation()?'Planner':this.workerLabel(e.run_id),task_type:this.conversationRole(e)})),
+      ...this.conversationMessages.map(m=>({key:m.id,kind:m.type==='MESSAGE'?'user.message':'assistant.message',content:this.messageText(m.content),timestamp:m.createdAt,actor:m.senderLabel||(m.sender==='commander'?(this.workbench?.project?.mode==='general'?'参谋长':'Commander'):this.workerLabel(m.sender)),task_type:m.senderRole||(m.sender==='commander'?(this.workbench?.project?.mode==='general'?'main':'commander'):this.conversationRole({run_id:m.sender})),status:m.status}))].sort((a,b)=>String(a.timestamp).localeCompare(String(b.timestamp))||String(a.key).localeCompare(String(b.key)));
   },
   async sendWorkbenchCommand(){const id=this.workbench?.input?.id,files=this.pendingFiles('workbench');if(!this.canComposeWorkbench()||!this.workbenchCommand.trim()&&!files.length||this.chatSendingIds[id]||this.uploadingIds[id])return;this.inputErrors[id]='';this.chatSendingIds[id]=true;const project=this.legionProjectId;try{const payload={content:this.workbenchCommand,worker:this.modelSelections[id]||null,reasoning:this.reasoningSelections[id]||null,attachmentIds:files.map(u=>u.id)};if(this.conversationId==='chief')await this.streamChat(id,payload);else await this.api('POST','/v2/legion/message',{...payload,projectId:project,receiver:'commander',type:'MESSAGE'});this.pendingUploads[id]=[];if(project===this.legionProjectId){this.workbenchCommand='';await this.loadLegion()}}catch(e){this.inputErrors[id]=e.message}finally{delete this.chatSendingIds[id];if(project===this.legionProjectId&&this.conversationId==='chief')await this.loadConversation()}},
   currentStage(){return this.workbench?.todos.find(t=>t.status==='in_progress')?.content||this.workbench?.todos.find(t=>t.status==='pending')?.content||'等待规划';},

@@ -1,5 +1,4 @@
 import { recoverableModelFailure, modelRecoveryDelay, recoveryWorker } from '../src/model-recovery.ts'
-import { generalPlanningContext } from '../src/runner.ts'
 import { domainTools } from '../../redtrace-dsh/lib/tool-domains.js'
 import { coordinatorRole } from '../../redtrace-dsh/lib/roles.js'
 import { platformToolEnabled } from './console.mjs'
@@ -7,7 +6,6 @@ import { platformToolEnabled } from './console.mjs'
 import { accumulateUsage, eventProjection } from '../../redtrace-dsh/lib/audit.js'
 import { chatSlots, conversationWorkers, conversationWorker, configuredConversationModels } from '../src/chat.ts'
 import { HttpError } from '../src/types.ts'
-import { STATE_EVENT_SQL } from '../src/store.ts'
 import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -166,7 +164,7 @@ export async function runCommander(ctx, engine, worker, signal, projectId) {
     const inbox=periodic?legion.messages(projectId,'commander').filter(m=>m.status==='pending'):[]
     const payload=periodic
       ? {patrol:true,...(freshActivation?{instruction:'仅首次恢复调度 STATE，再读 Board/未处理增量；丢弃旧攻击计划，保留归属/未完用户指令。',state:legion.commanderState(),...(campaign.stateScope==='scheduling'&&campaign.nativeCompactionSummary?{nativeSummary:campaign.nativeCompactionSummary}:{})}:{}),...(inbox.length?{messages:inbox}:{}),cursor:campaign.cursors[projectId]?.acknowledged??0}
-      : {...generalPlanningContext(store,projectId,resume),...(!resume&&campaign.nativeCompactionSummary?{nativeSummary:campaign.nativeCompactionSummary}:{})}
+      : {main:true,...(freshActivation?(!resume&&campaign.nativeCompactionSummary?{instruction:'接续已压缩 STATE 摘要继续；STATE 全文已归档，按需用 legion_inspect(action=board) 调取，不整段重注。',nativeSummary:campaign.nativeCompactionSummary}:{instruction:'仅首次恢复 STATE；读 Board/未处理增量，向用户转达进展、把用户指令写成 Hint 驱动 Planner，不自行规划/派发/读 Worker Trace。',state:legion.commanderState()}):{}),board:legion.boardSummary().lines,cursor:campaign.cursors[projectId]?.acknowledged??0}
     if(periodic){let state=legion.commanderState();try{const saved=JSON.parse(state);if(saved.source==='commander-checkpoint')state=saved.notes}catch{}checkpointCommanderPatrol(handle.agent,{instruction:'按当前 Board/未处理增量继续调度；旧巡检工具记录/战术 STATE 留审计，不重复注入。',state,instructions:legion.messages(projectId,'commander').filter(m=>['human','user','chief','global-assistant'].includes(m.sender)&&(m.eventId?m.eventId>(campaign.cursors[projectId]?.acknowledged??0):m.status!=='admitted')).map(m=>({id:m.id,content:m.content,attachments:m.attachments,createdAt:m.createdAt})),board:legion.boardSummary().lines,cursor:campaign.cursors[projectId]?.acknowledged??0},message,pendingCalls)}
     resident.refreshDomains()
     handle.agent.followup(message(JSON.stringify(payload),{redtraceLegionMessages:inbox.map(m=>m.id)},inbox.flatMap(m=>m.attachments??[])))
@@ -223,15 +221,12 @@ export function createCommanderController(ctx, engine, canRun=()=>true) {
   let planningLimits
   const needsQuestionRefill=projectId=>{const limit=engine.configuration.resolvedSnapshot().config.maxBenchmarkTasks;return limit!=null && new LegionStore(store,projectId).questionCapacity(limit).taskSlots>0}
   const release=async id=>{const resident=residents.get(id);residents.delete(id);await resident?.handle.dispose()}
-  const pending=projectId=>{
-    // Count only deliverable events (the STATE_EVENT_SQL filter used by graphDelta/readChanges);
-    // run.fingerprint and other audit bookkeeping a patrol emits into its own project are never
-    // delivered, so counting raw MAX(id) left every Commander perpetually pending and let any
-    // Project's wake re-patrol every other Project.
-    const acknowledged=legion.campaign(projectId).cursors[projectId]?.acknowledged??0
-    const more=store.db.prepare('SELECT 1 FROM events WHERE project_id=? AND id>? AND '+STATE_EVENT_SQL+' LIMIT 1').get(projectId,acknowledged)
-    return !!more||legion.messages(projectId,'commander').some(m=>m.status==='pending')
-  }
+  // General 'main' is a human-interface agent (ARTEX agent/mainagent.go), not an autonomous loop:
+  // it runs only when addressed by a pending message, never on FGS/graph progress. The scheduler's
+  // planner+worker loop consumes graph deltas and drives the task to completion on its own. This
+  // gate is General-only — Benchmark Commander never reaches it (pending() is behind !periodic at
+  // its single call site), so its clock patrol is unchanged.
+  const pending=projectId=>legion.messages(projectId,'commander').some(m=>m.status==='pending')
   // ARTEX coalesces graph/completion/finding bursts for 800 ms; Benchmark patrol stays on its clock.
   const debounce=projectId=>{
     clearTimeout(debounces.get(projectId))

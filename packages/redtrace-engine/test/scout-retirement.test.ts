@@ -38,9 +38,9 @@ tool_settings:
     mcp: [],
   }) })
   try {
-    assert.deepEqual(FIXED_ROLES, ['commander','general','soldier'])
+    assert.deepEqual(FIXED_ROLES, ['commander','general','soldier','main','planner','worker'])
     assert.throws(() => executionRole('benchmark', 'scout'), /Invalid benchmark role/)
-    assert.deepEqual(engine.configuration.snapshot().workers.map(w => w.roles), [['soldier']])
+    assert.deepEqual(engine.configuration.snapshot().workers.map(w => w.roles), [['soldier','worker']])
     const settings = engine.configuration.read().raw.tool_settings
     assert.deepEqual(settings?.fgs_publish.actions?.fact.roles, [], 'an explicit empty allowlist remains deny-all')
     assert(toolAllowed(settings, 'read', 'soldier'))

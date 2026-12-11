@@ -190,7 +190,7 @@ test('Scheduler Watchdog continues settled model recovery beyond three attempts 
 })
 
 
-test('native Commander patrol clock, per-Project concurrency, General events and 15-second bounded recovery', {timeout:90000},async()=>{
+test('native Commander patrol clock, per-Project concurrency and 15-second bounded recovery', {timeout:90000},async()=>{
   const {execFile}=await import('node:child_process'),{promisify}=await import('node:util')
   const result=await promisify(execFile)(process.execPath,[new URL('./benchmark-controller.fixture.mjs',import.meta.url).pathname],{maxBuffer:2*1024*1024})
   assert.match(result.stdout,/BENCHMARK_PATROL=true/);assert.match(result.stdout,/waiting_capacity_released=true/);assert.match(result.stdout,/native_recovery_continues=true/)

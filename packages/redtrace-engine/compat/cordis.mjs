@@ -215,7 +215,7 @@ export async function apply(ctx, options) {
     if (!['execute','plan'].includes(run.activity)) throw new Error('Independent Reason execution was removed')
     if (!shared) throw new Error('Cordis domain service is unavailable')
     const step = store.assignment(run)
-    const reporting = isReportStep(step), planning = step?.role === 'general'
+    const reporting = isReportStep(step), planning = step?.role === 'general' || step?.role === 'planner'
     const task = { usage: { inputTokens: run.inputTokens, outputTokens: run.outputTokens, cacheReadTokens: run.cacheReadTokens, cacheWriteTokens: run.cacheWriteTokens }, type: executionRole(store.project(run.projectId).mode,step?.role), projectId: run.projectId, intentId: run.stepId ?? undefined,
       worker: worker.name, sessionId: run.id, server: options.server, executionProfile: step?.executionProfile ?? 'direct' }
     if (!shared.presets.has(task.type)) throw new Error(`Cordis task preset ${task.type} is disabled`)
