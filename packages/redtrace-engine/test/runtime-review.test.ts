@@ -74,6 +74,24 @@ test('conversation token rows reflect selected task roles and cannot leak Comman
  const c=vm.createContext({window:{}});vm.runInContext(readFileSync(new URL('../../../static/workbench.js',import.meta.url),'utf8'),c)
  const app=c.window.redtraceWorkbench;app.workbench={project:{mode:'benchmark'},usage:{breakdown:{commander:{total:99,input:1,output:2,cacheRead:96,cacheWrite:0}}}};app.conversationId='commander';assert.equal(app.conversationTokenRows()[0].total,99)
  app.conversationId='A';app.conversationUsage={breakdown:{commander:{total:99},soldier:{total:5},general:{total:3}}};assert.deepEqual(Array.from(app.conversationTokenRows(),(r:any)=>r.role),['general','soldier'])
+ // General mode: the Planner conversation reports its own 'planner' bucket (not 'general'), and 'chief' reports the 'main' coordinator.
+ app.workbench={project:{mode:'general'},usage:{breakdown:{main:{total:46},planner:{total:14},worker:{total:13}}}}
+ // Each conversation's badge reports only its own role's usage: the Planner conversation shows 'planner', the chief shows 'main'.
+ app.conversationId='commander';assert.deepEqual(Array.from(app.conversationTokenRows(),(r:any)=>r.role),['planner'])
+ app.conversationId='chief';assert.deepEqual(Array.from(app.conversationTokenRows(),(r:any)=>r.role),['main'])
+})
+
+test('General Planner shows planning audit while Main ingress and Benchmark Commander keep their own histories',()=>{
+ const c=vm.createContext({window:{}});vm.runInContext(readFileSync(new URL('../../../static/workbench.js',import.meta.url),'utf8'),c)
+ const app=c.window.redtraceWorkbench;app.conversationId='commander';app.workbench={project:{mode:'general'},workers:[{id:'planner-run',activity:'plan',role:'planner',label:'Planner'}]}
+ app.conversationEvents=[{event_uid:'planner-audit',run_id:'planner-run',kind:'assistant.message',task_type:'planner',content:'planning',timestamp:'2026-01-01T00:00:00Z'}]
+ app.commanderHistory=[{event_uid:'main-session',kind:'assistant.message',content:'Main coordination',timestamp:'2026-01-01T00:00:00Z'}]
+ app.legion={messages:[{id:'m1',receiver:'commander',sender:'you',content:'go',createdAt:'2026-01-01T00:00:01Z'}]}
+ assert.deepEqual(Array.from(app.conversationRows(),(r:any)=>r.task_type),['planner']);assert.deepEqual(Array.from(app.conversationRows(),(r:any)=>r.content),['planning'])
+ app.conversationId='chief';app.workbench.chief={id:'chief-1'};app.chiefEvents=[{event_uid:'c1',kind:'assistant.message',content:'relayed',timestamp:'2026-01-01T00:00:00Z'}]
+ assert.deepEqual(Array.from(app.conversationRows(),(r:any)=>r.task_type),['main'])
+ app.conversationId='commander';app.workbench.project.mode='benchmark'
+ assert.deepEqual(Array.from(app.conversationRows(),(r:any)=>r.task_type),['commander','commander'])
 })
 
 test('native Commander patrol requests remain bounded while one Session retains complete raw tool audit',{timeout:40000},async()=>{

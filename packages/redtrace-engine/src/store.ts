@@ -1,5 +1,5 @@
 import { recoverableModelFailure, modelRecoveryDelay } from './model-recovery.ts'
-import { executorRole, isReportStep, LEGACY_GENERAL_ROLES } from '../../redtrace-dsh/src/roles.ts'
+import { executorRole, plannerRole, isReportStep, isGraphPlannerRole, LEGACY_GENERAL_ROLES } from '../../redtrace-dsh/src/roles.ts'
 import { TOOL_DOMAINS } from '../../redtrace-dsh/src/tool-domains.ts'
 import { parseExitStatus } from '../../../vendor/deepseek-harness/packages/shell/shell/src/render.ts'
 import { DatabaseSync } from 'node:sqlite'
@@ -226,10 +226,10 @@ export class Store {
   }
   private migrateGeneralRoles() {
     this.transaction(()=>{
-      for(const row of this.db.prepare("SELECT n.data FROM nodes n JOIN projects p ON p.id=n.project_id WHERE n.kind='step' AND (n.role='reporter' OR json_extract(p.data,'$.mode')='general' AND (n.role IN ('general','worker','leader','operator') OR n.role IS NULL))").all()) {
+      for(const row of this.db.prepare("SELECT n.data FROM nodes n JOIN projects p ON p.id=n.project_id WHERE n.kind='step' AND (n.role='reporter' OR json_extract(p.data,'$.mode')='general' AND (n.role IN ('general','soldier','leader','operator') OR n.role IS NULL))").all()) {
         const step=JSON.parse(String(row.data)) as Step
         if(step.role==='reporter') { step.reportFindingId=step.sourceIds[0]; if(this.project(step.projectId).mode==='benchmark'&&step.status==='pending'&&!step.attempts&&step.creator==='report_finding')step.status='cancelled' }
-        step.role='soldier'
+        step.role=executorRole(this.project(step.projectId).mode)
         delete step.parentStepId; this.saveNode(step)
         this.event(step.projectId,'legion.role_migrated',step,{reason:'General Planner / Soldier Executor; native history preserved'})
       }
@@ -520,7 +520,8 @@ export class Store {
         this.db.prepare('INSERT INTO project_graphs VALUES (?,?,?)').run(graph.id,id,JSON.stringify(graph))
       }
       this.saveNode({ id: 'origin', projectId: id, kind: 'fact', title: factTitle(origin), description: origin, creator: 'human', createdAt, stepId: null, evidence: [] })
-      if(p.mode==='general') this.saveNode({ id: 'goal', projectId: id, kind: 'goal', description: goal, creator: 'human', createdAt, parentId: null, status: 'open', evidenceIds: [] })
+      if(p.mode==='general') { this.saveNode({ id: 'goal', projectId: id, kind: 'goal', description: goal, creator: 'human', createdAt, parentId: null, status: 'open', evidenceIds: [] })
+        this.addPlanner(id, 'main-'+id, { description: goal, sourceIds: ['origin'] }) }
       this.event(id, 'project.created', null, {})
       for (const hint of input.hints ?? []) this.commanderInput(id,hint.content,hint.creator,p.mode==='general'?'main-'+id:undefined)
       return this.graph(id)
@@ -646,7 +647,7 @@ export class Store {
       const mode = this.project(id).mode
       if (input.role === 'scout') throw new HttpError(422, `Invalid ${mode} role`)
       if (mode === 'general' && input.parentStepId) throw new HttpError(422, 'General mode has no executor squads')
-      if (input.role !== undefined && input.role !== 'soldier') throw new HttpError(422, `Invalid ${mode} role`)
+      if (input.role !== undefined && input.role !== executorRole(mode)) throw new HttpError(422, `Invalid ${mode} role`)
       if (input.specialist) input = {...input,role:executorRole(mode)}
       if (input.role !== undefined || input.taskKey !== undefined || input.parentStepId !== undefined) requiredText(input.taskKey, 'taskKey')
       if (input.parentStepId) {
@@ -679,7 +680,7 @@ export class Store {
     }
     const graph = this.projectGraph(step.projectId, step.graphId!), goal = this.node<Goal>(step.projectId, graph.goalId, 'goal')
     if (!taskTodoPlanner(step, this) && goal.status === 'open') {
-      this.forGraph(step.projectId, graph.id).addStep(step.projectId, { role: 'soldier', taskKey: step.taskKey,
+      this.forGraph(step.projectId, graph.id).addStep(step.projectId, { role: executorRole(this.project(step.projectId).mode), taskKey: step.taskKey,
         description: 'Plan and maintain task TodoList: ' + goal.description, sourceIds: [graph.originId], goalId: graph.goalId, executionProfile: step.executionProfile })
     }
     new CommanderTodos(this, step.projectId).initialize(graph.id, goal.description)
@@ -810,7 +811,7 @@ export class Store {
     const hasMore = !!this.db.prepare('SELECT 1 FROM events WHERE project_id=? AND id>?'+this.graphFilter()+' AND '+STATE_EVENT_SQL+' LIMIT 1').get(projectId, cursor)
     return { events, nodes, cursor, hasMore, evidenceSeq, hintSeq }
   }
-  addFact(id: string, description: string, options: { title?: string; doc?: Evidence; runId?: string; stepId?: string; creator?: string; evidence?: Evidence[] } = {}): Fact {
+  addFact(id: string, description: string, options: { title?: string; doc?: Evidence; runId?: string; stepId?: string; creator?: string; evidence?: Evidence[]; observation?: import('./types.ts').Observation } = {}): Fact {
     return this.transaction(() => {
       this.active(id)
       description = requiredText(description, 'description')
@@ -825,7 +826,7 @@ export class Store {
       const evidence = options.evidence ?? []
       if (!Array.isArray(evidence) || evidence.some(e => !e || typeof e.description !== 'string' || !e.description.trim())) throw new HttpError(422, 'Invalid evidence')
       const fact: Fact = { id: this.next(id, 'fact', 'f'), projectId: id, kind: 'fact', title: options.title === undefined ? factTitle(description) : requiredText(options.title, 'title'), description, ...(options.doc ? { doc: options.doc } : {}),
-        stepId: step?.id ?? null, ...(options.runId?{producerRunId:options.runId}:{}),creator: options.creator ?? 'execute', evidence, createdAt: now() }
+        stepId: step?.id ?? null, ...(options.runId?{producerRunId:options.runId}:{}),creator: options.creator ?? 'execute', evidence, createdAt: now(), ...(options.observation ? { observation: options.observation } : {}) }
       this.saveNode(fact)
       if (step) { step.factIds.push(fact.id); this.saveNode(step) }
       this.event(id, 'fact.added', fact, fact); return fact
@@ -872,7 +873,7 @@ export class Store {
       }
       const existing = scoped.nodes<Step>(projectId, ['step']).find(s => isReportStep(s) && s.sourceIds.includes(findingId) && ['pending','running','paused'].includes(s.status))
       if (existing) return existing
-      return scoped.addStep(projectId, { role: 'soldier', reportFindingId: findingId, taskKey: producer?.taskKey ?? finding.id, goalId: producer?.goalId,
+      return scoped.addStep(projectId, { role: executorRole(this.project(projectId).mode), reportFindingId: findingId, taskKey: producer?.taskKey ?? finding.id, goalId: producer?.goalId,
         description: '为已确认漏洞撰写报告：'+finding.title, sourceIds: [finding.id], creator: 'report_finding' })
     })
   }
@@ -972,7 +973,7 @@ export class Store {
     if(this.graphScope && run.graphId!==this.graphScope) throw new HttpError(422,'Cross-Graph Run')
     this.db.prepare('INSERT INTO runs(id,project_id,step_id,activity,status,data,graph_id) VALUES (?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,data=excluded.data').run(run.id, run.projectId, run.stepId, run.activity, run.status, JSON.stringify(run),run.graphId??null)
     const step = run.stepId ? this.node<Step>(run.projectId, run.stepId, 'step') : undefined
-    this.audit({ id: run.id, project_id: run.projectId, intent_id: run.stepId, task_type: run.activity === 'plan' ? 'general' : step?.role ?? executorRole(this.project(run.projectId).mode), phase: run.activity,
+    this.audit({ id: run.id, project_id: run.projectId, intent_id: run.stepId, task_type: run.activity === 'plan' ? plannerRole(this.project(run.projectId).mode) : step?.role ?? executorRole(this.project(run.projectId).mode), phase: run.activity,
       graph_id:run.graphId??null, worker: run.worker, provider: run.provider ?? run.backend, engine: run.backend, model: run.model ?? null, execution_profile: step?.executionProfile ?? 'direct', session_id: run.id,
       workspace_kind: 'local', workspace_ref: '', workspace_root: run.workspaceRoot ?? '', status: run.status === 'succeeded' ? 'completed' : run.status,
       ...(run.reasoningEffort === undefined ? {} : { reasoningEffort: run.reasoningEffort }), ...(run.thinkingBudget === undefined ? {} : { thinkingBudget: run.thinkingBudget }),
@@ -1115,12 +1116,12 @@ export class Store {
   addPlanner(projectId: string, graphId: string, input: {description:string; executionProfile?:'direct'|'isolated'; priority?:number; sourceIds:string[]}): GraphPlanner {
     return this.transaction(() => {
       const graph = this.projectGraph(projectId, graphId)
-      if (this.writable(projectId).mode !== 'benchmark') throw new HttpError(422, 'General mode is planned by Project Commander')
+      this.writable(projectId)
       if (graph.planner) {
         if(graph.planner.status!=='cancelled'||this.runs(projectId).some(r=>r.activity==='plan'&&r.graphId===graphId&&['running','paused','unknown'].includes(r.status)))throw new HttpError(409,'General Planner already owns this task')
         graph.planner.status='pending';graph.planner.description=requiredText(input.description,'description');this.savePlanner(graph.planner);this.forGraph(projectId,graphId).event(projectId,'hint.added',null,{reason:'Planner reactivated'});return graph.planner
       }
-      const planner: GraphPlanner = {id:'planner-'+graphId, projectId, graphId, role:'general', taskKey:graph.taskKey!, description:requiredText(input.description,'description'), goalId:graph.goalId,
+      const planner: GraphPlanner = {id:'planner-'+graphId, projectId, graphId, role:plannerRole(this.project(projectId).mode), taskKey:graph.taskKey??graph.id, description:requiredText(input.description,'description'), goalId:graph.goalId,
         sourceIds:this.forGraph(projectId,graphId).evidenceIds(projectId,input.sourceIds,true), executionProfile:input.executionProfile??'direct', priority:input.priority??0, status:'pending', cursor:{delivered:0,acknowledged:0},createdAt:now()}
       this.savePlanner(planner)
       new CommanderTodos(this,projectId).initialize(graphId,this.node<Goal>(projectId,graph.goalId,'goal').description)
@@ -1167,7 +1168,7 @@ export class Store {
     const runs=this.forGraph(planner.projectId,planner.graphId).runs(planner.projectId,{activity:'plan',limit:1})
     if(runs.some(r=>['running','unknown'].includes(r.status)))return Infinity
     if(!runs.length||runs.some(r=>r.status==='paused'))return planner.retryAfter??0
-    const event=this.db.prepare("SELECT created_at FROM events WHERE project_id=? AND (graph_id=? OR graph_id IS NULL) AND id>? AND type IN ('fact.added','finding.added','hint.added','goal.updated','step.added','step.updated','step.revised','step.cancelled','step.handoff_ready','execute.succeeded','execute.failed','execute.cancelled','execute.unknown','legion.message','planning.capacity_changed','planner.stalled') ORDER BY id DESC LIMIT 1").get(planner.projectId,planner.graphId,planner.cursor.acknowledged)
+    const event=this.db.prepare("SELECT created_at FROM events WHERE project_id=? AND (graph_id=? OR graph_id IS NULL) AND id>? AND type IN ('fact.added','finding.added','hint.added','goal.added','goal.updated','step.added','step.updated','step.revised','step.cancelled','step.handoff_ready','execute.succeeded','execute.failed','execute.cancelled','execute.unknown','legion.message','planning.capacity_changed','planner.stalled') ORDER BY id DESC LIMIT 1").get(planner.projectId,planner.graphId,planner.cursor.acknowledged)
     if(runs.at(-1)?.status==='cancelled'&&planner.nextWorker)return planner.retryAfter??0
     if(runs.at(-1)?.status==='failed')return planner.retryAfter??0
     return event?Math.max(planner.retryAfter??0,Date.parse(String(event.created_at))+800):Infinity
@@ -1233,7 +1234,7 @@ export class Store {
       if(status==='cancelled'||cancelReason!==null){
         const assignment=this.assignment(run),goal=assignment?this.node<Goal>(run.projectId,assignment.goalId,'goal'):undefined
         const stoppedStep=run.stepId&&assignment?.status==='cancelled'?this.db.prepare("SELECT json_extract(data,'$.cancelReason') AS reason FROM events WHERE project_id=? AND node_id=? AND type='step.completed' ORDER BY id DESC LIMIT 1").get(run.projectId,run.stepId)?.reason:null
-        run.cancelReason=typeof stoppedStep==='string'?stoppedStep:assignment&&('handoffPending'in assignment&&assignment.handoffPending||assignment.role==='general'&&assignment.status==='parked')?'handoff':goal&&goal.status!=='open'?'goal_'+goal.status:cancelReason
+        run.cancelReason=typeof stoppedStep==='string'?stoppedStep:assignment&&('handoffPending'in assignment&&assignment.handoffPending||isGraphPlannerRole(assignment.role)&&assignment.status==='parked')?'handoff':goal&&goal.status!=='open'?'goal_'+goal.status:cancelReason
       }
       if (run.activity === 'plan') {
         const planner = this.assignment(run) as GraphPlanner

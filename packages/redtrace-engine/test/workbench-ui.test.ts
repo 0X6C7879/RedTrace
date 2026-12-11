@@ -15,6 +15,78 @@ test('incremental Worker history and older pages use independent cursors and nev
  a.api=async(_method:string,url:string)=>{urls.push(url);n++;return {events:[{id:n===1?2:1,event_uid:n===1?'two':'one',kind:'assistant.message'}],messages:[],graphEvents:[],eventCursor:0,cursor:n===1?2:1,before:n===1?2:1,hasMore:n===1}}
  await a.loadConversation();await a.loadConversation(true);assert.equal(a.conversationCursor,2);assert.equal(a.conversationBefore,1);assert.equal(a.conversationEvents.length,2);assert(urls[0].includes('before=9007199254740991'));assert(urls[1].includes('before=2'));await a.loadConversation();assert(urls[2].includes('after=2'));assert.equal(a.conversationEvents.length,2)
 })
+test('General Planner loads every planning Run with independent older and incremental audit cursors',async()=>{
+ const a=app();a.conversationId='commander';a.conversationModelsMode='general';a.workbench={project:{mode:'general'},workers:[{id:'plan-new',activity:'plan',role:'planner',label:'Planner2'},{id:'worker',activity:'execute',role:'worker',label:'Worker'}],conversations:[]}
+ a.workerHistoryProject='p';a.workerHistory=[{id:'plan-old',activity:'plan',role:'planner',label:'Planner1'}]
+ a.commanderHistory=[{event_uid:'main-session',kind:'assistant.message',content:'Main session output',timestamp:'0'}]
+ a.legion.messages=[{id:'main-inbox',receiver:'commander',sender:'chief',content:'Main inbox command',createdAt:'0'}]
+ const event=(id:number,run:string,content:string)=>({id,event_uid:'event-'+id,run_id:run,kind:'assistant.message',task_type:'planner',content,timestamp:String(id).padStart(2,'0')})
+ const requests:URL[]=[]
+ a.api=async(_method:string,url:string)=>{
+  const request=new URL(url,'http://fixture');requests.push(request)
+  assert.equal(request.pathname,'/v2/projects/p/conversation');assert.equal(request.searchParams.get('activity'),'plan')
+  const older=request.searchParams.get('before')==='20',initial=request.searchParams.get('before')===String(Number.MAX_SAFE_INTEGER)
+  return {events:[older?event(10,'plan-old','earlier planning'):initial?event(20,'plan-new','recent planning'):event(30,'plan-new','new evidence')],messages:[],graphEvents:[],cursor:older?10:initial?20:30,before:older?10:initial?20:30,hasMore:initial,eventCursor:0}
+ }
+ await a.loadConversation();assert.equal(a.conversationError,'');assert.equal(a.conversationCursor,20);assert.equal(a.conversationBefore,10);assert.equal(a.conversationHasMore,false)
+ await a.loadConversation();await a.loadConversation()
+ assert.equal(requests[1].searchParams.get('before'),'20');assert.equal(requests[2].searchParams.get('after'),'20');assert.equal(requests[3].searchParams.get('after'),'30')
+ assert.equal(a.conversationCursor,30);assert.equal(a.conversationBefore,10);assert.equal(a.conversationError,'')
+ const rows=a.conversationRows();assert.deepEqual(Array.from(rows,(row:any)=>row.content),['earlier planning','recent planning','new evidence']);assert.deepEqual(Array.from(new Set(rows.map((row:any)=>row.run_id))).sort(),['plan-new','plan-old']);assert(rows.every((row:any)=>row.task_type==='planner'))
+ assert.deepEqual(Array.from(a.conversationWorkers(),(run:any)=>run.id).sort(),['plan-new','plan-old']);assert.deepEqual(Array.from(a.commanderSessions()),[])
+ a.workbench.workers=[];a.workerHistory=[];a.conversationMessages=[{id:'old-planner-message',sender:'unlisted-planner',senderRole:'planner',senderLabel:'Planner1',type:'MESSAGE',content:'saved planning direction',createdAt:'40'},{id:'old-worker-message',sender:'unlisted-worker',senderRole:'worker',senderLabel:'Worker3',type:'REPORT',content:'saved worker report',createdAt:'41'}]
+ assert.deepEqual(Array.from(a.conversationRows().filter((row:any)=>row.key.startsWith('old-')),(row:any)=>[row.actor,row.task_type,row.content]),[['Planner1','planner','saved planning direction'],['Worker3','worker','saved worker report']])
+})
+test('General Chief and Worker automatically load complete history and incremental pages',async()=>{
+ for(const kind of ['chief','worker']){
+  const a=app();a.conversationId=kind;a.conversationModelsMode='general';a.workbench={project:{mode:'general'},chief:{id:'chief-p'},workers:[{id:'worker',activity:'execute',role:'worker',label:'Worker',graphId:'g'}],conversations:[]}
+  const requests:URL[]=[],event=(id:number)=>({id,event_uid:'event-'+id,run_id:'worker',kind:'assistant.message',content:'record '+id,timestamp:String(id).padStart(2,'0')})
+  a.api=async(_method:string,url:string)=>{
+   const request=new URL(url,'http://fixture');requests.push(request)
+   if(kind==='chief'){
+    assert.equal(request.pathname,'/v2/chats/chief-p/events');assert.equal(request.searchParams.get('limit'),'100')
+    const offset=Number(request.searchParams.get('offset'));return {events:[event(offset/10+10)],nextOffset:offset+100,hasMore:offset===0||offset===200}
+   }
+   assert.equal(request.pathname,'/v2/projects/p/conversation');assert.equal(request.searchParams.get('runId'),'worker')
+   const before=request.searchParams.get('before'),after=request.searchParams.get('after'),id=before===String(Number.MAX_SAFE_INTEGER)?20:before==='20'?10:after==='20'?30:40
+   return {events:[event(id)],messages:[],graphEvents:[],eventCursor:0,cursor:id,before:id,hasMore:before===String(Number.MAX_SAFE_INTEGER)||after==='20'}
+  }
+  await a.loadConversation();assert.equal(a.conversationError,'');assert.deepEqual(Array.from(a.conversationRows(),(row:any)=>row.content),['record 10','record 20'])
+  if(kind==='chief'){assert.equal(a.chiefOffset,200);assert.equal(a.chiefHasMore,false)}else{assert.equal(a.conversationCursor,20);assert.equal(a.conversationBefore,10);assert.equal(a.conversationHasMore,false)}
+  await a.loadConversation();assert.equal(a.conversationError,'');assert.deepEqual(Array.from(a.conversationRows(),(row:any)=>row.content),['record 10','record 20','record 30','record 40'])
+  if(kind==='chief'){assert.deepEqual(requests.map(request=>request.searchParams.get('offset')),['0','100','200','300']);assert.equal(a.chiefOffset,400);assert.equal(a.chiefHasMore,false)}else{assert.deepEqual(requests.map(request=>request.searchParams.get('before')??request.searchParams.get('after')),[String(Number.MAX_SAFE_INTEGER),'20','20','30']);assert.equal(a.conversationCursor,40);assert.equal(a.conversationBefore,10);assert.equal(a.conversationHasMore,false)}
+ }
+ const empty=app();empty.conversationId='worker';empty.conversationModelsMode='general';empty.workbench={project:{mode:'general'},workers:[{id:'worker',activity:'execute',label:'Worker',graphId:'g'}],conversations:[]};empty.api=async()=>({events:[],messages:[],graphEvents:[],eventCursor:0,cursor:0,before:null,hasMore:false})
+ await empty.loadConversation();assert.equal(empty.conversationError,'');assert.equal(empty.conversationCursor,0);assert.equal(empty.conversationBefore,null);assert.equal(empty.conversationRows().length,0)
+})
+test('General audit page failures preserve the last complete history and retry without losing records',async()=>{
+ for(const phase of ['history','incremental']){
+  const a=app(),initial=phase==='history';a.conversationId='commander';a.conversationModelsMode='general';a.workbench={project:{mode:'general'},workers:[],conversations:[]}
+  const event=(id:number)=>({id,event_uid:'event-'+id,kind:'assistant.message',run_id:'planner',task_type:'planner',content:'record '+id,timestamp:String(id)})
+  if(!initial){a.conversationEvents=[event(10)];a.conversationCursor=10;a.conversationBefore=10;a.conversationEventCursor=100}
+  const requests:URL[]=[];let failSecondPage=true
+  a.api=async(_method:string,url:string)=>{
+   const request=new URL(url,'http://fixture');requests.push(request);const cursor=request.searchParams.get(initial?'before':'after'),second=cursor==='20'
+   if(second&&failSecondPage){failSecondPage=false;throw new Error('page unavailable')}
+   const id=second?(initial?10:30):20
+   return {events:[event(id)],messages:[],graphEvents:[{id:id*10}],cursor:id,before:id,hasMore:!second,eventCursor:id*10}
+  }
+  await a.loadConversation();assert.match(a.conversationError,/page unavailable/);assert.equal(a.conversationCursor,initial?0:10);assert.equal(a.conversationBefore,initial?null:10);assert.equal(a.conversationEventCursor,initial?0:100);assert.deepEqual(Array.from(a.conversationRows(),(row:any)=>row.content),initial?[]:['record 10']);assert.equal(a.conversationGraphEvents.length,0)
+  await a.loadConversation();assert.equal(a.conversationError,'');assert.deepEqual(Array.from(a.conversationRows(),(row:any)=>row.content),initial?['record 10','record 20']:['record 10','record 20','record 30']);assert.equal(a.conversationCursor,initial?20:30);assert.equal(a.conversationBefore,10);assert.equal(a.conversationHasMore,false)
+  const first=initial?String(Number.MAX_SAFE_INTEGER):'10';assert.deepEqual(requests.map(request=>request.searchParams.get(initial?'before':'after')),[first,'20',first,'20'])
+ }
+})
+test('Benchmark Commander keeps native Session offsets and Commander attribution',async()=>{
+ const a=app();a.conversationId='commander';a.conversationModelsMode='benchmark';a.workbench={project:{mode:'benchmark'},workers:[]};a.legion.campaign={sessionId:'commander-session',sessionHistory:['commander-history']};a.commanderLogSession='commander-session'
+ const offsets:number[]=[]
+ a.api=async(_method:string,url:string)=>{
+  const request=new URL(url,'http://fixture');assert.equal(request.pathname,'/v2/legion/session/events');assert.equal(request.searchParams.get('projectId'),'p');assert.equal(request.searchParams.get('sessionId'),'commander-session');const offset=Number(request.searchParams.get('offset'));offsets.push(offset)
+  return {sessionId:'commander-session',events:[{event_uid:'commander-'+offset,kind:'assistant.message',content:'native '+offset,timestamp:String(offset)}],nextOffset:offset+100,hasMore:offset===0}
+ }
+ await a.loadConversation();assert.equal(a.commanderHasMore,true);await a.loadConversation(true)
+ assert.deepEqual(offsets,[0,100]);assert.equal(a.commanderOffset,200);assert.equal(a.commanderHasMore,false);assert.equal(a.conversationError,'');assert.equal(a.conversationEvents.length,0)
+ assert.deepEqual(Array.from(a.conversationRows(),(row:any)=>row.content),['native 0','native 100']);assert(a.conversationRows().every((row:any)=>row.task_type==='commander'));assert.deepEqual(Array.from(a.commanderSessions()),['commander-history','commander-session'])
+})
 test('slow previous Project response cannot enter the new conversation',async()=>{
  const a=app();a.conversationId='g';a.conversationModelsMode='benchmark';a.workbench={project:{mode:'benchmark'},conversations:[{id:'g',graphId:'g'}]};let finish!:(v:unknown)=>void;a.api=()=>new Promise(r=>finish=r);const work=a.loadConversation();a.legionProjectId='new';finish({events:[{id:1,content:'foreign'}],messages:[],graphEvents:[],cursor:1});await work;assert.equal(a.conversationEvents.length,0)
 })

@@ -12,7 +12,7 @@ import {Scheduler} from '../src/scheduler.ts'
 import {chatTools} from '../src/chat.ts'
 import type {Step,Goal,Fact,EngineConfig,Worker} from '../src/types.ts'
 
-const worker:Worker={name:'pool',roles:['soldier'],provider:'mock',model:'mock',backend:'mock',enabled:true,maxRunning:3,priority:0}
+const worker:Worker={name:'pool',roles:['worker'],provider:'mock',model:'mock',backend:'mock',enabled:true,maxRunning:3,priority:0}
 
 test('General Frontier gates dependencies at atomic claim; independent Steps still run concurrently',async()=>{
  const store=new Store(':memory:'),root=mkdtempSync(path.join(os.tmpdir(),'general-frontier-'))
@@ -39,11 +39,12 @@ test('General Frontier gates dependencies at atomic claim; independent Steps sti
 test('Planner TodoList survives Store reopen without FGS writes; Worker cannot read or maintain the plan',async()=>{
  const root=mkdtempSync(path.join(os.tmpdir(),'general-plan-')),file=path.join(root,'engine.db');let store=new Store(file)
  try{
-  const p=store.createProject({title:'plan',origin:'fixture',goal:'verify'}).project,g=store.projectGraphs(p.id)[0],l=new LegionStore(store,p.id);l.claimCommand()
-  const tools=legionTools(store,'commander',p.id,null,()=>{},undefined,l.planningTodos(p.id)),write=tools.find(t=>t.name==='TodoWrite')!
+  const p=store.createProject({title:'plan',origin:'fixture',goal:'verify'}).project,g=store.projectGraphs(p.id)[0],s2=store.forGraph(p.id,g.id)
+  const planRun=s2.claim(p.id,'plan',worker)
+  const tools=legionTools(store,planRun.id,p.id,null,()=>{}),write=tools.find(t=>t.name==='TodoWrite')!
   const todos=[{content:'1 verify entry; Goal goal',status:'in_progress'},{content:'2 use credentials after 1',status:'pending'}]
   const before=JSON.stringify(store.graph(p.id))
-  await write.execute('save',{projectId:p.id,graphId:g.id,todos})
+  await write.execute('save',{todos})
   assert.equal(JSON.stringify(store.graph(p.id)),before,'planning notes never create FGS or dispatch work')
   store.close();store=new Store(file)
   const next=new LegionStore(store,p.id);assert.deepEqual(next.planningTodos(p.id).list(g.id),todos)
@@ -54,7 +55,7 @@ test('Planner TodoList survives Store reopen without FGS writes; Worker cannot r
   const launch=launchContext(store,run.id);assert(!('planningTodos' in launch));assert(!('planningCapacity' in launch));assert(!('step' in launch));assert.equal(launch.dependencies?.length,0)
   const query=chatTools(store).find(t=>t.name==='project_query')!
   await assert.rejects(query.execute('read-plan',{projectId:p.id,kind:'plan'}),/only by Planner/)
-  store.audit({id:'planner-session',project_id:p.id,graph_id:g.id,task_type:'general'},[{kind:'tool.started',title:'TodoWrite',call_id:'plan',arguments:{todos}}])
+  store.audit({id:'planner-session',project_id:p.id,graph_id:g.id,task_type:'planner'},[{kind:'tool.started',title:'TodoWrite',call_id:'plan',arguments:{todos}}])
   const read=graphTools(context,()=>{}).find(t=>t.name==='read_execution')!
   const history=await read.execute('runs',{});assert(!(history.details as any).runs.some((r:any)=>r.id==='planner-session'))
   await assert.rejects(read.execute('plan-history',{run_id:'planner-session'}),/not in this Graph/)
@@ -66,9 +67,9 @@ test('v2 qualifications/tool bindings collapse Leader/Operator once and preserve
  try{
   mkdirSync(path.join(root,'.redtrace'));writeFileSync(path.join(root,'.redtrace/redtrace.yaml'),'role_version: 2\nworkers:\n - {name: shared, provider: mock, roles: [commander, general, soldier, planner, leader, operator]}\ntasks:\n operator: {timeout: 77, conclude_timeout: 9}\ntool_settings:\n fixture: {enabled: true, roles: [soldier, leader, operator]}\n')
   const c=new Configuration(root),first=c.read()
-  assert.deepEqual(first.raw.workers[0].roles,['commander','general','soldier'])
-  assert.deepEqual(first.raw.tool_settings?.fixture.roles,['soldier']);assert.equal(first.raw.tasks?.soldier.timeout,77)
-  c.commit(first.revision,()=>{});assert.equal(c.read().raw.role_version,4);assert.equal(c.read().raw.tasks?.operator,undefined)
+  assert.deepEqual(first.raw.workers[0].roles,['commander','general','soldier','planner','main','worker'])
+  assert.deepEqual(first.raw.tool_settings?.fixture.roles,['soldier','worker']);assert.equal(first.raw.tasks?.soldier.timeout,77)
+  c.commit(first.revision,()=>{});assert.equal(c.read().raw.role_version,5);assert.equal(c.read().raw.tasks?.operator,undefined)
   assert.deepEqual(c.read().raw.workers[0].roles,first.raw.workers[0].roles)
  }finally{rmSync(root,{recursive:true,force:true})}
 })
@@ -83,14 +84,14 @@ test('General Findings trigger planning without automatically creating report St
  }finally{store.close()}
 })
 
-test('native Planner debounces FGS/Worker/Finding events and permits zero-Step cycles without spinning',{timeout:30000},async()=>{
+test('native Main stays idle through FGS/Worker/Finding bursts and wakes only on a user message (option A)',{timeout:30000},async()=>{
  const {promisify}=await import('node:util'),{execFile}=await import('node:child_process')
  const {stdout}=await promisify(execFile)(process.execPath,[new URL('./planner-events.fixture.mjs',import.meta.url).pathname],{timeout:25000,maxBuffer:1024*1024})
- assert.match(stdout,/PLANNER_EVENTS=true/);assert.match(stdout,/burst_rounds=1/);assert.match(stdout,/fact_completion_finding_triggers=true/)
+ assert.match(stdout,/MAIN_EVENTS=true/);assert.match(stdout,/fgs_bursts_never_wake_main=true/);assert.match(stdout,/backlog_consumed_on_message=true/)
  console.log(stdout.trim())
 })
 
-test('stored v2 General Steps migrate to Soldier, preserving custom definitions and audit evidence',()=>{
+test('stored v2 General Steps migrate to Worker, preserving custom definitions and audit evidence',()=>{
  const root=mkdtempSync(path.join(os.tmpdir(),'general-step-v3-')),file=path.join(root,'engine.db');let store=new Store(file)
  try{
   const p=store.createProject({title:'migration',origin:'fixture',goal:'verify'}).project
@@ -100,7 +101,7 @@ test('stored v2 General Steps migrate to Soldier, preserving custom definitions 
   const audit=JSON.stringify(store.db.prepare('SELECT data FROM audit_events').all())
   store.close();store=new Store(file)
   const migrated=store.node<Step>(p.id,step.id)
-  assert.equal(migrated.role,'soldier');assert.equal(migrated.specialist?.name,'expert');assert.equal(migrated.parentStepId,undefined)
+  assert.equal(migrated.role,'worker');assert.equal(migrated.specialist?.name,'expert');assert.equal(migrated.parentStepId,undefined)
   assert.equal(migrated.description,'original Mission');assert.equal(JSON.stringify(store.db.prepare('SELECT data FROM audit_events').all()),audit)
   const count=store.events(p.id).filter(e=>e.type==='legion.role_migrated').length
   store.close();store=new Store(file);assert.equal(store.events(p.id).filter(e=>e.type==='legion.role_migrated').length,count)

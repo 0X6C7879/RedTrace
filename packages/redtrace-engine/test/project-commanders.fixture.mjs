@@ -32,7 +32,7 @@ const model=createServer(async(req,res)=>{
 })
 try{
  await new Promise(r=>model.listen(0,'127.0.0.1',r))
- configuration.commit(configuration.read().revision,raw=>{raw.providers={fixture:{api:'openai-completions',base_url:'http://127.0.0.1:'+model.address().port+'/v1',api_key:'fixture',models:[{id:'fixture',context_window:30000,max_tokens:1000,reasoning:'off',reasoning_efforts:false}]}};raw.workers=[{name:'commander',roles:['general'],provider:'fixture',model:'fixture',max_running:2}];raw.runtime={max_workers:1,max_project_workers:2,max_running_projects:2};raw.tasks={commander:{timeout:15,conclude_timeout:2}}})
+ configuration.commit(configuration.read().revision,raw=>{raw.providers={fixture:{api:'openai-completions',base_url:'http://127.0.0.1:'+model.address().port+'/v1',api_key:'fixture',models:[{id:'fixture',context_window:30000,max_tokens:1000,reasoning:'off',reasoning_efforts:false}]}};raw.workers=[{name:'main',roles:['main','planner','worker'],provider:'fixture',model:'fixture',max_running:2}];raw.runtime={max_workers:1,max_project_workers:2,max_running_projects:2};raw.tasks={main:{timeout:15,conclude_timeout:2}}})
  const{Context}=await load('vendor/deepseek-harness/vendor/cordis/lib/index.js');ctx=new Context()
  for(const file of ['vendor/deepseek-harness/packages/session/session-projection/lib/index.js','packages/redtrace-dsh/lib/core.js']){const module=await load(file);await ctx.plugin(module.default??module).await()}
  const persist=await load('vendor/deepseek-harness/packages/session/session-persistence-jsonl/lib/index.js');await ctx.plugin(persist,{root:work+'/sessions'}).await()
@@ -43,14 +43,17 @@ try{
  const seed=await ctx.get('agents').create({sessionId:SessionId(old.sessionId),meta:{cwd:legacy},agentOptions:{provider:'fixture',model:'fixture'},setup:scoped=>{scoped.tools.restrict({allow:[]})}})
  await ctx.get('sessions').flush(seed.agent.session);await seed.dispose();legion.saveCampaign({...old,hasSession:true})
  controller=createCommanderController(ctx,{store,legion,configuration,scheduler:{maintenance:false,wake(){}}});controller.start()
- const until=async predicate=>{const deadline=Date.now()+12000;while(!predicate()){if(Date.now()>deadline)throw Error('Concurrent Commander fixture did not settle '+JSON.stringify(legion.campaigns()));await new Promise(r=>setTimeout(r,10))}}
+ const until=async predicate=>{const deadline=Date.now()+12000;while(!predicate()){if(Date.now()>deadline)throw Error('Concurrent Main fixture did not settle '+JSON.stringify(legion.campaigns()));await new Promise(r=>setTimeout(r,10))}}
+ // option A: Main is a human interface — it runs only when addressed by a user (Chief) message, never on startup/FGS.
+ for(const project of projects)store.commanderInput(project.id,'汇报当前进展','chief')
  await until(()=>legion.campaigns().every(c=>c.status==='idle'&&c.state.includes(c.projectId)))
  const recorded=await ctx.get('sessionPersistence').open(SessionId(old.sessionId),'read')
  try{assert((await recorded.read(0,1000)).events.some(e=>e.type==='workspace-root/change'&&realpathSync(e.data.cwd)===realpathSync(path.join(configuration.workspaceRoot,projects[0].id))))}finally{await recorded.close()}
  assert.equal(legion.campaign(projects[0].id).sessionId,old.sessionId)
  assert(overlap);assert.notEqual(legion.campaign(projects[0].id).sessionId,legion.campaign(projects[1].id).sessionId)
- const before=requests.get(projects[1].id);store.addInput(projects[0].id,'hint','A-only event')
- await until(()=>legion.campaign(projects[0].id).cursors[projects[0].id]?.acknowledged===Number(store.db.prepare('SELECT MAX(id) AS n FROM events WHERE project_id=?').get(projects[0].id).n))
- assert.equal(requests.get(projects[1].id),before,'A event must not wake B')
- console.log('PROJECT_COMMANDERS_CONCURRENT=true; distinct_native_sessions=true; own_STATE=true; A_event_does_not_wake_B=true; legacy_global_limit_ignored=true; commander_cwd=task_root; legacy_session_resumed=true; model=local-protocol-fixture')
+ const beforeA=requests.get(projects[0].id),beforeB=requests.get(projects[1].id);store.commanderInput(projects[0].id,'A-only 调度指令','chief')
+ await until(()=>requests.get(projects[0].id)>beforeA)
+ await new Promise(r=>setTimeout(r,200))
+ assert.equal(requests.get(projects[1].id),beforeB,'A message must not wake B')
+ console.log('PROJECT_COMMANDERS_CONCURRENT=true; distinct_native_sessions=true; own_STATE=true; A_message_does_not_wake_B=true; legacy_global_limit_ignored=true; main_cwd=task_root; legacy_session_resumed=true; model=local-protocol-fixture')
 }finally{await controller?.close();await ctx?.fiber.dispose();store.close();for(const res of responses)res.destroy();await new Promise(r=>model.close(r));rmSync(work,{recursive:true,force:true})}

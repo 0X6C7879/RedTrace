@@ -37,7 +37,7 @@ function terminal(event:GraphEvent) {
 
 for(const mode of ['general','benchmark'] as const)test(`${mode} Mock execution persists fingerprints and complete lifecycle metadata`,async()=>{
   const root=mkdtempSync(path.join(os.tmpdir(),'redtrace-instrumentation-')),configuration=new Configuration(root)
-  configuration.initialize();configuration.commit(configuration.read().revision,raw=>{raw.workers=[{name:'mock',provider:'mock',roles:['soldier'],max_running:1}]})
+  configuration.initialize();configuration.commit(configuration.read().revision,raw=>{raw.workers=[{name:'mock',provider:'mock',roles:['soldier','worker'],max_running:1}]})
   const store=new Store(path.join(root,'engine.db')),config=configuration.resolvedSnapshot().config,scheduler=new Scheduler(store,config,runMock)
   try {
     const project=store.createProject({mode,title:'Instrumentation fixture',origin:'PRIVATE_SCOPE_BODY',goal:'Verify deterministic output'}).project
@@ -80,7 +80,7 @@ for(const versioned of [true,false])test(`fingerprints sample current source and
   let firstCommit:string|null=null
   if(versioned){writeFileSync(path.join(source,'.gitignore'),'skills/fixture/ignored.md\nprofiles/redtrace/ignored.yml\n');git('init','-q');git('add','.');git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','Fixture v1');firstCommit=git('rev-parse','HEAD')}
   process.env.REDTRACE_SOURCE_ROOT=source
-  const configuration=new Configuration(runtime);configuration.initialize();configuration.commit(configuration.read().revision,raw=>{raw.workers=[{name:'mock',provider:'mock',roles:['soldier'],max_running:1}]})
+  const configuration=new Configuration(runtime);configuration.initialize();configuration.commit(configuration.read().revision,raw=>{raw.workers=[{name:'mock',provider:'mock',roles:['soldier','worker'],max_running:1}]})
   const store=new Store(path.join(runtime,'engine.db')),config=configuration.resolvedSnapshot().config,scheduler=new Scheduler(store,config,runMock)
   try {
     const execute=async()=>{

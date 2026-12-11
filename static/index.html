@@ -11,13 +11,13 @@
 <script src="/static/vendor/dagre.min.js"></script>
 <script src="/static/vendor/cytoscape.min.js"></script>
 <script src="/static/vendor/cytoscape-dagre.js"></script>
-<script defer src="/static/audit.js?v=20261124-readpaths-1"></script>
+<script defer src="/static/audit.js?v=20261211-general-history-2"></script>
 <script defer src="/static/capabilities.js?v=20261115-console-1"></script>
 <script defer src="/static/plugins.js?v=20261201-resource-1"></script>
 <!-- Previous cache key: operations.js?v=20260810-performance-1 -->
 <script defer src="/static/operations.js?v=20261124-readpaths-1"></script>
 <script defer src="/static/console.js?v=20261201-resource-1"></script>
-<script defer src="/static/workbench.js?v=20261204-stop-reply"></script>
+<script defer src="/static/workbench.js?v=20261211-planner-history-2"></script>
 <script defer src="/static/vendor/alpine.min.js"></script>
 <style>
   dialog::backdrop { background: rgb(15 23 42 / 55%); }
@@ -251,10 +251,10 @@
 </script>
 <link rel="stylesheet" href="/static/redtrace-theme.css?v=20261129-hover-palette-3">
   <link rel="stylesheet" href="/static/legion.css?v=20261115-artex-todo-1">
-<link rel="stylesheet" href="/static/workbench.css?v=20261204-message-errors">
+<link rel="stylesheet" href="/static/workbench.css?v=20261210-task-tokens">
 <style>
 </style>
-<link rel="stylesheet" href="/static/console.css?v=20261116-role-tools-2">
+<link rel="stylesheet" href="/static/console.css?v=20261209-provider-card-1">
 </head>
 <body class="bg-slate-50 text-slate-800 h-screen overflow-hidden" :class="{ 'select-none cursor-col-resize': isResizingPanel }" x-data="redtraceApp()">
 <div class="app-shell flex h-full min-h-0" :class="{ 'app-shell-operations': appPage === 'webshell' || appPage === 'plugins' || appPage.startsWith('c2-') }">
@@ -350,16 +350,16 @@
     </div>
   </section>
   <section x-show="appPage==='workspace' && view==='benchmark'" x-cloak class="legion-console project-workbench" aria-label="Project 工作台">
-    <header class="wb-project-header"><button class="legion-button" @click="backToList()">← 任务</button><div><small x-text="workbench?.project.mode==='general'?'GENERAL · 单任务':'BENCHMARK · 多题协作'"></small><h1 id="legion-title" x-text="legionProjectTitle(legionProjectId)"></h1></div><span class="legion-badge" x-text="commanderError() ? '调度失败' : legionStatus(workbench?.project.status)"></span><div class="wb-project-actions"><button class="legion-button" x-show="workbench?.project.status==='active'&&!commanderError()" :disabled="legionPending['/v2/legion/pause']" @click="legionAction('/v2/legion/pause',{},'已停止执行')" x-text="legionPending['/v2/legion/pause']?'停止中…':'停止'"></button><button class="legion-button" x-show="workbench?.project.status==='stopped'||commanderError()" :disabled="legionPending['/v2/legion/resume']" @click="legionAction('/v2/legion/resume',{},'已核验并继续')" x-text="legionPending['/v2/legion/resume']?'恢复中…':'继续'"></button></div><button class="legion-button" @click="loadLegion()">刷新</button></header>
+    <header class="wb-project-header"><button class="legion-button" @click="backToList()">← 任务</button><div><small x-text="workbench?.project.mode==='general'?'GENERAL · 单任务':'BENCHMARK · 多题协作'"></small><h1 id="legion-title" x-text="legionProjectTitle(legionProjectId)"></h1></div><span class="legion-badge" x-text="commanderError() ? '调度失败' : legionStatus(workbench?.project.status)"></span><div class="wb-token-summary" aria-label="本任务 Token 消耗" title="本任务累计，含缓存，非费用"><small>TOKEN</small><template x-for="role in ['commander','main','general','planner','soldier','worker','reporter'].filter(role=>workbench?.usage?.[role])" :key="role"><span :class="'provider-'+role" :title="tokenDetail(workbench.usage.breakdown[role])"><b class="rt-role-token-name" x-text="legionRole(role)"></b><i class="rt-token-dot" :class="'provider-dot-'+role" aria-hidden="true"></i><strong x-text="formatTokens(workbench.usage[role])"></strong></span></template><span><b>共</b><strong x-text="formatTokens(workbench?.usage?.total)"></strong></span></div><div class="wb-project-actions"><button class="legion-button" x-show="workbench?.project.status==='active'&&!commanderError()" :disabled="legionPending['/v2/legion/pause']" @click="legionAction('/v2/legion/pause',{},'已停止执行')" x-text="legionPending['/v2/legion/pause']?'停止中…':'停止'"></button><button class="legion-button" x-show="workbench?.project.status==='stopped'||commanderError()" :disabled="legionPending['/v2/legion/resume']" @click="legionAction('/v2/legion/resume',{},'已核验并继续')" x-text="legionPending['/v2/legion/resume']?'恢复中…':'继续'"></button></div><button class="legion-button" @click="loadLegion()">刷新</button></header>
     <p class="console-note wb-action-notice" role="status" x-show="legionNotice" x-text="legionNotice"></p>
     <nav class="wb-project-tabs" aria-label="Project 页面"><button :aria-pressed="legionPanel==='commander'" @click="legionPanel='commander';loadConversation()" >会话</button><button x-show="workbench?.project.mode==='benchmark'" :aria-pressed="legionPanel==='tasks'" @click="legionPanel='tasks'">题目总览</button><button x-show="workbench?.project.mode==='general'" @click="openProject(legionProjectId,workbench.graphs[0].id)">FGS 图</button><button :aria-pressed="legionPanel==='findings'" @click="legionPanel='findings'">发现</button><button :aria-pressed="legionPanel==='knowledge'" @click="legionPanel='knowledge'" x-text="workbench?.project.mode==='general'?'成果与复盘':'经验与复盘'"></button></nav>
     <p class="console-error" role="alert" x-show="legionError" x-text="legionError"></p>
     <p class="console-error" role="alert" x-show="commanderError()" x-text="'调度已停止：'+commanderError()"></p>
     <div x-show="legionPanel==='commander'" class="wb-layout">
       <aside class="wb-sessions" aria-label="Project 会话列表"><button class="wb-session wb-pinned" x-show="workbench?.project.mode==='general'" :aria-current="conversationId==='chief'?'page':null" @click="selectConversation('chief')"><b>参谋长</b><small>项目主会话</small></button><button class="wb-session wb-pinned" :aria-current="conversationId==='commander'?'page':null" @click="selectConversation('commander')"><b x-text="workbench?.project.mode==='general'?'Planner':'Commander'"></b><small x-text="workbench?.project.mode==='general'?'只读 · FGS 与调度':'项目主会话'"></small></button><h2>Workers</h2><details class="wb-pending-group" x-show="workbench?.project.mode==='general'&&workbench?.pendingAgents?.length"><summary x-text="'待领取 Step · '+(workbench?.pendingAgents?.length||0)"></summary><template x-for="agent in workbench?.pendingAgents||[]" :key="agent.stepId"><div class="wb-pending-agent"><b x-text="agent.title"></b><small x-text="agent.waitingReason"></small><p x-text="agent.mission"></p></div></template></details><input class="wb-search" x-model="conversationQuery" placeholder="搜索会话" aria-label="搜索 Worker 会话"><template x-for="c in workbenchConversations()" :key="c.id"><button class="wb-session" :aria-current="conversationId===c.id?'page':null" @click="selectConversation(c.id)"><span class="wb-session-title"><b x-text="c.title"></b><i x-show="c.running" class="wb-running" aria-label="执行中"></i></span><small x-text="new Date(c.updatedAt).toLocaleTimeString()"></small><small class="wb-queue-status" x-show="pendingForConversation(c.graphId).length" x-text="pendingForConversation(c.graphId).map(a=>a.title+' · '+a.waitingReason).join('；')"></small></button></template><p class="wb-empty" x-show="!workbenchConversations().length">暂无 Worker 会话</p><button class="wb-history" x-show="workbench?.project.mode==='general'&&workerHistoryCursor()!=null" :disabled="workerHistoryLoading" @click="loadWorkerHistory()">更早 Worker</button></aside>
-      <section class="wb-conversation" aria-label="会话消息流"><label class="wb-history-selector" x-show="conversationId==='commander'&&commanderSessions().length>1">会话历史<select aria-label="项目协调者历史会话" x-model="commanderLogSession" @change="selectCommanderHistory()"><option value="">当前会话</option><template x-for="(id,index) in commanderSessions()" :key="id"><option :value="id" x-text="'Session '+(index+1)+(id===legion?.campaign?.sessionId?' · 当前':' · 接力历史')"></option></template></select></label><header class="wb-conversation-heading"><div><h2 x-text="conversationTitle()"></h2><small x-show="conversationBenchmarkMetadata()" x-text="benchmarkMetadataText(conversationBenchmarkMetadata())+' · '+benchmarkPlatformStatus(conversationBenchmarkMetadata())"></small><details class="wb-task-state" x-show="conversationTaskState()"><summary x-text="conversationTaskState()?.label"></summary><p x-text="conversationTaskState()?.reason||''"></p><p x-show="conversationTaskState()?.resume" x-text="'恢复条件：'+conversationTaskState()?.resume"></p></details></div><div class="wb-token-summary" aria-label="当前会话 Token 消耗" title="本题/当前角色累计，含缓存，非费用"><small>TOKEN</small><template x-for="row in conversationTokenRows()" :key="row.role"><span :class="'provider-'+row.role" :title="tokenDetail(row)" tabindex="0"><b class="rt-role-token-name" x-text="row.role"></b><i class="rt-token-dot" :class="'provider-dot-'+row.role" aria-hidden="true"></i><strong x-text="formatTokens(row.total)"></strong></span></template><small x-show="!conversationTokenRows().length">暂无记录</small></div><button class="legion-button" x-show="conversationId!=='commander'&&conversationId!=='chief'" @click="openProject(legionProjectId,conversationGraphId())">打开 FGS</button></header>
+      <section class="wb-conversation" aria-label="会话消息流"><label class="wb-history-selector" x-show="conversationId==='commander'&&commanderSessions().length>1">会话历史<select aria-label="项目协调者历史会话" x-model="commanderLogSession" @change="selectCommanderHistory()"><option value="">当前会话</option><template x-for="(id,index) in commanderSessions()" :key="id"><option :value="id" x-text="'Session '+(index+1)+(id===legion?.campaign?.sessionId?' · 当前':' · 接力历史')"></option></template></select></label><header class="wb-conversation-heading"><div><h2 x-text="conversationTitle()"></h2><small x-show="conversationBenchmarkMetadata()" x-text="benchmarkMetadataText(conversationBenchmarkMetadata())+' · '+benchmarkPlatformStatus(conversationBenchmarkMetadata())"></small><details class="wb-task-state" x-show="conversationTaskState()"><summary x-text="conversationTaskState()?.label"></summary><p x-text="conversationTaskState()?.reason||''"></p><p x-show="conversationTaskState()?.resume" x-text="'恢复条件：'+conversationTaskState()?.resume"></p></details></div><div class="wb-token-summary" aria-label="当前会话 Token 消耗" title="本题/当前角色累计，含缓存，非费用"><small>TOKEN</small><template x-for="row in conversationTokenRows()" :key="row.role"><span :class="'provider-'+row.role" :title="tokenDetail(row)" tabindex="0"><b class="rt-role-token-name" x-text="legionRole(row.role)"></b><i class="rt-token-dot" :class="'provider-dot-'+row.role" aria-hidden="true"></i><strong x-text="formatTokens(row.total)"></strong></span></template><small x-show="!conversationTokenRows().length">暂无记录</small></div><button class="legion-button" x-show="conversationId!=='commander'&&conversationId!=='chief'" @click="openProject(legionProjectId,conversationGraphId())">打开 FGS</button></header>
         <p class="console-error" role="alert" x-show="inputErrors[workbench?.input?.id]||conversationError||workbench?.chief?.error" x-text="inputErrors[workbench?.input?.id]||conversationError||workbench?.chief?.error"></p>
-        <div class="wb-messages" role="log" aria-label="Project 消息"><button class="wb-history" x-show="conversationId==='chief'?chiefHasMore:conversationId==='commander'?commanderHasMore:conversationHasMore" @click="loadConversation(true)" :disabled="conversationLoading">更多记录</button><p class="wb-empty" x-show="!conversationRows().length" x-text="conversationLoading?'读取中…':'暂无记录'"></p><div x-data="runtimeLog()" x-effect="setRuntimeEvents(conversationRows(),conversationWorkers(),legionProjectId+':'+conversationId+(conversationId==='commander'?':'+commanderSession:''),legionProjectId,conversationGraphId())"><div class="runtime-log-controls"><label class="runtime-context-toggle"><input type="checkbox" x-model="showRuntimeContext">系统上下文</label><div class="runtime-role-filters"><button type="button" @click="selectedProvider='all'" :aria-pressed="selectedProvider==='all'">全部</button><template x-for="role in runtimeRoles()" :key="role"><button type="button" @click="selectedProvider=role" :aria-pressed="selectedProvider===role" :class="providerClass(role)" x-text="providerLabel(role)"></button></template></div><select x-model="selectedRun" aria-label="筛选成员"><option value="all">全部成员</option><template x-for="run in runs" :key="run.id"><option :value="run.id" x-text="(run.label||run.worker)+' · '+runStatusLabel(run.status)"></option></template></select></div></div></div>
+        <div class="wb-messages" role="log" aria-label="Project 消息"><button class="wb-history" x-show="conversationId==='chief'?chiefHasMore:conversationId==='commander'&&!isPlannerConversation()?commanderHasMore:conversationHasMore" @click="loadConversation(true)" :disabled="conversationLoading">更多记录</button><p class="wb-empty" x-show="!conversationRows().length" x-text="conversationLoading?'读取中…':'暂无记录'"></p><div x-data="runtimeLog()" x-effect="setRuntimeEvents(conversationRows(),conversationWorkers(),legionProjectId+':'+conversationId+(conversationId==='commander'&&!isPlannerConversation()?':'+commanderSession:''),legionProjectId,conversationGraphId(),workbench?.project?.mode)"><div class="runtime-log-controls"><label class="runtime-context-toggle" x-show="!completeHistory"><input type="checkbox" x-model="showRuntimeContext">系统上下文</label><div class="runtime-role-filters"><button type="button" @click="selectedProvider='all'" :aria-pressed="selectedProvider==='all'">全部</button><template x-for="role in runtimeRoles()" :key="role"><button type="button" @click="selectedProvider=role" :aria-pressed="selectedProvider===role" :class="providerClass(role)" x-text="providerLabel(role)"></button></template></div><select x-model="selectedRun" aria-label="筛选成员"><option value="all">全部成员</option><template x-for="run in runs" :key="run.id"><option :value="run.id" x-text="(run.label||run.worker)+' · '+runStatusLabel(run.status)"></option></template></select></div></div></div>
         <div class="rt-todo-bar" x-show="conversationTodos()!==null"><details class="rt-todo rt-todo-up" x-effect="conversationId;legionProjectId;$el.open=false" @click.outside="$el.open=false" @keydown.escape.prevent.stop="$el.open=false">
           <summary aria-label="查看当前对话 Todo" title="查看最近 Todo"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><path d="m1 4 1 1 2-2M6 4h8M1 8l1 1 2-2M6 8h8M1 12l1 1 2-2M6 12h8"/></svg>Todo</summary>
           <div class="rt-todo-panel" role="region" aria-label="当前对话待办" tabindex="0">
@@ -742,6 +742,10 @@
               <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 1 1 7.072 0l-.548.547A3.374 3.374 0 0 0 14 18.469V19a2 2 0 1 1-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547Z"/></svg>
               <span class="font-medium text-slate-300" x-text="p.hint_count"></span>
               <span class="text-slate-500">提示</span>
+            </span>
+            <span class="flex items-center gap-1" title="本任务累计 Token（含缓存，非费用）" x-show="projectTokens[p.id] != null">
+              <span class="font-medium text-slate-300" x-text="formatTokens(projectTokens[p.id])"></span>
+              <span class="text-slate-500">Token</span>
             </span>
           </div>
           <div class="mt-1.5 flex items-center gap-1.5 text-[11px] text-slate-400">
@@ -2024,7 +2028,7 @@
               <div class="mt-2 flex flex-wrap gap-x-5 gap-y-1.5 text-[11px] text-slate-400">
                 <span class="min-w-0 truncate font-mono" x-text="provider.base_url"></span>
               </div>
-              <p class="mt-2 text-xs" role="status" x-show="providerTests[provider.name]" x-text="providerTests[provider.name]"></p><div class="mt-2 flex flex-wrap gap-1.5">
+              <p class="mt-2 text-xs" role="status" x-show="providerTests[provider.name]" x-text="providerTests[provider.name]"></p><div class="provider-models mt-2 flex flex-wrap gap-1.5">
                 <template x-for="model in provider.models" :key="model.id">
                   <span class="inline-flex items-center gap-1.5 rounded-md border border-slate-200 px-1.5 py-0.5 text-[10px]">
                     <span class="font-mono text-slate-600" x-text="model.id"></span>
@@ -2569,6 +2573,7 @@ function redtraceApp() {
     fgsSelection: null,
     tokenUsage: null,
     globalUsage: null,
+    projectTokens: {},
     selectedProjectId: '', selectedGraphId:'', legionProjectId:'', graphQuery:'', graphStatusFilter:'', graphSort:'title', graphWorkerRuns:[],
     polling: true,
     pollTimer: null,
@@ -2643,7 +2648,7 @@ function redtraceApp() {
     legionProjectTitle(id) { return this.legionProject(id)?.title || id || '未选择项目'; },
     legionTaskTitle(project, key) { return project?.steps.find(s => s.taskKey === key && !s.parentStepId)?.description || project?.steps.find(s => s.taskKey === key)?.description || key || '—'; },
     legionTaskFinished(project, key) { const steps = project.steps.filter(s => s.taskKey === key); return steps.length > 0 && steps.every(s => ['done', 'cancelled'].includes(s.status)); },
-    legionRole(role) { return ({ planner:'Planner', worker:'Worker', commander: 'Commander', general: 'General', soldier: 'Soldier', reporter: 'Reporter' })[role] || '未标注角色'; },
+    legionRole(role) { return ({ planner:'Planner', worker:'Worker', commander: 'Commander', main: '参谋长', general: 'General', soldier: 'Soldier', reporter: 'Reporter' })[role] || '未标注角色'; },
     legionStatus(status) { return ({ idle: '待命', running: '执行中', completed:'已完成', stopped: '执行已停止', active: '进行中', pending: '待执行', paused: '执行暂停（非 Park）', parked: '已搁置 · Park', unknown: '结果待核验', done: '已完成', succeeded:'执行成功', success: '成功', failed: '失败', cancelled: '已取消', queued: '已排队，未入模', admitted: '已入模', uncertain: '交付不确定', delivered: '已交付', acknowledged: '已确认', 'needs-reverification': '待目标复验', 'target-verified': '目标已复验' })[status] || status || '未知'; },
     legionPhase(phase) { return ({ open: '未设时限', campaign: '推进中', endgame: '收尾', submission: '仅提交', ended: '已截止' })[phase] || phase || '—'; },
     legionRecipients(projectId) { return (this.legionProject(projectId)?.runs || []).filter(r => ['running', 'paused'].includes(r.status)); },
@@ -2936,10 +2941,12 @@ function redtraceApp() {
       const results = await Promise.allSettled([
         this.api('GET', '/projects'),
         this.api('GET', '/audit/usage'),
+        this.api('GET', '/audit/tasks'),
       ]);
       if (results[0].status === 'fulfilled') this.projects = results[0].value;
       else console.error(results[0].reason);
       this.globalUsage = results[1].status === 'fulfilled' ? results[1].value : null;
+      this.projectTokens = results[2].status === 'fulfilled' ? Object.fromEntries(results[2].value.map(task => [task.id, task.token_total])) : {};
     },
 
     rememberProjectListScroll() {
@@ -4327,7 +4334,7 @@ function redtraceApp() {
 }
 </script>
 <template id="runtime-log-events">        <div class="mx-auto max-w-4xl space-y-4">
-          <div x-show="runtimeScope && (runtimePage > 0 || runtimeLastPage() > 0)" class="flex gap-2">
+          <div x-show="!completeHistory && runtimeScope && (runtimePage > 0 || runtimeLastPage() > 0)" class="flex gap-2">
             <button type="button" class="wb-history" :disabled="runtimePage >= runtimeLastPage()" @click="runtimePage++">更早日志</button>
             <button type="button" class="wb-history" :disabled="Math.min(runtimePage,runtimeLastPage())===0" @click="runtimePage=Math.min(runtimePage,runtimeLastPage())-1">较新日志</button>
           </div>
@@ -4349,24 +4356,24 @@ function redtraceApp() {
                   <p class="chat-message-error" role="alert"><strong>回复失败</strong><span x-text="event.replyError"></span></p>
                 </template>
                 <template x-if="isThinking(event)">
-                  <details class="audit-terminal audit-thinking overflow-hidden" :open="isThinkingOpen(event)">
-                    <summary @click.prevent="toggleThinking(event)" :aria-expanded="isThinkingOpen(event)" class="flex cursor-pointer list-none items-center gap-2 px-3 py-2 font-mono text-[11px]">
+                  <details class="audit-terminal audit-thinking overflow-hidden" :open="isEventOpen(event)">
+                    <summary @click.prevent="toggleEvent(event)" :aria-expanded="isEventOpen(event)" class="flex cursor-pointer list-none items-center gap-2 px-3 py-2 font-mono text-[11px]">
                       <span class="text-sky-400">›</span><span class="audit-command-text min-w-0 flex-1">思考</span>
                     </summary>
                     <pre class="max-h-72 overflow-auto whitespace-pre-wrap border-t border-white/10 px-3 py-2 text-[11px] leading-relaxed text-slate-300" x-text="displayText(event.content)"></pre>
                   </details>
                 </template>
                 <template x-if="isSystemPrompt(event)">
-                  <details class="audit-terminal overflow-hidden">
-                    <summary class="flex cursor-pointer list-none items-center gap-2 px-3 py-2 font-mono text-[11px]">
+                  <details class="audit-terminal overflow-hidden" :open="isEventOpen(event)">
+                    <summary @click.prevent="toggleEvent(event)" :aria-expanded="isEventOpen(event)" class="flex cursor-pointer list-none items-center gap-2 px-3 py-2 font-mono text-[11px]">
                       <span class="text-amber-400">§</span><span class="audit-command-text min-w-0 flex-1" x-text="event.kind==='session.context'?'会话上下文':'系统提示词'"></span>
                     </summary>
                     <pre class="max-h-72 overflow-auto whitespace-pre-wrap border-t border-white/10 px-3 py-2 text-[11px] leading-relaxed text-slate-300" x-text="displayText(event.content)"></pre>
                   </details>
                 </template>
                 <template x-if="isTool(event)">
-                  <details class="audit-tool overflow-hidden" :open="event.kind === 'file.changed'">
-                    <summary class="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-xs text-slate-600">
+                  <details class="audit-tool overflow-hidden" :open="isEventOpen(event,!completeHistory && event.kind==='file.changed')">
+                    <summary @click.prevent="toggleEvent(event,!completeHistory && event.kind==='file.changed')" :aria-expanded="isEventOpen(event,!completeHistory && event.kind==='file.changed')" class="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-xs text-slate-600">
                       <svg class="h-3.5 w-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5 5L4 17v3h3l5.7-5.7a4 4 0 0 0 5-5l-2.4 2.4-3-3z"/></svg>
                       <span class="min-w-0 flex-1 truncate" x-text="toolTitle(event) || eventAction(event)"></span>
                       <span class="text-[10px]" :class="eventTone(event)" x-text="eventStatus(event)"></span>
@@ -4375,15 +4382,16 @@ function redtraceApp() {
                   </details>
                 </template>
                 <template x-if="isSkill(event)">
-                  <div class="audit-skill flex items-center gap-2 px-3 py-2 text-xs text-slate-500">
+                  <div class="audit-skill flex flex-wrap items-center gap-2 px-3 py-2 text-xs text-slate-500">
                     <svg class="h-3.5 w-3.5 shrink-0 text-violet-400" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><path d="M12 3.5 14.3 8l4.7.7-3.4 3.3.8 4.7-4.4-2.3-4.4 2.3.8-4.7L5 8.7 9.7 8z"/></svg>
                     <span class="text-slate-400">Skill</span>
                     <span class="min-w-0 flex-1 truncate font-mono text-[11px] text-violet-600" x-text="displaySkillName(event)"></span>
+                    <pre x-show="completeHistory" class="w-full whitespace-pre-wrap break-words" x-text="eventPayload(event)"></pre>
                   </div>
                 </template>
                 <template x-if="isCommand(event)">
-                  <details class="audit-terminal overflow-hidden">
-                    <summary class="flex cursor-pointer list-none items-center gap-2 px-3 py-2 font-mono text-[11px]">
+                  <details class="audit-terminal overflow-hidden" :open="isEventOpen(event)">
+                    <summary @click.prevent="toggleEvent(event)" :aria-expanded="isEventOpen(event)" class="flex cursor-pointer list-none items-center gap-2 px-3 py-2 font-mono text-[11px]">
                       <span class="text-emerald-400">$</span><span class="audit-command-text min-w-0 flex-1" x-text="eventCommand(event)"></span>
                       <span class="text-[10px]" :class="eventTone(event)" x-text="eventStatus(event)"></span>
                     </summary>
@@ -4392,6 +4400,9 @@ function redtraceApp() {
                 </template>
                 <template x-if="['error', 'stderr'].includes(event.kind)">
                   <pre class="max-h-72 overflow-auto whitespace-pre-wrap rounded-lg border border-rose-100 bg-rose-50 px-3 py-2 text-[11px] leading-relaxed text-rose-700" x-text="event.content"></pre>
+                </template>
+                <template x-if="completeHistory && !isMessage(event) && !isThinking(event) && !isSystemPrompt(event) && !isTool(event) && !isSkill(event) && !isCommand(event) && !['error','stderr','run.completed'].includes(event.kind)">
+                  <pre class="whitespace-pre-wrap break-words text-[11px]" x-text="displayText(JSON.stringify(event,null,2))"></pre>
                 </template>
                 <template x-if="event.kind === 'run.completed'">
                   <div class="audit-run-complete flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-[11px]" :class="eventTone(event)">

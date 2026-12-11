@@ -1,8 +1,6 @@
 import {spawnTask} from './task-fixture.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { promisify } from 'node:util'
-import { execFile } from 'node:child_process'
 import { Store } from '../src/store.ts'
 import { LegionStore } from '../src/legion-store.ts'
 import { CommanderTodos } from '../src/legion-todos.ts'
@@ -72,14 +70,28 @@ test('Benchmark Commander has no Todo tools and Scout is rejected; task Planner 
   const {store,p,tools}=fixture(t)
   assert(!legionTools(store,'commander',p.id,null,()=>{},undefined,new LegionStore(store).planningTodos(p.id)).some(t=>['TodoWrite','legion_todos'].includes(t.name)))
   assert.throws(()=>tools(undefined,'scout'),/Scout is retired|Invalid benchmark role/)
-  const q=store.createProject({mode:'general',title:'roles',origin:'local',goal:'verify'}).project,l=new LegionStore(store,q.id)
+  const q=store.createProject({mode:'general',title:'roles',origin:'local',goal:'verify'}).project,qg=store.projectGraphs(q.id)[0],l=new LegionStore(store,q.id)
   l.claimCommand(q.id)
-  assert(legionTools(store,'commander',q.id,null,()=>{},undefined,l.planningTodos(q.id)).some(t=>t.name==='TodoWrite'))
-  for(const role of ['soldier'] as const){
+  assert(!legionTools(store,'commander',q.id,null,()=>{}).some(t=>t.name==='TodoWrite'))
+  const qplan=store.forGraph(q.id,qg.id).claim(q.id,'plan',worker)
+  assert(legionTools(store,qplan.id,q.id,null,()=>{}).some(t=>t.name==='TodoWrite'))
+  for(const role of ['worker'] as const){
     const step=l.spawn(q.id,{taskKey:role,role,description:'fixture',sourceIds:['origin']}),run=store.claim(q.id,'execute',worker,step.id)
     assert(!legionTools(store,run.id,q.id,null,()=>{}).some(t=>t.name==='TodoWrite'))
     assert(!graphTools({store,run,worker:worker as any,config:{maxSteps:null} as EngineConfig,signal:new AbortController().signal},()=>{}).some(t=>t.name==='TodoWrite'))
   }
+})
+
+test('General Planner TodoWrite refuses to complete a Todo without verified evidence (worker claim/failure does not advance)',async t=>{
+  const store=new Store(':memory:');t.after(()=>store.close())
+  const q=store.createProject({mode:'general',title:'adv',origin:'local',goal:'verify'}).project,qg=store.projectGraphs(q.id)[0]
+  const qplan=store.forGraph(q.id,qg.id).claim(q.id,'plan',worker)
+  const write=legionTools(store,qplan.id,q.id,null,()=>{}).find(t=>t.name==='TodoWrite')!
+  await assert.rejects(write.execute('no-evidence',{todos:[{content:'done?',status:'completed'}]}),/acceptance criteria and evidence-backed Fact/)
+  const claim=store.forGraph(q.id,qg.id).addFact(q.id,'worker claimed success',{title:'claim',creator:'worker',evidence:[{description:'said it worked'}]})
+  await assert.rejects(write.execute('claim-only',{todos:[{content:'done?',status:'completed',acceptance:'proven',factIds:[claim.id]}]}),/retained evidence or a real tool result/)
+  await write.execute('pending-ok',{todos:[{content:'in progress',status:'in_progress'}]})
+  assert.deepEqual(new LegionStore(store).planningTodos(q.id).list(qg.id),[{content:'in progress',status:'in_progress'}])
 })
 
 test('Benchmark General owns task subgoals while Commander keeps global allocation',async t=>{
@@ -99,20 +111,10 @@ test('Only Benchmark General prompt owns task planning while General mode Comman
   assert(command.includes('不改 FGS'))
   const prompt=legionMission('general','benchmark');assert(prompt.includes('legion_todo({action:"write",todos})'));assert(prompt.includes('留存 Fact 实际满足验收'))
   assert(legionMission('soldier','benchmark').includes('legion_todo'));assert.throws(()=>legionMission('scout' as never,'benchmark'),/Invalid benchmark role/)
-  const general=legionMission('general','general')
+  const general=legionMission('planner','general')
   for(const text of ['legion_todo','完整路线','不预支/编造','独立方向并发'])assert(general.includes(text),text)
-  for(const role of ['soldier'] as const)assert(!legionMission(role,'general').includes('legion_todo'))
+  for(const role of ['worker'] as const)assert(!legionMission(role,'general').includes('legion_todo'))
 })
-
-test('native DSH wake-ups retain TodoLists, wait for Facts after failure, and dispatch only the next serial stage',{timeout:90000},async()=>{
-  const {stdout}=await promisify(execFile)(process.execPath,[new URL('./legion-todos.fixture.mjs',import.meta.url).pathname],{timeout:80000,maxBuffer:2*1024*1024})
-  assert.match(stdout,/TODOS_NATIVE_DSH=true/)
-  assert.match(stdout,/fresh_session_memory=true/)
-  assert.match(stdout,/failure_does_not_advance=true/)
-  assert.match(stdout,/independent_parallel=true/)
-  console.log(stdout.trim())
-})
-
 
 test('project-detail HTTP snapshot reads current task Graph TodoList without changing FGS',{timeout:30000},async()=>{
   const {mkdtempSync,rmSync}=await import('node:fs'),{default:os}=await import('node:os'),{default:path}=await import('node:path')
@@ -134,7 +136,7 @@ test('project-detail HTTP snapshot reads current task Graph TodoList without cha
     await write.execute('first',{todos:plan})
     assert.deepEqual((await request(a)).body.planningTodos,plan)
     assert.deepEqual((await request(b)).body.planningTodos,[])
-    assert.deepEqual((await request('/v2/projects/'+q.id+'/graph')).body.planningTodos,[])
+    assert.deepEqual((await request('/v2/projects/'+q.id+'/graph')).body.planningTodos,[{content:'verify',status:'pending'}])
     const next=[{content:'replacement only',status:'in_progress'}]
     await write.execute('next',{todos:next})
     assert.deepEqual((await request(a)).body.planningTodos,next)

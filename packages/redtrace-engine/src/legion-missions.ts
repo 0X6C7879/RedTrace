@@ -8,7 +8,7 @@ const native = createRequire(import.meta.url)('./native/redtrace_native.node') a
   legionMission(role: string, mode: string, planning: boolean, platform: string, assets: string[]): string
   activityPrompt(role: string, mode: string, planning: boolean, platform: string, assets: string[], assignment?: {projectId:string;graphId:string;taskKey:string;specialist?:string;bootstrap:boolean;reporting:boolean}): string
 }
-const missionAssets = ['sapper-fact-layers','benchmark-commander','general-planner','reporter'].map(name => readFileSync(new URL('../prompts/'+name+'.md', import.meta.url), 'utf8'))
+const missionAssets = ['sapper-fact-layers','benchmark-commander','general-planner','reporter','general-main'].map(name => readFileSync(new URL('../prompts/'+name+'.md', import.meta.url), 'utf8'))
 export const reportWorkflowPrompt = rewriteToolNames(missionAssets[3])
 /** DSH owns the Session; native Rust owns the role-specific mission and assignment projection. */
 export const legionMission = (role: LegionRole | FixedRole, mode: 'benchmark' | 'general' = 'benchmark', planning = true) => native.legionMission(role, mode, planning, process.platform, missionAssets)

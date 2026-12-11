@@ -76,9 +76,9 @@ try {
   await new Promise(r => model.listen(0, '127.0.0.1', r))
   const configuration = new Configuration(work); configuration.initialize(); configuration.commit(configuration.read().revision, raw => {
     raw.providers = { fixture: { api: 'openai-completions', base_url: 'http://127.0.0.1:'+model.address().port+'/v1', api_key: 'fixture-not-secret', models: [{ id: 'fixture', context_window: 100000, max_tokens: 4000, reasoning: 'off', reasoning_efforts: false }] } }
-    raw.workers = [{ name: 'fixture-worker', roles: ['soldier'], provider: 'fixture', model: 'fixture', max_running: 2 }]
+    raw.workers = [{ name: 'fixture-worker', roles: ['soldier','worker'], provider: 'fixture', model: 'fixture', max_running: 2 }]
     raw.runtime = { max_project_workers: 2, max_running_projects: 1 }
-    raw.tasks = { soldier: { timeout: 30, conclude_timeout: 3 } }
+    raw.tasks = { soldier: { timeout: 30, conclude_timeout: 3 }, worker: { timeout: 30, conclude_timeout: 3 } }
   })
   const reservation = createServer(); await new Promise(r => reservation.listen(0, '127.0.0.1', r)); const port = reservation.address().port; await new Promise(r => reservation.close(r)); api = 'http://127.0.0.1:'+port
   child = spawn(process.execPath, [root+'/scripts/run-redtrace-node.mjs', '--root', work, '--host', '127.0.0.1', '--port', String(port)], { cwd: root, env: { ...process.env, DSH_HOME: work+'/.dsh', REDTRACE_DATA_ROOT: work+'/.redtrace', REDTRACE_SOURCE_ROOT: root }, stdio: ['ignore','pipe','pipe'] })
@@ -87,10 +87,10 @@ try {
   await until(async () => { try { return (await fetch(api+'/health')).ok } catch { return false } }, Boolean)
   const call = async (route, body) => { const response = await fetch(api+route, body ? { method: 'POST', headers: { 'Content-Type':'application/json' }, body: JSON.stringify(body) } : {}); const value = await response.json(); assert.ok(response.ok, JSON.stringify(value)); return value }
   const created = await call('/v2/projects', { mode: 'general', title: 'Fact / Finding / Reporter native fixture', origin: 'Authorized intentionally vulnerable loopback fixture only: '+target, goal: 'Verify retained baseline, proof and report', bootstrap: false }); projectId = created.project.id
-  await call('/v2/projects/'+projectId+'/steps', { role: 'soldier', taskKey: 'fixture', description: 'Verify local fixture auth baseline and debug bypass, register supporting Facts and Finding, then deliver the requested ARTEX report in the same Session', sourceIds: ['origin'] })
+  await call('/v2/projects/'+projectId+'/steps', { role: 'worker', taskKey: 'fixture', description: 'Verify local fixture auth baseline and debug bypass, register supporting Facts and Finding, then deliver the requested ARTEX report in the same Session', sourceIds: ['origin'] })
   if(resumeReport){const verified=await until(()=>call('/v2/projects/'+projectId),g=>g.findings.length&&g.steps.every(s=>s.status==='done'));reportRequested=true;await call('/v2/projects/'+projectId+'/findings/'+verified.findings[0].id+'/report',{})}
   const graph = await until(() => call('/v2/projects/'+projectId), g => g.findings[0]?.report && g.steps.every(s => s.status === 'done'))
-  assert.equal(graph.facts.length, 3); assert.equal(graph.steps.length, 1); assert.ok(graph.steps.every(s => s.role==='soldier'))
+  assert.equal(graph.facts.length, 3); assert.equal(graph.steps.length, 1); assert.ok(graph.steps.every(s => s.role==='worker'))
   const runs = await call('/v2/projects/'+projectId+'/runs'); assert.equal(runs.length, 1); assert.ok(runs.every(r => r.status === 'succeeded')); assert.equal(graph.findings[0].producerRunId,runs[0].id);assert.equal(graph.findings[0].report.runId,runs[0].id)
   const report = await call('/v2/projects/'+projectId+'/evidence/'+graph.findings[0].report.artifactId)
   assert.equal(report.nextOffset, null); assert.match(report.content, /HTTP\/1.1 401/); assert.match(report.content, /HTTP\/1.1 200/); assert.match(report.content, /FIXTURE_ONLY_NOT_A_SECRET/)

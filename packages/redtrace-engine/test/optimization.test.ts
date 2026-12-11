@@ -13,14 +13,14 @@ import {domainTools,TOOL_DOMAINS,domainAction} from '../../redtrace-dsh/src/tool
 import {toolAllowed} from '../src/console-api.ts'
 import {Configuration} from '../src/config.ts'
 import type {EngineConfig,GraphPlanner,Step} from '../src/types.ts'
-const worker={name:'fixture',backend:'mock' as const,provider:'mock',model:'mock',roles:['general','soldier','scout','soldier'] as ('general'|'soldier'|'scout'|'soldier')[],enabled:true,priority:0,maxRunning:100}
+const worker={name:'fixture',backend:'mock' as const,provider:'mock',model:'mock',roles:['general','soldier','scout','worker'] as ('general'|'soldier'|'scout'|'worker')[],enabled:true,priority:0,maxRunning:100}
 const settle=async()=>{for(let i=0;i<30;i++)await new Promise(r=>setImmediate(r))}
 const config={workers:[worker],providers:{},maxSteps:3,maxProjectWorkers:100,maxRunningProjects:10,maxBenchmarkTasks:10,workspaceRoot:os.tmpdir()} as EngineConfig
 
 test('ten Benchmark Graphs each claim three of ten queued Steps; General has identical per-Graph semantics',async()=>{
  for(const mode of ['benchmark','general'] as const){const store=new Store(':memory:'),p=store.createProject({mode,title:mode,origin:'local',goal:'verify'}).project
  const graphs=mode==='benchmark'?Array.from({length:10},(_,i)=>store.createGraph(p.id,{taskKey:String(i),title:String(i),origin:'local',goal:'verify'})):store.projectGraphs(p.id)
- for(const graph of graphs)for(let i=0;i<10;i++)store.forGraph(p.id,graph.id).addStep(p.id,{description:'queued '+i,sourceIds:[graph.originId],priority:i,role:mode==='benchmark'?'soldier':'soldier',taskKey:graph.taskKey??graph.id})
+ for(const graph of graphs)for(let i=0;i<10;i++)store.forGraph(p.id,graph.id).addStep(p.id,{description:'queued '+i,sourceIds:[graph.originId],priority:i,role:mode==='benchmark'?'soldier':'worker',taskKey:graph.taskKey??graph.id})
  const scheduler=new Scheduler(store,config,async({signal})=>new Promise<void>(r=>signal.addEventListener('abort',()=>r(),{once:true})))
  try{scheduler.start();await settle();assert.equal(scheduler.activeRuns.length,graphs.length*3);for(const graph of graphs){assert.equal(store.planningCapacity(p.id,3,graph.id).activeSteps,3);assert.equal(store.forGraph(p.id,graph.id).nodeCount(p.id,'step'),10);const priorities=scheduler.activeRuns.filter(r=>r.graphId===graph.id).map(r=>store.node<Step>(p.id,r.stepId!,'step').priority).sort((a,b)=>b-a);assert.deepEqual(priorities,[9,8,7])}}finally{await scheduler.close();store.close()}}
 })

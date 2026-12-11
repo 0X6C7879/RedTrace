@@ -143,7 +143,7 @@ body .wb-message pre { font-size: .8125rem; line-height: 1.7; color: var(--rt-te
 .wb-messages .audit-event[data-side=right]>.min-w-0{padding:.65rem .85rem;border:1px solid var(--rt-border-soft);border-radius:16px;background:var(--rt-surface)}
 .wb-messages .audit-event[data-side=right] .runtime-event-heading{justify-content:flex-end}
 
-.provider-planner{color:var(--rt-coral)}.provider-dot-planner{background:var(--rt-coral)}.provider-worker{color:var(--rt-violet)}.provider-dot-worker{background:var(--rt-violet)}
+.provider-main{color:var(--rt-cyan)}.provider-dot-main{background:var(--rt-cyan)}.provider-planner{color:var(--rt-coral)}.provider-dot-planner{background:var(--rt-coral)}.provider-worker{color:var(--rt-violet)}.provider-dot-worker{background:var(--rt-violet)}
 
 .wb-project-header{min-height:3rem;padding:.5rem 1rem}
 .wb-project-header>div:first-child{display:flex;align-items:center;gap:.75rem}
@@ -161,7 +161,7 @@ body .wb-message pre { font-size: .8125rem; line-height: 1.7; color: var(--rt-te
 .wb-task-state{margin-top:6px;font-size:11px;color:var(--rt-text-secondary)}.wb-task-state summary{cursor:pointer}.wb-task-state p{max-width:62rem;margin:6px 0;line-height:1.6;overflow-wrap:anywhere}
 .rt-role-token-name{font-size:10px;font-weight:500;text-transform:capitalize}
 
-.wb-conversation-heading{align-items:center;padding:.5rem 1rem;flex-wrap:wrap}.wb-conversation-heading>div:first-child{flex:1;min-width:8rem}.wb-conversation-heading h2{margin:0}.wb-token-summary+button{margin-left:0}.wb-project-actions button:active{background:var(--rt-surface-active)}
+.wb-conversation-heading{align-items:center;padding:.5rem 1rem;flex-wrap:wrap}.wb-conversation-heading>div:first-child{flex:1;min-width:8rem}.wb-conversation-heading h2{margin:0}.wb-token-summary+button,.wb-token-summary+.wb-project-actions{margin-left:0}.wb-project-actions button:active{background:var(--rt-surface-active)}
 
 .wb-conversation-heading>div:first-child{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}.wb-conversation-heading .wb-task-state{margin-top:0}.wb-project-header>button:last-child{margin-left:0}
 

@@ -1,6 +1,6 @@
 import { recoverableModelFailure } from './model-recovery.ts'
 import {readRunTrace} from './run-trace.ts'
-import { coordinatorRole, executionRole } from '../../redtrace-dsh/src/roles.ts'
+import { coordinatorRole, executionRole, executorRole, isGraphPlannerRole } from '../../redtrace-dsh/src/roles.ts'
 import { specialistSchema, parkResumeWhenSchema } from './graph-contracts.ts'
 import { readWorkerInstances } from './workbench.ts'
 import { TASK_PLANNING_TOOLS, taskTodoOwner, type CommanderTodos } from './legion-todos.ts'
@@ -22,8 +22,7 @@ export function legionTools(store: Store, actor: string, projectId: string | und
   const legion = new LegionStore(store,projectId), commander = actor === 'commander', benchmark = !!projectId && store.project(projectId).mode === 'benchmark'
   const settings = () => currentConfig ? currentConfig() : config
   const stepLimit = () => currentConfig ? currentConfig().maxSteps : maxSteps
-  if(commander&&!benchmark)todos ??= legion.planningTodos(projectId!)
-  const tool = (name: string, description: string, parameters: any, execute: (args: any, signal?: AbortSignal) => unknown, terminate: boolean | ((args: any) => boolean) = false): AgentTool => ({
+  const tool =(name: string, description: string, parameters: any, execute: (args: any, signal?: AbortSignal) => unknown, terminate: boolean | ((args: any) => boolean) = false): AgentTool => ({
     name, label: name, description, parameters, executionMode: 'sequential',
     async execute(_id, args, signal) {
       validateToolArguments(name, parameters, args)
@@ -32,7 +31,7 @@ export function legionTools(store: Store, actor: string, projectId: string | und
         for(const key of ['projectId','targetProject']) if((args as Record<string,unknown>)[key]!==undefined && (args as Record<string,unknown>)[key]!==projectId) throw new HttpError(403,'Commander cannot access another Project')
       }
       if (commander && legion.campaign().status !== 'running') throw new HttpError(409, 'Commander is not running')
-      if(benchmark&&!commander&&TASK_PLANNING_TOOLS.has(name)&&step&&(!taskTodoOwner(step,store)||store.assignment(store.run(actor))?.status!=='running'))throw new HttpError(409,'Planning ownership transferred to another task Agent')
+      if(!commander&&TASK_PLANNING_TOOLS.has(name)&&step&&(!taskTodoOwner(step,store)||store.assignment(store.run(actor))?.status!=='running'))throw new HttpError(409,'Planning ownership transferred to another task Agent')
       const result = await execute(args, signal)
       if(commander&&benchmark&&['legion_spawn','legion_park','legion_reactivate','legion_reassign','legion_commander_model','legion_adjust','legion_transfer'].includes(name))legion.checkpointState(projectId!,name)
       const value = JSON.parse(JSON.stringify(result)); return { content: [{ type: 'text', text: JSON.stringify(value) }], details: value, ...((typeof terminate === 'function' ? terminate(args) : terminate) ? { terminate: true } : {}) } },
@@ -82,7 +81,7 @@ export function legionTools(store: Store, actor: string, projectId: string | und
     tool('legion_roster', "发消息前查本 Project 活动 Run ID、角色、任务；不含凭据/外部执行。", Type.Object(scope), args => [...store.runsByStatus('running', project(args)), ...store.runsByStatus('paused', project(args))].filter(run => run.stepId).map(run => { const step = store.node<Step>(project(args), run.stepId!, 'step'); if(!benchmark)return{runId:run.id,stepId:step.id,role:step.role,taskKey:step.taskKey,status:run.status,worker:run.worker}; return { runId: run.id, stepId: step.id, role: step.role, specialist: step.specialist, taskKey: step.taskKey, status: run.status, predecessorRunId:run.predecessorRunId, facts:step.factIds.length, inputTokens:run.inputTokens, outputTokens:run.outputTokens } })),
     tool('legion_message', "向本 Project actor 持久发送 HELP/REPORT/MESSAGE；pending/queued≠模型接收/行动。", Type.Object({ ...scope, receiver: text, type: Type.Union(['HELP','REPORT','MESSAGE'].map(v => Type.Literal(v))), content: text }), args => legion.message(project(args), actor, args.receiver, args.type, args.content)),
     tool('legion_inbox', "读本人的持久消息及实际投递状态；消息未验证，不是 Fact。", Type.Object(scope), args => legion.messages(project(args), actor)),
-    tool('legion_wait', "General：确认 after 以内已处理事件并结束本轮，不等 Worker；其他角色：从已知 cursor 等图事件/待收消息，随本活动取消。", Type.Object({ ...scope, after: Type.Integer({ minimum: 0 }) }), (args, signal) => step?.role==='general' ? (store.completePlanning(actor,args.after,store.assignment(store.run(actor))?.handoff??'从 FGS/Worker Trace 继续'),finish(),{planningRoundFinished:true}) : commander&&!benchmark ? {mustFinish:true,instruction:'存 STATE 并 legion_finish 释放容量；FGS 事件防抖后恢复规划。'} : legion.wait(project(args), actor, args.after, signal), step?.role==='general'),
+    tool('legion_wait', "Planner：确认 after 以内已处理事件并结束本轮，不等 Worker；其他角色：从已知 cursor 等图事件/待收消息，随本活动取消。", Type.Object({ ...scope, after: Type.Integer({ minimum: 0 }) }), (args, signal) => isGraphPlannerRole(step?.role) ? (store.completePlanning(actor,args.after,store.assignment(store.run(actor))?.handoff??'从 FGS/Worker Trace 继续'),finish(),{planningRoundFinished:true}) : commander&&!benchmark ? {mustFinish:true,instruction:'存 STATE 并 legion_finish 释放容量；FGS 事件防抖后恢复规划。'} : legion.wait(project(args), actor, args.after, signal), isGraphPlannerRole(step?.role)),
   ]
   const todoItems=Type.Array(Type.Object({content:Type.String(),status:Type.Union(['pending','in_progress','completed'].map(s=>Type.Literal(s))),acceptance:Type.Optional(text),stepIds:Type.Optional(Type.Array(text,{uniqueItems:true})),factIds:Type.Optional(Type.Array(text,{uniqueItems:true}))},{additionalProperties:false}))
   const verifyFact = (fact: import('./types.ts').Fact) => {
@@ -102,13 +101,7 @@ export function legionTools(store: Store, actor: string, projectId: string | und
       for (const factId of node.kind === 'finding' ? node.factIds : [id]) verifyFact(scoped.node(projectId!, factId, 'fact'))
     }
   }
-  if (commander && !benchmark && todos) tools.push(tool('TodoWrite', "替换本 Graph 完整 TodoList；General 模式仅 Planner 维护。", Type.Object({projectId:text,graphId:text,todos:todoItems},{additionalProperties:false}), args => {
-    store.projectGraph(project(args), args.graphId)
-    todos.replace(args.graphId, args.todos, verifyFact)
-    return { saved: true }
-  }))
-  if(commander&&!benchmark)tools.push(tool('legion_report',"按需请求确证 Finding 报告，优先原 Worker/Session；上下文不可用才增 report-only Soldier。确需独立整合才用 independent=true。",Type.Object({projectId:text,findingId:text,independent:Type.Optional(Type.Boolean())},{additionalProperties:false}),args=>store.requestFindingReport(project(args),args.findingId,args.independent)))
-  if(benchmark&&step&&taskTodoOwner(step,store)) {
+  if(step&&taskTodoOwner(step,store)) {
     const graphId=step.graphId!,scoped=store.forGraph(projectId!,graphId)
     const accept = async(args: {expectedVersion:number;evidenceIds:string[]}, signal?:AbortSignal) => {
         verifyGoalEvidence(scoped,args.evidenceIds)
@@ -122,13 +115,13 @@ export function legionTools(store: Store, actor: string, projectId: string | und
         const task=record?JSON.parse(String(record.data)):undefined
         const instanceOpen=task?.platformInstance?task.platformInstance.status!=='stopped':store.project(projectId!).benchmarkHosts?.[step.taskKey!]?.length
         if(task?.platformCompleted===true&&instanceOpen){
-          if(step.role==='general')throw new HttpError(409,'Confirm managed instance cleanup before accepting; General cannot operate its lifecycle')
+          if(isGraphPlannerRole(step.role))throw new HttpError(409,'Confirm managed instance cleanup before accepting; General cannot operate its lifecycle')
           if(!config)throw new Error('Runtime configuration unavailable')
           await benchmarkInstance(store,config,projectId!,step.taskKey!,'close',signal,actor)
         }
         return store.transaction(()=>{
           const owner=store.assignment(store.run(actor))!;owner.status='done'
-          if(owner.role==='general')store.savePlanner(owner as GraphPlanner);else store.saveNode(owner as Step)
+          if(isGraphPlannerRole(owner.role))store.savePlanner(owner as GraphPlanner);else store.saveNode(owner as Step)
           const goal=scoped.updateGoal(projectId!,step.goalId,{status:'achieved',expectedVersion:args.expectedVersion,evidenceIds:args.evidenceIds});finish();return goal
         })
       }
@@ -139,7 +132,8 @@ export function legionTools(store: Store, actor: string, projectId: string | und
       tool('legion_confirm_transfer',"用本任务 Fact 确认已重验的转移经验。",Type.Object({id:text,factIds:Type.Array(text,{minItems:1})},{additionalProperties:false}),args=>experience().confirm(args.id,projectId!,args.factIds)),
     )
   }
-  if (benchmark && step && taskTodoOwner(step,store)) {
+  if (!benchmark && step && isGraphPlannerRole(step?.role)) tools.push(tool('legion_report',"按需请求确证 Finding 报告，优先原 Worker/Session；上下文不可用才增 report-only Worker。确需独立整合才用 independent=true。",Type.Object({findingId:text,independent:Type.Optional(Type.Boolean())},{additionalProperties:false}),args=>store.requestFindingReport(projectId!,args.findingId,args.independent)))
+  if (step && taskTodoOwner(step,store)) {
     const graphId=step.graphId!, plans=legion.planningTodos(projectId!)
     tools.push(
       tool('legion_todos', "读本任务 Graph 持久 TodoList。",Type.Object({}),()=>plans.list(graphId)),
@@ -147,10 +141,10 @@ export function legionTools(store: Store, actor: string, projectId: string | und
     )
   }
   if(!commander)tools.push(tool('legion_handoff', "存 STATE 后请求新 Agent/Run；旧执行停止、工具结果全结清才自动接力，不重放未知动作。",Type.Object({summary:text,nextWorker:Type.Optional(text)}),args=>{if(args.nextWorker&&!config?.workers.some(w=>w.enabled&&w.name===args.nextWorker&&w.roles?.includes(executionRole(store.project(projectId!).mode,store.assignment(store.run(actor))?.role))))throw new HttpError(422,'Replacement worker must be enabled and support the same role');return legion.queueHandoff(actor,args.summary,args.nextWorker)}))
-  if (benchmark && step?.role === 'general' && taskTodoOwner(step, store)) {
+  if (step && isGraphPlannerRole(step?.role) && taskTodoOwner(step, store)) {
     const scoped=store.forGraph(projectId!,step.graphId!)
     const definition={description:text,sourceIds:Type.Array(text,{minItems:1,uniqueItems:true}),goalId:Type.Optional(text),dependsOn:Type.Optional(Type.Array(text,{uniqueItems:true})),specialist:Type.Optional(specialistSchema),priority:Type.Optional(Type.Integer()),executionProfile:Type.Optional(Type.Union([Type.Literal('direct'),Type.Literal('isolated')]))}
-    const dispatch=(args:any)=>legion.spawn(projectId!,{...args,role:'soldier',graphId:step.graphId!,taskKey:step.taskKey!,parentRunId:actor})
+    const dispatch=(args:any)=>legion.spawn(projectId!,{...args,role:executorRole(store.project(projectId!).mode),graphId:step.graphId!,taskKey:step.taskKey!,parentRunId:actor})
     tools.push(
       tool('legion_step',"本任务排队 Step：sourceIds 为已有证据，dependsOn 等前置 Step 完成并有 Fact 才 claim，不等执行。平台完成后仅派实例清理/验收所需留存证据，不再攻击。",Type.Object(definition,{additionalProperties:false}),dispatch),
       tool('legion_steps',"原子批量排 Step，可含依赖阻塞阶段；Max Step 限 claim 不限创建，sourceIds 仅用已有证据。",Type.Object({steps:Type.Array(Type.Object(definition,{additionalProperties:false}),{minItems:1})},{additionalProperties:false}),args=>store.transaction(()=>args.steps.map(dispatch))),
@@ -161,25 +155,14 @@ export function legionTools(store: Store, actor: string, projectId: string | und
 
     )
   }
-  if(benchmark&&step&&taskTodoOwner(step,store)){const scoped=store.forGraph(projectId!,step.graphId!);tools.push(
+  if(step&&taskTodoOwner(step,store)){const scoped=store.forGraph(projectId!,step.graphId!);tools.push(
       tool('legion_task_stop',"方向耗尽时如实止损，不宣称达成；先结清/取消其他 Worker，保留 Fact/TodoList/Trace。",Type.Object({reason:text,state:text},{additionalProperties:false}),args=>{
         if(scoped.nodes<Step>(projectId!,['step']).some(s=>s.id!==step.id&&['pending','running','paused'].includes(s.status))||store.runsByStatus('unknown',projectId!).some(r=>r.graphId===step.graphId))throw new HttpError(409,'Settle remaining task work before stopping')
         legion.saveState(projectId,actor,args.state);const goal=scoped.node<Goal>(projectId!,step.goalId,'goal');const result=scoped.updateGoal(projectId!,goal.id,{status:'cancelled',expectedVersion:goal.version});scoped.event(projectId!,'legion.task_exhausted',null,{reason:args.reason});finish();return result
       },true),
   )}
-  if (commander && !benchmark) tools.push(tool('legion_step', "在唯一主 FGS 向既有 Pool 创建 Step：sourceIds 为已有证据，dependsOn 等前置 Step 完成并有 Fact 才 claim，可预排未来阶段；独立 Step 并发。specialist 为沿用 Soldier 工具的自定义 Executor，不增 Planner/编队。", Type.Object({projectId:text,description:text,sourceIds:Type.Array(text,{minItems:1}),goalId:Type.Optional(text),dependsOn:Type.Optional(Type.Array(text,{uniqueItems:true})),specialist:Type.Optional(specialistSchema),reportFindingId:Type.Optional(text),priority:Type.Optional(Type.Integer()),executionProfile:Type.Optional(Type.Union([Type.Literal('direct'),Type.Literal('isolated')]))},{additionalProperties:false}), args => {
-    const graph=store.projectGraphs(project(args))[0]
-    if(args.reportFindingId && !args.sourceIds.includes(args.reportFindingId))throw new HttpError(422,'Report Step must reference its Finding in sourceIds')
-    if(args.reportFindingId)store.node(project(args),args.reportFindingId,'finding')
-    return store.forGraph(project(args),graph.id).addStep(project(args),{...args,role:'soldier',taskKey:graph.id,creator:'general'})
-  }))
   if (commander) tools.push(
-    tool('legion_hint',"将用户指令写成本 Graph 未验证 Hint，再通知所属 Agent 并跟踪送达或建 Mission；不广播含糊 Hint。",Type.Object({projectId:text,graphId:text,content:text}),args=>store.forGraph(project(args),args.graphId).addInput(project(args),'hint',args.content,'planner')),
-    ...(!benchmark ? [
-      tool('legion_goal',"沿既有 FGS 层级在本 Project 创建子 Goal。",Type.Object({projectId:text,graphId:Type.Optional(text),description:text,parentId:Type.Optional(text)}),args=>(args.graphId?store.forGraph(project(args),args.graphId):store).addGoal(project(args),args.description,args.parentId??'goal','planner')),
-      tool('legion_update_goal',"用实际 expectedVersion 修订/替换/取消/重开 Goal；验收仍须 legion_accept 及确证。",Type.Object({projectId:text,id:text,expectedVersion:Type.Integer({minimum:1}),description:Type.Optional(text),status:Type.Optional(Type.Union([Type.Literal('open'),Type.Literal('cancelled')])),mode:Type.Optional(Type.Union([Type.Literal('amend'),Type.Literal('replace')]))}),args=>store.updateGoal(args.projectId,args.id,args)),
-    ] : []),
-    tool('legion_update_step',"沿原生版本/隔离检查修订或取消 Mission；运行 Worker 须 sync_step 新契约。",Type.Object({projectId:text,id:text,expectedVersion:Type.Integer({minimum:1}),description:Type.Optional(text),sourceIds:Type.Optional(Type.Array(text,{minItems:1})),goalId:Type.Optional(text),priority:Type.Optional(Type.Number()),status:Type.Optional(Type.Union([Type.Literal('pending'),Type.Literal('cancelled')])),executionProfile:Type.Optional(Type.Union([Type.Literal('direct'),Type.Literal('isolated')])),mode:Type.Optional(Type.Union([Type.Literal('amend'),Type.Literal('replace')]))}),args=>store.updateStep(args.projectId,args.id,args,'planner_cancelled')),
+    tool('legion_hint',"将用户指令写成本 Graph 未验证 Hint，再通知 Planner 并跟踪送达；不广播含糊 Hint，不自行规划。",Type.Object({projectId:text,graphId:text,content:text}),args=>store.forGraph(project(args),args.graphId).addInput(project(args),'hint',args.content,'main')),
     tool('legion_transfer',"将确证源经验转为目标未验证 Hint；目标独立重验，不复制 Fact。",Type.Object({sourceId:Type.Integer({minimum:1}),targetProject:text,taskKey:text,brief:text}),args=>experience().transfer(args.sourceId,args.targetProject,args.taskKey,args.brief)),
     tool('legion_confirm_transfer',"目标重验转移经验后记录该任务实际 Fact ID。",Type.Object({id:text,projectId:text,factIds:Type.Array(text,{minItems:1})}),args=>experience().confirm(args.id,args.projectId,args.factIds)),
     tool('legion_commander_model', "选下轮配置内 Commander 模型，存 STATE 并等本轮结清；不建 key 池/模型 fallback。",Type.Object({worker:text}),args=>{if(!config?.workers.some(w=>w.name===args.worker&&w.enabled&&w.roles?.includes(coordinatorRole(benchmark?'benchmark':'general'))))throw new HttpError(422,'Invalid Commander route');const c=legion.campaign();c.nextWorker=args.worker;legion.saveCampaign(c);return{nextWorker:args.worker}}),
@@ -187,11 +170,9 @@ export function legionTools(store: Store, actor: string, projectId: string | und
     tool('legion_reassign', "在确证安全工具边界按 STATE 将活动 Worker 换为同角色模型/新 Run，不重放未决调用。",Type.Object({projectId:text,runId:text,nextWorker:text,summary:text}),args=>{const run=store.run(args.runId);if(run.projectId!==args.projectId||!run.stepId)throw new HttpError(403,'Run belongs to another Project');const step=store.node<Step>(args.projectId,run.stepId,'step');if(!config?.workers.some(w=>w.enabled&&w.name===args.nextWorker&&w.roles?.includes(executionRole(store.project(projectId!).mode,step.role))))throw new HttpError(422,'Replacement route does not support this role');return legion.requestHandoff(run.id,args.summary,args.nextWorker)}),
     tool('legion_deadline', "显式设 epoch 毫秒截止时间，不猜预算；截止前按剩余工作决定派遣或收尾。", Type.Object({ deadline: Type.Integer({ minimum: 1 }) }), args => legion.setDeadline(args.deadline)),
     tool('legion_board', "读≤100 行 Board：HELP、异常、活动任务、待结结果、其他任务；FGS 详情按需读。", Type.Object({}), () => legion.boardSummary()),
-    ...(!benchmark ? [tool('legion_todos', "General 模式按需读单 Graph TodoList。", Type.Object({projectId:text,graphId:text}),args=>{store.projectGraph(project(args),args.graphId);return todos?.list(args.graphId)??[]})] : []),
-    tool('legion_read_changes', "分页读 Project FGS 增量；legion_finish 仅可确认已交付 cursor，读取≠处理。", Type.Object({ projectId: text, graphId:Type.Optional(text), after: Type.Optional(Type.Integer({ minimum: 0 })), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })) }), args => args.graphId ? store.forGraph(project(args),args.graphId).graphDelta(project(args),args.after,args.limit) : legion.readChanges(project(args), args.after, args.limit)),
+    tool('legion_read_changes',"分页读 Project FGS 增量；legion_finish 仅可确认已交付 cursor，读取≠处理。", Type.Object({ projectId: text, graphId:Type.Optional(text), after: Type.Optional(Type.Integer({ minimum: 0 })), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })) }), args => args.graphId ? store.forGraph(project(args),args.graphId).graphDelta(project(args),args.after,args.limit) : legion.readChanges(project(args), args.after, args.limit)),
     tool('legion_read_node', "读当前 FGS 节点/关联 Fact 摘要；detail=doc 展开 Doc/Evidence/Report 引用，legion_evidence_read 读原字节。", Type.Object({ projectId: text, id: text, detail: Type.Optional(Type.Union([Type.Literal('summary'), Type.Literal('doc')])) }), args => store.readNode(args.projectId, args.id, args.detail)),
-    tool('legion_accept', "以当前确证 Fact/Finding 和实际 expectedVersion 验收 Goal；Step/消息完成不是证明。", Type.Object({ projectId: text, goalId: text, expectedVersion: Type.Integer({ minimum: 1 }), evidenceIds: Type.Array(text, { minItems: 1 }) }), args => {verifyGoalEvidence(store,args.evidenceIds);return store.updateGoal(args.projectId, args.goalId, { status: 'achieved', expectedVersion: args.expectedVersion, evidenceIds: args.evidenceIds })}),
-    tool('legion_park', "以明确阻塞/恢复条件 Park 任务；只请求停止，不证明已停。", Type.Object({ projectId: text, taskKey: text, reason: text, resumeCondition: text, resumeWhen: Type.Optional(parkResumeWhenSchema) }), args => legion.park(args.projectId, args.taskKey, args.reason, args.resumeCondition, args.resumeWhen)),
+    tool('legion_park',"以明确阻塞/恢复条件 Park 任务；只请求停止，不证明已停。", Type.Object({ projectId: text, taskKey: text, reason: text, resumeCondition: text, resumeWhen: Type.Optional(parkResumeWhenSchema) }), args => legion.park(args.projectId, args.taskKey, args.reason, args.resumeCondition, args.resumeWhen)),
     tool('legion_reactivate', "仅旧执行已停、未知结果已结清后恢复任务。", Type.Object({ projectId: text, taskKey: text, reason: text }), args => legion.reactivate(args.projectId, args.taskKey, args.reason)),
     ...(!benchmark && commander ? [tool('legion_stop', "合理方向耗尽且无 pending/running/paused/恢复中/unknown 工作才停止 Project，不宣称成功；保留 TodoList/FGS，用户 Hint/手动恢复可继续。", Type.Object({reason:text,state:text},{additionalProperties:false}), args => {
       const steps=store.nodes<Step>(projectId!,['step'])
@@ -204,8 +185,10 @@ export function legionTools(store: Store, actor: string, projectId: string | und
     tool('legion_finish', "保存 STATE，仅确认已交付且处理的 Project cursor；结束本轮，不结束整个 campaign。", Type.Object({ processed: Type.Record(Type.String(), Type.Integer({ minimum: 0 })), state: text }), args => { const saved = legion.finishCommand(args.processed, args.state, false); finish(); return saved }, true),
   )
   if(!benchmark) {
-    const allowed = new Set(commander ? ['legion_state','legion_roster','legion_experience_search','legion_experience_capture','legion_message','legion_inbox','legion_wait','TodoWrite','legion_todos','legion_goal','legion_update_goal','legion_step','legion_report','legion_update_step','legion_hint','legion_evidence_read','legion_read_run','legion_commander_model','legion_models','legion_stop','legion_read_changes','legion_read_node','legion_accept','legion_finish'] : ['legion_state','legion_message','legion_inbox','legion_wait','legion_handoff'])
-    return tools.filter(t=>allowed.has(t.name)).map(t=>({...t,description:t.description.replaceAll('Commander','Planner').replaceAll('Sapper show/doc','FGS show/doc')}))
+    const general = (t: AgentTool) => ({...t, description: t.description.replaceAll('Commander','Main').replaceAll('Soldier','Worker')})
+    if(!commander && isGraphPlannerRole(step?.role)) return tools.map(general)
+    const allowed = new Set(commander ? ['legion_state','legion_roster','legion_experience_search','legion_experience_capture','legion_message','legion_inbox','legion_wait','legion_hint','legion_evidence_read','legion_read_run','legion_commander_model','legion_models','legion_park','legion_reactivate','legion_stop','legion_read_changes','legion_read_node','legion_finish'] : ['legion_state','legion_message','legion_inbox','legion_wait','legion_handoff'])
+    return tools.filter(t=>allowed.has(t.name)).map(general)
   }
   return tools.filter(t=>step?.role==='general' || t.name==='legion_experience_search'&&!!step&&taskTodoOwner(step,store) || !['legion_experience_capture','legion_experience_search','legion_confirm_transfer','legion_roster'].includes(t.name)).map(t=>t.name==='legion_roster'?roster:t)
 }

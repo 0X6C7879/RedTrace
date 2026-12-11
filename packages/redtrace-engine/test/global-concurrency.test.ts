@@ -13,7 +13,7 @@ test('legacy global limits do not cap parallel Workers across projects', async (
   configuration.initialize()
   configuration.commit(configuration.read().revision, raw => {
     raw.runtime = { max_workers: 1, max_project_workers: 3, max_running_projects: 2 }
-    raw.workers = ['a', 'b'].map(name => ({ name, provider: 'mock', roles: ['soldier'], max_running: 3 }))
+    raw.workers = ['a', 'b'].map(name => ({ name, provider: 'mock', roles: ['soldier','worker'], max_running: 3 }))
   })
   const config = configuration.resolvedSnapshot().config
   const projects = ['A', 'B'].map(title => store.createProject({ title, origin: 'local fixture', goal: 'verify concurrency' }).project)

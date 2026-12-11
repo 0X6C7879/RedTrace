@@ -185,7 +185,7 @@ test('family tools require the live Agent task and its Engine server even with a
   try {
     for (const execution of [{}, { agent: { id: 'unknown' } }]) await assert.rejects(tool.execute(args, execution), /no live task/)
     harness.task.type = 'general'
-    await assert.rejects(tool.execute(args, harness.execution), /soldier tools are not available to general/)
+    await assert.rejects(tool.execute(args, harness.execution), /tools are not available to general/)
     harness.task.type = 'soldier'; delete harness.task.server
     await assert.rejects(tool.execute(args, harness.execution), /missing its Engine server/)
     disposeState()

@@ -1,4 +1,4 @@
-import { executionRole, isReportStep } from '../../redtrace-dsh/src/roles.ts'
+import { executionRole, isReportStep, isGraphPlannerRole } from '../../redtrace-dsh/src/roles.ts'
 import { RECOVERABLE_MODEL_FAILURES, recoverableModelFailure, modelRecoveryDelay, recoveryWorker } from './model-recovery.ts'
 import { chatSlots } from './chat.ts'
 import { LegionStore } from './legion-store.ts'
@@ -44,9 +44,9 @@ export class Scheduler {
   wake() { if (this.closed || this.scheduled) return; this.scheduled = true; queueMicrotask(() => { this.scheduled = false; if (!this.closed) this.dispatch() }) }
   private select(resume: Run | undefined, step: TaskAssignment, active: Run[], commands: ReturnType<typeof chatSlots>) {
     const count = (name: string) => active.filter(r => r.worker === name).length+commands.filter(c=>c.workerName===name).length
-    const previous=step.role==='general'?this.store.forGraph(step.projectId,step.graphId!).runs(step.projectId,{activity:'plan',limit:1})[0]:undefined
+    const previous=isGraphPlannerRole(step.role)?this.store.forGraph(step.projectId,step.graphId!).runs(step.projectId,{activity:'plan',limit:1})[0]:undefined
     const preferred=previous?.worker
-    return this.config.workers.map(w => this.selectWorker(w, step.role==='general'?'plan':'execute', step)).map(w => !w ? w : resume?.provider && this.config.providers?.[resume.provider]?.models.some(m=>m.id===resume.model) ? {...w, provider:resume.provider, model:resume.model} : previous?.status==='failed' && recoverableModelFailure(previous.failureCode) ? recoveryWorker(this.config,w,previous) : w).filter((w): w is Worker => !!w && w.enabled && (!step.nextWorker || w.name===step.nextWorker) && !!w.roles?.includes(executionRole(this.store.project(step.projectId).mode, step.role)) && (!resume || w.name === resume.worker && w.backend === resume.backend) && !capacityFull(this.config,w,undefined,active,commands))
+    return this.config.workers.map(w => this.selectWorker(w, isGraphPlannerRole(step.role)?'plan':'execute', step)).map(w => !w ? w : resume?.provider && this.config.providers?.[resume.provider]?.models.some(m=>m.id===resume.model) ? {...w, provider:resume.provider, model:resume.model} : previous?.status==='failed' && recoverableModelFailure(previous.failureCode) ? recoveryWorker(this.config,w,previous) : w).filter((w): w is Worker => !!w && w.enabled && (!step.nextWorker || w.name===step.nextWorker) && !!w.roles?.includes(executionRole(this.store.project(step.projectId).mode, step.role)) && (!resume || w.name === resume.worker && w.backend === resume.backend) && !capacityFull(this.config,w,undefined,active,commands))
       .sort((a,b) => a.priority-b.priority || Number(b.name===preferred)-Number(a.name===preferred) || count(a.name)-count(b.name) || a.name.localeCompare(b.name))[0]
   }
   private dispatch() {
@@ -76,17 +76,17 @@ export class Scheduler {
         const capacities=new Map<Step['graphId'],ReturnType<Store['planningCapacity']>>()
         for(const step of queue) {
           if(project.mode==='benchmark' && questionLimit!==null && !activeQuestions.has(step.graphId) && activeQuestions.size>=questionLimit)continue
-          if(step.role!=='general'&&!this.store.stepReady(step as Step))continue
+          if(!isGraphPlannerRole(step.role)&&!this.store.stepReady(step as Step))continue
           const reserved=runs.some(r=>r.stepId===step.id&&r.activity==='execute')
-          if(step.role!=='general'&&!reserved) {
+          if(!isGraphPlannerRole(step.role)&&!reserved) {
             if(!capacities.has(step.graphId))capacities.set(step.graphId,this.store.planningCapacity(project.id,this.config.maxSteps,step.graphId??undefined))
             if(capacities.get(step.graphId)!.remainingSteps===0)continue
           }
-          const readyAt=step.role==='general'?this.store.plannerWakeAt(step as GraphPlanner):step.retryAfter??0
+          const readyAt=isGraphPlannerRole(step.role)?this.store.plannerWakeAt(step as GraphPlanner):step.retryAfter??0
           if(readyAt>Date.now()){nextWakeAt=Math.min(nextWakeAt,readyAt);continue}
-          const resume=step.status==='paused'?runs.find(r=>step.role==='general'?r.activity==='plan'&&r.graphId===step.graphId:r.stepId===step.id):undefined
+          const resume=step.status==='paused'?runs.find(r=>isGraphPlannerRole(step.role)?r.activity==='plan'&&r.graphId===step.graphId:r.stepId===step.id):undefined
           const worker=this.select(resume,step,active,commands);if(!worker)continue
-          const run=step.role==='general'?this.store.forGraph(project.id,step.graphId!).claim(project.id,'plan',worker):this.store.claim(project.id,'execute',worker,step.id);active.push(run);this.launch(run,worker);progress=true;break
+          const run=isGraphPlannerRole(step.role)?this.store.forGraph(project.id,step.graphId!).claim(project.id,'plan',worker):this.store.claim(project.id,'execute',worker,step.id);active.push(run);this.launch(run,worker);progress=true;break
         }
       }
       if(projects.length)this.cursor=(this.cursor+1)%projects.length

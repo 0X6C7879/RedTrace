@@ -1,4 +1,4 @@
-import { executorRole, coordinatorRole } from '../../redtrace-dsh/src/roles.ts'
+import { executorRole, coordinatorRole, plannerRole, isGraphPlannerRole } from '../../redtrace-dsh/src/roles.ts'
 import { randomUUID } from 'node:crypto'
 import type { SQLInputValue } from 'node:sqlite'
 import { CommanderTodos } from './legion-todos.ts'
@@ -313,7 +313,7 @@ export class LegionStore {
       this.active(projectId)
       if (this.budget(Date.now(),projectId).phase === 'ended') throw new HttpError(409, 'Campaign has ended; no new Missions')
       if (this.store.project(projectId).mode === 'general') {
-        if (mission.role !== 'soldier' || mission.parentRunId || mission.escalationReason) throw new HttpError(422, 'General mode uses General-assigned Soldier or custom Executor Steps')
+        if (mission.role !== executorRole('general') || mission.escalationReason) throw new HttpError(422, 'General mode dispatches Planner-assigned Worker or custom Executor Steps')
       }
       if (mission.specialist) mission = { ...mission, role: executorRole(this.store.project(projectId).mode) }
       requiredText(mission.taskKey, 'taskKey')
@@ -333,8 +333,8 @@ export class LegionStore {
           mission={...mission,role:(task?.platformMetadata?.flag_count??0)>1||upgrade?'general':'soldier'}
         }
       }
-      if (mission.role === 'general') return this.store.addPlanner(projectId,graph.id,mission)
-      if (mode === 'general' && mission.role !== 'soldier') throw new HttpError(422, 'General mode requires Soldier')
+      if (isGraphPlannerRole(mission.role)) return this.store.addPlanner(projectId,graph.id,mission)
+      if (mode === 'general' && mission.role !== executorRole(mode)) throw new HttpError(422, 'General mode requires Worker')
       if (!mission.parentRunId) {
         const active = this.steps(projectId, mission.taskKey).filter(s => ['pending','running','paused'].includes(s.status))
         if (active.some(s => s.role === mission.role && s.description === mission.description)) throw new HttpError(409, 'Assign a different angle from the active Worker')
@@ -347,7 +347,7 @@ export class LegionStore {
         const run = this.store.run(mission.parentRunId)
         if (run.projectId !== projectId || run.status !== 'running' || run.activity !== 'plan') throw new HttpError(403, 'Delegating Run is not active in this Project')
         const planner=this.store.assignment(run)
-        if(run.activity!=='plan'||planner?.role!=='general'||planner.status!=='running'||planner.taskKey!==mission.taskKey||mission.role!=='soldier')throw new HttpError(403,'General may delegate only same-task Soldier missions')
+        if(run.activity!=='plan'||!isGraphPlannerRole(planner?.role)||planner!.status!=='running'||planner!.taskKey!==mission.taskKey||mission.role!==executorRole(mode))throw new HttpError(403,'Planner may delegate only same-task Worker missions')
         let goal=this.store.node<Goal>(projectId,mission.goalId??planner.goalId,'goal')
         while(goal.id!==planner.goalId&&goal.parentId)goal=this.store.node<Goal>(projectId,goal.parentId,'goal')
         if(goal.id!==planner.goalId)throw new HttpError(403,'Delegation escapes the assigned Goal')

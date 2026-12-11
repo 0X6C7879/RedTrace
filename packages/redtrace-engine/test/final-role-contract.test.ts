@@ -2,41 +2,41 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {Store} from '../src/store.ts'
 import {LegionStore} from '../src/legion-store.ts'
-import {graphTools,launchContext,generalPlanningContext,taskPlanningContext} from '../src/runner.ts'
+import {graphTools,launchContext,taskPlanningContext} from '../src/runner.ts'
+import {executorRole,plannerRole} from '../../redtrace-dsh/src/roles.ts'
 import type {EngineConfig,Step,Run} from '../src/types.ts'
 const worker={name:'fixture',backend:'mock' as const,provider:'mock',model:'mock',enabled:true,maxRunning:4,priority:0}
 const config={workspaceRoot:'/tmp/redtrace-final-contract',maxSteps:2} as EngineConfig
 
-for(const mode of ['general','benchmark'] as const)test(mode+' Executor receives Planner identity and FGS evidence/cursors, never Planner scheduling fields',async()=>{
+for(const mode of ['general','benchmark'] as const)test(mode+' Executor receives real Planner identity and FGS evidence/cursors, never Planner scheduling fields',async()=>{
  const store=new Store(':memory:');try{
  const p=store.createProject({mode,title:'contract',origin:'local',goal:'verify'}).project,g=mode==='benchmark'?store.createGraph(p.id,{taskKey:'T',title:'T',origin:'local',goal:'verify'}):store.projectGraphs(p.id)[0],s=store.forGraph(p.id,g.id)
  if(mode==='benchmark')store.addPlanner(p.id,g.id,{description:'plan',sourceIds:[g.originId]})
- const prun=mode==='benchmark'?s.claim(p.id,'plan',worker):undefined
- const step=s.addStep(p.id,{role:'soldier',taskKey:'T',description:'execute',sourceIds:[g.originId]}),run=store.claim(p.id,'execute',worker,step.id),payload=launchContext(s,run.id)
- assert.equal(payload.taskPlanner?.receiver,prun?.id??'commander');assert.equal(payload.taskPlanner?.role,'general')
+ const prun=s.claim(p.id,'plan',worker)
+ const step=s.addStep(p.id,{role:executorRole(mode),taskKey:mode==='benchmark'?'T':g.id,description:'execute',sourceIds:[g.originId]}),run=store.claim(p.id,'execute',worker,step.id),payload=launchContext(s,run.id)
+ assert.equal(payload.taskPlanner?.receiver,prun.id);assert.equal(payload.taskPlanner?.role,plannerRole(mode))
  for(const key of ['acknowledgementBoundary','planningCapacity','planningTodos'])assert(!(key in payload),key)
  const tools=graphTools({store:s,run,worker,config,signal:new AbortController().signal},()=>{})
- for(const name of ['legion_roster','legion_experience_capture','legion_experience_search','TodoWrite'])assert(!tools.some(t=>t.name===name),name)
+ for(const name of ['legion_roster','legion_experience_capture','legion_experience_search','TodoWrite','legion_step'])assert(!tools.some(t=>t.name===name),name)
  for(const [name,args] of [['read_graph',{}],['read_graph',{id:g.originId}],['read_graph_delta',{}]] as const){
  const result=(await tools.find(t=>t.name===name)!.execute('fixture',args)).details as Record<string,unknown>
  for(const key of ['acknowledgementBoundary','planningCapacity','planningTodos'])assert(!(key in result),name+':'+key)
  if(name==='read_graph_delta')assert('cursor' in result)
  }
- if(prun){const names=graphTools({store:s,run:prun,worker,config,signal:new AbortController().signal},()=>{});assert((await names.find(t=>t.name==='read_graph')!.execute('planner',{})).details);assert('acknowledgementBoundary' in ((await names.find(t=>t.name==='read_graph')!.execute('planner',{})).details as object))}
+ {const names=graphTools({store:s,run:prun,worker,config,signal:new AbortController().signal},()=>{});assert((await names.find(t=>t.name==='read_graph')!.execute('planner',{})).details);assert('acknowledgementBoundary' in ((await names.find(t=>t.name==='read_graph')!.execute('planner',{})).details as object))}
  assert(taskPlanningContext(store,step).taskPlanner)
  }finally{store.close()}
 })
 
-test('General Resume carries Frontier, deltas, reports and unfinished Todo, not full overview or Origin',()=>{
+test('General Planner round input is bounded: incremental rounds drop full overview/scope, carry only frontier+deltas',()=>{
  const store=new Store(':memory:');try{
- const p=store.createProject({title:'resume',origin:'local',goal:'verify'}).project,l=new LegionStore(store,p.id),g=store.projectGraphs(p.id)[0]
- l.planningTodos(p.id).replace(g.id,[{content:'remaining',status:'pending'}]);l.claimCommand()
- const first=generalPlanningContext(store,p.id);assert(first.scope&&first.goal&&first.overview&&first.frontier)
- l.finishCommand({[p.id]:first.changes.cursor},'confirmed');l.claimCommand()
- store.addFact(p.id,'new report',{evidence:[{description:'local fixture'}]})
- const next=generalPlanningContext(store,p.id,true)
- assert(!('scope' in next));assert(!('goal' in next));assert(!('overview' in next));assert(next.frontier)
- assert(next.changes.events.some(e=>e.type==='fact.added'));assert.deepEqual(next.planningTodos,[{content:'remaining',status:'pending'}])
+ const p=store.createProject({title:'resume',origin:'local',goal:'verify'}).project,g=store.projectGraphs(p.id)[0],s=store.forGraph(p.id,g.id)
+ const run=s.claim(p.id,'plan',worker)
+ const first=launchContext(s,run.id,2,false) as any;assert(first.scope&&first.goal&&first.plannerRound.overview&&!first.plannerRound.frontier)
+ s.addFact(p.id,'new report',{evidence:[{description:'local fixture'}]})
+ const next=launchContext(s,run.id,2,true) as any
+ assert(!('scope' in next));assert(!('goal' in next));assert(!next.plannerRound.overview);assert(next.plannerRound.frontier)
+ assert(next.plannerRound.triggers.events.some((e:{type:string})=>e.type==='fact.added'))
  }finally{store.close()}
 })
 

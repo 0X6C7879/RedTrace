@@ -22,6 +22,17 @@ test('audit timeline shows paired tool names, full commands, and result text', (
   assert.equal(page.eventPayload(shellResult), ' M static/audit.js')
 })
 
+test('a call-less started duplicate is hidden via the O(1) canonical index, not an O(n) scan', () => {
+  const canonical = { kind: 'tool.started', title: 'glob', call_id: 'g1', run_id: 'r1' }
+  const duplicate = { kind: 'tool.started', title: 'glob', run_id: 'r1', data: { id: 'g1' } }
+  const unrelated = { kind: 'tool.started', title: 'bash', run_id: 'r1', data: { id: 'z9' } }
+  page.events = [canonical, duplicate, unrelated]
+  page.reindexEvents()
+  assert.equal(page.isRedundantStarted(duplicate), true)
+  assert.equal(page.isRedundantStarted(canonical), false)
+  assert.equal(page.isRedundantStarted(unrelated), false)
+})
+
 test('completed tool without text output renders an explicit placeholder', () => {
   assert.match(page.eventPayload({ kind: 'tool.completed' }), /未返回可显示的文本输出/)
 })

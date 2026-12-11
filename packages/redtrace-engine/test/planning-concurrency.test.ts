@@ -55,9 +55,9 @@ test('resident planning tools enforce live Max Step in both project modes and qu
   assert.equal(new LegionStore(store, p.id).questionCapacity(config.maxBenchmarkTasks).taskSlots, 0)
   const g = store.createProject({ mode: 'general', title: 'directions', origin: 'local fixture', goal: 'verify' }).project
   config={...config,maxSteps:1}
-  legion.claimCommand(g.id)
-  const general = legionTools(store, 'commander', g.id, 1, () => {}, config, undefined, () => config)
-  const add = (description: string) => general.find(t => t.name === 'legion_step')!.execute('fixture', { projectId: g.id, description, sourceIds: ['origin'] })
+  const gplan = store.forGraph(g.id, store.projectGraphs(g.id)[0].id).claim(g.id, 'plan', { name: 'fixture', backend: 'mock' })
+  const general = legionTools(store, gplan.id, g.id, 1, () => {}, config, undefined, () => config)
+  const add = (description: string) => general.find(t => t.name === 'legion_step')!.execute('fixture', { description, sourceIds: ['origin'] })
   await add('direction one'); await add('direction two')
   config = { ...config, maxSteps: 2 }; await add('direction three')
   assert.equal(store.planningCapacity(g.id, config.maxSteps).remainingSteps, 2)
@@ -92,7 +92,7 @@ test('Scheduler fills question slots first, refills on completion and hot-loads 
 test('General Max Step limits execution of existing queued directions, excludes unmet dependencies and hot-loads upward', async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'general-frontier-')), c = new Configuration(root); c.initialize()
   const config = { ...c.resolvedSnapshot().config, maxProjectWorkers: 10, maxSteps: 2,
-    workers: [{ name: 'pool', enabled: true, priority: 0, maxRunning: 20, backend: 'mock' as const, provider: 'mock', model: 'mock', roles: ['soldier' as const] }] }
+    workers: [{ name: 'pool', enabled: true, priority: 0, maxRunning: 20, backend: 'mock' as const, provider: 'mock', model: 'mock', roles: ['worker' as const] }] }
   const store = new Store(':memory:'), done = new Map<string, () => void>()
   const scheduler = new Scheduler(store, config, async ({ run, signal }) => new Promise<void>(resolve => { done.set(run.id, resolve); signal.addEventListener('abort', () => resolve(), { once: true }) }))
   const p = store.createProject({ mode: 'general', title: 'directions', origin: 'local fixture', goal: 'verify' }).project
@@ -132,7 +132,7 @@ test('settings and planner contracts retain one Max Step setting for both modes'
   const root = path.resolve(import.meta.dirname, '../../..'), html = readFileSync(root + '/static/index.html', 'utf8')
   assert(html.includes('最大题目并发')); assert(html.includes('每张 Graph 执行 Step 上限'))
   assert(html.includes('max_benchmark_tasks:Number(value.tasks.commander.max_benchmark_tasks)'))
-  const general = legionMission('general','general')
+  const general = legionMission('planner','general')
   const benchmark = readFileSync(root + '/packages/redtrace-engine/prompts/benchmark-commander.md', 'utf8')
   assert(general.includes('非终身尝试/创建预算/队列目标'))
   assert(benchmark.includes('先填满 targetTasks 内不同合格任务，再增援'))
@@ -143,20 +143,15 @@ test('native planners fill distinct ready slots and read hot-loaded targets in t
   const root = mkdtempSync(path.join(os.tmpdir(), 'native-planning-capacity-')), configuration = new Configuration(root); configuration.initialize()
   const store = new Store(':memory:'), legion = new LegionStore(store), observed: any[] = []
   const benchmark = store.createProject({ mode: 'benchmark', title: 'questions', origin: 'local fixture', goal: 'verify' }).project
-  const general = store.createProject({ mode: 'general', title: 'directions', origin: 'local fixture', goal: 'verify' }).project
   for (const taskKey of ['A','B','C']) store.createGraph(benchmark.id, { taskKey, title: taskKey, origin: 'local fixture', goal: 'verify' })
   const server = createServer(async (req, res) => {
     let raw = ''; for await (const chunk of req) raw += chunk
     const body = domainFixtureRequest(JSON.parse(raw),res), text = body.messages.map((m: any) => typeof m.content === 'string' ? m.content : (m.content ?? []).map((b: any) => b.text ?? '').join('\n')).join('\n')
     const id = text.match(/分配 Project=(proj_\d+)/)![1]
     const capacity = JSON.parse([...text.matchAll(/当前规划容量：(\{[^\n]+\})/g)].at(-1)![1]); observed.push({ id, ...capacity })
-    const bench = id === benchmark.id
-    const queued=store.nodes(general.id,['step']).length
-    const available = bench ? capacity.taskSlots : Math.max(0,Math.min(3,capacity.maxSteps)-queued)
-    const name = available > 0 ? bench ? 'legion_spawn' : 'legion_step' : bench ? 'legion_wait' : 'legion_finish'
-    const args = available > 0 ? bench ? { taskKey: capacity.unassignedTaskKeys[0], role: 'soldier', mission: 'recon independent question ' + capacity.unassignedTaskKeys[0] }
-      : { projectId: id, description: 'distinct ready direction ' + (queued + 1), sourceIds: ['origin'] }
-      : bench ? {through:0} : { processed: {}, state: 'Existing independent directions cover configured Max Step; wait for new evidence.' }
+    const available = capacity.taskSlots
+    const name = available > 0 ? 'legion_spawn' : 'legion_wait'
+    const args = available > 0 ? { taskKey: capacity.unassignedTaskKeys[0], role: 'soldier', mission: 'recon independent question ' + capacity.unassignedTaskKeys[0] } : { through: 0 }
     res.writeHead(200, { 'Content-Type': 'text/event-stream' })
     res.end('data: ' + JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', created: 1, model: 'fixture', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-' + observed.length, type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, finish_reason: 'tool_calls' }] }) + '\n\ndata: [DONE]\n\n')
   })
@@ -165,7 +160,7 @@ test('native planners fill distinct ready slots and read hot-loaded targets in t
     raw.runtime = { max_project_workers: 10, max_running_projects: 5 }
     raw.tasks!.commander.max_intents = 2; raw.tasks!.commander.max_benchmark_tasks = 2
     raw.providers = { fixture: { api: 'openai-completions', base_url: 'http://127.0.0.1:' + (server.address() as any).port + '/v1', api_key: 'fixture', models: [{ id: 'fixture', context_window: 100000, max_tokens: 1000, reasoning: 'off', reasoning_efforts: false }] } }
-    raw.workers = [{ name: 'general', provider: 'fixture', model: 'fixture', roles: ['commander','general'], max_running: 5 }]
+    raw.workers = [{ name: 'general', provider: 'fixture', model: 'fixture', roles: ['commander','general','main','planner','worker'], max_running: 5 }]
   })
   const { Context } = await load('vendor/deepseek-harness/vendor/cordis/lib/index.js'), ctx = new Context()
   const engine: any = { store, legion, configuration, commanderSessions: new Map(), sessionRefresh: new Map() }
@@ -182,20 +177,16 @@ test('native planners fill distinct ready slots and read hot-loaded targets in t
     ctx.on('session/event',(_session:any,event:any)=>{if(event.type==='tool/result'&&event.data.message?.isError)nativeToolErrors.push(event.data)})
     const { runCommander } = await import(new URL('../compat/legion.mjs', import.meta.url).href)
     const cycle = (id: string) => runCommander(ctx, engine, configuration.resolvedSnapshot().config.workers[0], AbortSignal.timeout(10000), id)
-    await cycle(benchmark.id); await cycle(general.id)
+    await cycle(benchmark.id)
     assert.equal(legion.questionCapacity.call(new LegionStore(store, benchmark.id), 2).activeTasks, 2)
-    assert.equal(store.nodeCount(general.id,'step'), 2)
     const agent = engine.commanderSessions.get(benchmark.id).handle.agent
     configuration.commit(configuration.read().revision, raw => { raw.tasks!.commander.max_intents = 3; raw.tasks!.commander.max_benchmark_tasks = 3 })
-    await cycle(benchmark.id); await cycle(general.id)
+    await cycle(benchmark.id)
     assert.equal(engine.commanderSessions.get(benchmark.id).handle.agent, agent)
     assert.equal(new LegionStore(store, benchmark.id).questionCapacity(3).activeTasks, 3)
-    assert.equal(store.nodeCount(general.id,'step'), 3)
     configuration.commit(configuration.read().revision, raw => { raw.tasks!.commander.max_benchmark_tasks = 5; raw.tasks!.commander.max_intents = 5 })
-    await cycle(benchmark.id); await cycle(general.id)
+    await cycle(benchmark.id)
     assert.equal(store.nodes(benchmark.id, ['step']).length, 3, 'fewer remaining questions: do not invent or duplicate missions')
-    assert.equal(store.nodes(general.id, ['step']).length, 3, 'fewer distinct viable directions: do not manufacture work to fill Max Step')
-    assert(observed.some(c => c.id === general.id && c.maxSteps === 3 && c.remainingSteps === 3))
     assert(observed.some(c => c.id === benchmark.id && c.maxTasks === 5 && c.targetTasks === 3 && c.taskSlots === 0))
     assert(changedDuringStep,'configuration changed after the native step captured its declarations')
     assert.deepEqual(nativeToolErrors,[],'configuration refresh must preserve the current step tool identities')

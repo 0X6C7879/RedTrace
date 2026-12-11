@@ -13,7 +13,7 @@ const native = createRequire(import.meta.url)('../src/native/redtrace_native.nod
   legionMission: (role: string, mode: string, planning: boolean, platform: string, assets: string[]) => string
   NativeGraphNotice: new (cursor: number, step: string | null, critical: boolean, stopped: boolean, version: number, bound: number, hasStep: boolean, seq: number) => {ingest(events: unknown[]): number; finish(cursor?: number): string}
 }
-const missionAssets = ['sapper-fact-layers','benchmark-commander','general-planner','reporter'].map(name => readFileSync(new URL(`../prompts/${name}.md`, import.meta.url), 'utf8'))
+const missionAssets = ['sapper-fact-layers','benchmark-commander','general-planner','reporter','general-main'].map(name => readFileSync(new URL(`../prompts/${name}.md`, import.meta.url), 'utf8'))
 
 test('native Mission accepts the DSH mode-role contract and rejects legacy roles', () => {
   for (const [mode, roles] of Object.entries(MODE_ROLES)) {
