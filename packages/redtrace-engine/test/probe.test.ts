@@ -164,7 +164,7 @@ test('ProbeRunner: principal → 可达 candidate Fact 喂拓扑投影，project
   assert.equal(obs.condition.payloadClass, 'reachability')
   // 把它放进一张图，拓扑投影应认出这条 attacker->svc01 候选边（未探索）
   const project: Project = {
-    id: 'p', title: 't', mode: 'ctf', objective: 'o', status: 'active', bootstrap: false, createdAt: '2026-01-01',
+    id: 'p', title: 't', mode: 'benchmark', objective: 'o', status: 'active', bootstrap: false, createdAt: '2026-01-01',
     revision: 0, planningRevision: 0, decidedRevision: 0, retryAfter: 0, factSeq: 0, endedSeq: 0,
     acknowledgedFactSeq: 0, acknowledgedEndedSeq: 0, initialPlanningPending: false, planningRetryPending: false,
   }
