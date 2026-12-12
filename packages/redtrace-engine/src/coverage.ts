@@ -12,7 +12,7 @@ import type { Graph, ObservationOutcome } from './types.ts'
  *   handle     = observation.subject (+ condition.path)        什么能碰
  *   action     = observation.condition.method                  怎么探
  *   hypothesis = observation.condition.payloadClass || vector  开放标签的弱点/子目标
- *   state      = state machine derived from outcome / leavesUntested
+ *   state      = state machine derived from outcome / leavesUntested (obs.candidate ⇒ 已发现未测 discovered)
  *   evidence   = the Facts (and their Steps) that produced or flagged the atom
  *
  * dedupe key = hash(handle, action, hypothesis), computed here (pure); it merges duplicate probes.
@@ -132,9 +132,12 @@ export function projectFrontier(graph: Graph): FrontierView {
     const goalId = factGoal(fact)
 
     const atom = touch(handle, action, hypothesis, goalId)
-    const state = OUTCOME_STATE[obs.outcome]
+    // A `candidate` observation records an enumerated-but-untested atom (probe/worker 建表), not a test
+    // outcome: it lands as 'discovered' and carries no claim, keeping its own (handle, action, hypothesis).
+    // 'discovered' has the lowest non-zero rank, so it seeds a fresh atom but never downgrades a tested one.
+    const state = obs.candidate ? 'discovered' : OUTCOME_STATE[obs.outcome]
     if (RANK[state] >= RANK[atom.state]) atom.state = state
-    if (obs.outcome === 'confirmed') atom.claim = 'positive' // worker claim, not a gate verdict
+    if (obs.outcome === 'confirmed' && !obs.candidate) atom.claim = 'positive' // worker claim, not a gate verdict
     addFact(atom, fact.id)
     for (const sid of [...(fact.producerStepIds ?? []), ...(fact.stepId ? [fact.stepId] : [])]) if (!atom.stepIds.includes(sid)) atom.stepIds.push(sid)
 
