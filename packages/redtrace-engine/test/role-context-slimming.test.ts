@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {Store} from '../src/store.ts'
 import {graphTools,launchContext,livePlan} from '../src/runner.ts'
 import {verbTools} from '../src/capability-verbs.ts'
-import type {EngineConfig} from '../src/types.ts'
+import type {EngineConfig,Fact} from '../src/types.ts'
 
 test('executors keep dependencies, references and messaging, not roster, experience or scheduling capacity',async()=>{
  const store=new Store(':memory:'),worker={name:'fixture',backend:'mock' as const,provider:'mock',model:'mock',enabled:true,maxRunning:4,priority:0},config={workspaceRoot:'/tmp/role-context-fixture',maxSteps:4} as EngineConfig
@@ -31,5 +31,55 @@ test('Planner wake keeps active frontier and changed nodes instead of repeating 
  assert(first.plannerRound.overview);store.completePlanning(run.id,first.plannerRound.triggers.cursor,'confirmed state');store.finishRun(run.id,'succeeded')
  const fact=s.addFact(p.id,'new verified result',{evidence:[{description:'reference'}]});await new Promise(r=>setTimeout(r,850));const next=s.claim(p.id,'plan',worker),wake=launchContext(store,next.id,null,true) as any
  assert(!wake.plannerRound.overview);assert(wake.plannerRound.frontier.changedNodes.some((n:any)=>n.id===fact.id));assert(wake.plannerRound.frontier.goals.length);assert.equal(wake.plannerRound.state,'confirmed state')
+ }finally{store.close()}
+})
+
+test('read_graph scopes an executor to its SubGoal subtree (steps/facts), keeping project-level nodes, and honours an explicit goalId',async()=>{
+ const store=new Store(':memory:'),worker={name:'fixture',backend:'mock' as const,provider:'mock',model:'mock',enabled:true,maxRunning:4,priority:0},config={workspaceRoot:'/tmp/subgoal-slice',maxSteps:4} as EngineConfig
+ try{
+ const p=store.createProject({mode:'benchmark',title:'fixture',origin:'scope',goal:'root goal',bootstrap:false}).project
+ const g=store.createGraph(p.id,{taskKey:'task',title:'task',origin:'task scope',goal:'task goal'}),s=store.forGraph(p.id,g.id)
+ store.addPlanner(p.id,g.id,{description:'general',sourceIds:[g.originId]})
+ const goalA=s.addGoal(p.id,'subgoal A',g.goalId),goalB=s.addGoal(p.id,'subgoal B',g.goalId)
+ const specialist={name:'specialist',responsibilities:'proof',capabilities:['shell'],scope:'local' as const}
+ const stepA=s.addStep(p.id,{role:'soldier',taskKey:'task',description:'work on A',sourceIds:[g.originId],goalId:goalA.id,specialist})
+ const stepB=s.addStep(p.id,{role:'soldier',taskKey:'task',description:'work on B',sourceIds:[g.originId],goalId:goalB.id,specialist})
+ s.addFact(p.id,'evidence under A',{stepId:stepA.id,evidence:[{description:'A src'}]})
+ s.addFact(p.id,'evidence under B',{stepId:stepB.id,evidence:[{description:'B src'}]})
+ s.addFact(p.id,'project-level seed',{evidence:[{description:'seed src'}]})
+ // store-level slice: steps by goalId, facts by producing step's goal; producer-less nodes (graph origin 'task scope', seed) stay visible
+ const factTitles=(goalScope?:string)=>s.nodes<Fact>(p.id,['fact'],{goalScope}).map(f=>f.title)
+ assert.deepEqual(factTitles(goalA.id).sort(),['evidence under A','project-level seed','task scope'])
+ assert.deepEqual(factTitles(goalB.id).sort(),['evidence under B','project-level seed','task scope'])
+ assert.equal(factTitles().length,4)
+ assert.equal(s.nodeCount(p.id,'fact',false,[],goalA.id),3);assert.equal(s.nodeCount(p.id,'fact',false,[]),4)
+ assert.deepEqual(s.nodes(p.id,['step'],{goalScope:goalA.id}).map(n=>n.id),[stepA.id])
+ // runner-level: a Soldier executing stepA reads only its SubGoal by default (page JSON rides in content[0].text)
+ const run=store.claim(p.id,'execute',worker,stepA.id),tools=graphTools({store:s,run,worker,config,signal:new AbortController().signal},()=>{})
+ const read=tools.find(t=>t.name==='read_graph')!,page=(r:any)=>JSON.parse(r.content[0].text)
+ const scoped=page(await read.execute('read',{})),scopedFacts=scoped.facts.map((f:any)=>f.title)
+ assert(scopedFacts.includes('evidence under A')&&scopedFacts.includes('project-level seed')&&!scopedFacts.includes('evidence under B'),'default scope = own SubGoal + project-level')
+ assert(scoped.steps.some((n:any)=>n.id===stepA.id)&&!scoped.steps.some((n:any)=>n.id===stepB.id),'steps scoped to own SubGoal')
+ // explicit goalId reaches a sibling SubGoal instead
+ const toB=page(await read.execute('read',{goalId:goalB.id})).facts.map((f:any)=>f.title)
+ assert(toB.includes('evidence under B')&&!toB.includes('evidence under A'),'explicit goalId overrides the default scope')
+ }finally{store.close()}
+})
+
+test('read_graph leaves a graph planner unscoped: whole-graph Fact index across SubGoals',async()=>{
+ const store=new Store(':memory:'),worker={name:'fixture',backend:'mock' as const,provider:'mock',model:'mock',enabled:true,maxRunning:4,priority:0},config={workspaceRoot:'/tmp/subgoal-slice-planner',maxSteps:4} as EngineConfig
+ try{
+ const p=store.createProject({mode:'benchmark',title:'fixture',origin:'scope',goal:'root goal',bootstrap:false}).project
+ const g=store.createGraph(p.id,{taskKey:'task',title:'task',origin:'task scope',goal:'task goal'}),s=store.forGraph(p.id,g.id)
+ store.addPlanner(p.id,g.id,{description:'general',sourceIds:[g.originId]})
+ const goalA=s.addGoal(p.id,'subgoal A',g.goalId),goalB=s.addGoal(p.id,'subgoal B',g.goalId)
+ const specialist={name:'specialist',responsibilities:'proof',capabilities:['shell'],scope:'local' as const}
+ const stepA=s.addStep(p.id,{role:'soldier',taskKey:'task',description:'work on A',sourceIds:[g.originId],goalId:goalA.id,specialist})
+ const stepB=s.addStep(p.id,{role:'soldier',taskKey:'task',description:'work on B',sourceIds:[g.originId],goalId:goalB.id,specialist})
+ s.addFact(p.id,'evidence under A',{stepId:stepA.id,evidence:[{description:'A src'}]})
+ s.addFact(p.id,'evidence under B',{stepId:stepB.id,evidence:[{description:'B src'}]})
+ const run=s.claim(p.id,'plan',worker),tools=graphTools({store:s,run,worker,config,signal:new AbortController().signal},()=>{})
+ const whole=JSON.parse((await tools.find(t=>t.name==='read_graph')!.execute('read',{}) as any).content[0].text).facts.map((f:any)=>f.title)
+ assert(whole.includes('evidence under A')&&whole.includes('evidence under B'),'planner sees facts from every SubGoal')
  }finally{store.close()}
 })

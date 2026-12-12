@@ -369,19 +369,33 @@ export class Store {
     if (kind && value.kind !== kind) throw new HttpError(404, `${kind} not found`)
     return value
   }
-  nodes<T extends GraphNode = GraphNode>(projectId: string, kinds: T['kind'][], page?: { offset?: number; limit?: number; context?: boolean; order?: 'oldest'|'newest'; statuses?: string[] }): T[] {
+  /** Goal ids of the subtree rooted at goalId (the goal itself and every descendant), for SubGoal-scoped reads. */
+  private goalSubtree(projectId: string, goalId: string): string[] {
+    const goals = this.nodes<Goal>(projectId, ['goal']), subtree = new Set([goalId])
+    for (const parent of subtree) for (const child of goals) if (child.parentId === parent) subtree.add(child.id)
+    return [...subtree]
+  }
+  /** SQL + params restricting step/fact/finding rows to a SubGoal subtree: steps by goalId, facts/findings by their producing step's goal (producer-less project-level nodes stay visible). Other kinds are untouched. */
+  private goalScopeClause(projectId: string, goalScope?: string): { sql: string; params: string[] } {
+    if (!goalScope) return { sql: '', params: [] }
+    const subtree = this.goalSubtree(projectId, goalScope), inList = subtree.map(() => '?').join(',')
+    return { sql: ` AND (kind NOT IN ('step','fact','finding') OR (kind='step' AND goal_id IN (${inList})) OR (kind IN ('fact','finding') AND (json_extract(data,'$.stepId') IS NULL OR json_extract(data,'$.stepId') IN (SELECT id FROM nodes WHERE project_id=? AND kind='step' AND goal_id IN (${inList})))))`, params: [...subtree, projectId, ...subtree] }
+  }
+  nodes<T extends GraphNode = GraphNode>(projectId: string, kinds: T['kind'][], page?: { offset?: number; limit?: number; context?: boolean; order?: 'oldest'|'newest'; statuses?: string[]; goalScope?: string }): T[] {
     this.project(projectId)
     if (!kinds.length) return []
     const placeholders = kinds.map(() => '?').join(',')
     const offset = integer(page?.offset ?? 0, 'node offset'), limit = page?.limit === undefined ? undefined : integer(page.limit, 'node limit', 1)
-    const sql = `SELECT data FROM nodes WHERE project_id=? AND kind IN (${placeholders}) AND ${ACTIVE_NODE_SQL}${this.graphFilter()}${page?.context ? ' AND '+CONTEXT_FACT_SQL : ''}${page?.statuses?.length ? " AND status IN ("+page.statuses.map(()=>'?').join(',')+")" : ''} ORDER BY rowid ${page?.order==='newest'?'DESC':'ASC'}${limit === undefined ? '' : ' LIMIT ? OFFSET ?'}`
-    const params = [projectId, ...kinds, ...(page?.context ? [projectId, projectId] : []),...(page?.statuses??[])]
+    const scope = this.goalScopeClause(projectId, page?.goalScope)
+    const sql = `SELECT data FROM nodes WHERE project_id=? AND kind IN (${placeholders}) AND ${ACTIVE_NODE_SQL}${this.graphFilter()}${page?.context ? ' AND '+CONTEXT_FACT_SQL : ''}${page?.statuses?.length ? " AND status IN ("+page.statuses.map(()=>'?').join(',')+")" : ''}${scope.sql} ORDER BY rowid ${page?.order==='newest'?'DESC':'ASC'}${limit === undefined ? '' : ' LIMIT ? OFFSET ?'}`
+    const params = [projectId, ...kinds, ...(page?.context ? [projectId, projectId] : []),...(page?.statuses??[]), ...scope.params]
     return (this.db.prepare(sql).all(...(limit === undefined ? params : [...params, limit, offset])) as { data: string }[])
       .map(row => ({ version: 1, ...JSON.parse(row.data) }))
   }
-  nodeCount(projectId: string, kind: GraphNode['kind'], context = false, statuses: string[] = []): number {
+  nodeCount(projectId: string, kind: GraphNode['kind'], context = false, statuses: string[] = [], goalScope?: string): number {
     this.project(projectId)
-    return Number((this.db.prepare(`SELECT COUNT(*) AS value FROM nodes WHERE project_id=? AND kind=? AND ${ACTIVE_NODE_SQL}${this.graphFilter()}${context ? ' AND '+CONTEXT_FACT_SQL : ''}${statuses.length ? " AND status IN ("+statuses.map(()=>'?').join(',')+")" : ''}`).get(projectId, kind, ...(context ? [projectId, projectId] : []),...statuses) as { value: number }).value)
+    const scope = this.goalScopeClause(projectId, goalScope)
+    return Number((this.db.prepare(`SELECT COUNT(*) AS value FROM nodes WHERE project_id=? AND kind=? AND ${ACTIVE_NODE_SQL}${this.graphFilter()}${context ? ' AND '+CONTEXT_FACT_SQL : ''}${statuses.length ? " AND status IN ("+statuses.map(()=>'?').join(',')+")" : ''}${scope.sql}`).get(projectId, kind, ...(context ? [projectId, projectId] : []),...statuses, ...scope.params) as { value: number }).value)
   }
   private nodeWithArchivedProducer(projectId: string, id: string): GraphNode {
     try { return this.node(projectId, id) }
