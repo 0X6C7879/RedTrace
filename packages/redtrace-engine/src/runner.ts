@@ -41,14 +41,15 @@ export function graphTools(context: TaskContext, finish: (error?: string) => voi
   const planning = !!step && taskTodoOwner(step,store)
   const capacity = () => planning ? {planningCapacity:store.planningCapacity(run.projectId,maxSteps()),acknowledgementBoundary:store.acknowledgementBoundary(run.id)} : {}
   const kinds = ['fact', 'goal', 'step', 'finding', 'hint', 'observation'] as const
-  const readGraph = tool('read_graph', "无 id 读 title 索引，支撑 Fact 折叠到 Finding（活动 Step 依赖除外）；有 id 读节点/关联 Fact 摘要；detail=doc 展开供 project_evidence_read 使用的引用。Hint/observation 未验证，分页有界。", Type.Object({ id: Type.Optional(Type.String()), detail: Type.Optional(Type.Union([Type.Literal('summary'), Type.Literal('doc')])), offset: Type.Optional(Type.Integer({ minimum: 0 })), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })), order:Type.Optional(Type.Union([Type.Literal('oldest'),Type.Literal('newest')])), kinds: Type.Optional(Type.Array(Type.Union(kinds.map(k => Type.Literal(k))), { uniqueItems: true })) }, { additionalProperties: false }), async args => {
+  const readGraph = tool('read_graph', "无 id 读 title 索引，支撑 Fact 折叠到 Finding（活动 Step 依赖除外）；有 id 读节点/关联 Fact 摘要；detail=doc 展开供 project_evidence_read 使用的引用。Hint/observation 未验证，分页有界。Soldier 默认只读所属 SubGoal 的 Fact/Finding/Step 切片；给 goalId 可指定某子目标子树，规划/协调角色读全量图。", Type.Object({ id: Type.Optional(Type.String()), detail: Type.Optional(Type.Union([Type.Literal('summary'), Type.Literal('doc')])), offset: Type.Optional(Type.Integer({ minimum: 0 })), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })), order:Type.Optional(Type.Union([Type.Literal('oldest'),Type.Literal('newest')])), kinds: Type.Optional(Type.Array(Type.Union(kinds.map(k => Type.Literal(k))), { uniqueItems: true })), goalId: Type.Optional(Type.String()) }, { additionalProperties: false }), async args => {
     if (args.id) return { ...store.readNode(run.projectId, args.id, args.detail), ...capacity() }
     const offset = args.offset ?? 0, limit = args.limit ?? 100, selected = new Set(args.kinds ?? kinds)
+    const goalScope = args.goalId ?? (step && !isReportStep(step) && !isGraphPlannerRole(step.role) ? step.goalId : undefined)
     const project = store.project(run.projectId), page: Record<string, unknown> = { ...(planning ? {project,graph:run.graphId?store.projectGraph(run.projectId,run.graphId):null} : {projectId:run.projectId,graphId:run.graphId}), facts: [], goals: [], steps: [], findings: [], hints: [], observations: [] }, nextOffsets: Record<string, number | null> = {}
     for (const kind of kinds) {
       if (!selected.has(kind)) continue
-      page[kind === 'fact' ? 'facts' : kind === 'goal' ? 'goals' : kind === 'step' ? 'steps' : kind === 'finding' ? 'findings' : `${kind}s`] = store.nodes(run.projectId, [kind], { offset, limit, context: true, order:args.order }).map(node => nodeContent(node))
-      const total = store.nodeCount(run.projectId, kind, true)
+      page[kind === 'fact' ? 'facts' : kind === 'goal' ? 'goals' : kind === 'step' ? 'steps' : kind === 'finding' ? 'findings' : `${kind}s`] = store.nodes(run.projectId, [kind], { offset, limit, context: true, order:args.order, goalScope }).map(node => nodeContent(node))
+      const total = store.nodeCount(run.projectId, kind, true, [], goalScope)
       nextOffsets[kind] = offset + limit < total ? offset + limit : null
     }
     const remaining = Object.values(nextOffsets).filter((value): value is number => value !== null)
