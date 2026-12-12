@@ -50,8 +50,14 @@ export interface NodeBase { graphId?: string | null; id: string; projectId: stri
 export type ObservationOutcome = 'confirmed' | 'denied-for-identity' | 'blocked' | 'not-applicable' | 'inconclusive'
 /** Structured condition under which an Observation holds: a (identity, method, path, payloadClass) tuple that makes coverage machine-comparable. */
 export interface ObservationCondition { identity: string; method?: string; path?: string; payloadClass?: string }
-/** Machine-readable coverage facet for a Fact: what was tested, how it went, and what is still untested. */
-export interface Observation { subject: string; vector?: string; condition?: ObservationCondition; outcome: ObservationOutcome; leavesUntested?: string[]; candidate?: boolean }
+/**
+ * Machine-readable coverage facet for a Fact: what was tested, how it went, and what is still untested.
+ * `verified` marks a Fact as an ACCEPTANCE-GATE VERDICT (增量 3), never a worker claim: only the code
+ * verifier (gate.ts, via the operations channel) sets it, and the worker's submit_fact schema is closed
+ * so it cannot. When true, coverage treats the observation as authoritative over any worker claim on the
+ * same atom — this is what makes 阳性 settle only at the gate.
+ */
+export interface Observation { subject: string; vector?: string; condition?: ObservationCondition; outcome: ObservationOutcome; leavesUntested?: string[]; candidate?: boolean; verified?: boolean }
 export interface Fact extends NodeBase { producerRunId?:string; kind: 'fact'; title: string; description: string; doc?: Evidence; stepId: string | null; evidence: Evidence[]; producerStepIds?: string[]; observation?: Observation }
 export interface Goal extends NodeBase { kind: 'goal'; description: string; parentId: string | null; status: 'open' | 'achieved' | 'cancelled'; evidenceIds: string[] }
 export interface Step extends NodeBase, LegionAssignment {
