@@ -253,6 +253,19 @@
   <link rel="stylesheet" href="/static/legion.css?v=20261115-artex-todo-1">
 <link rel="stylesheet" href="/static/workbench.css?v=20261210-task-tokens">
 <style>
+  .cov-table { width: max-content; }
+  .cov-table th, .cov-table td { border: 1px solid #e2e8f0; }
+  .cov-chip { min-width: 72px; min-height: 34px; cursor: pointer; }
+  .cov-chip:disabled { cursor: default; }
+  .cov-dot { display: inline-block; }
+  .cov-empty { background: repeating-linear-gradient(45deg,#f8fafc,#f8fafc 4px,#f1f5f9 4px,#f1f5f9 8px); color: transparent; }
+  .cov-positive { background: #10b981; color: #fff; }
+  .cov-conditional-negative { background: #f59e0b; color: #fff; }
+  .cov-not-applicable { background: #e2e8f0; color: #64748b; }
+  .cov-blocked { background: #ef4444; color: #fff; }
+  .cov-inconclusive { background: #cbd5e1; color: #334155; }
+  .cov-untested { background: #fde68a; color: #92400e; }
+  .cov-chip.cov-selected { outline: 2px solid #4f46e5; outline-offset: -2px; }
 </style>
 <link rel="stylesheet" href="/static/console.css?v=20261209-provider-card-1">
 </head>
@@ -859,7 +872,11 @@
     <!-- Graph -->
     <div class="flex-1 relative min-w-0">
       <div class="absolute top-3 left-3 z-10 flex items-center gap-1.5 fgs-toolbar">
-        <template x-if="fgs?.nodes"><div class="flex items-center gap-2">
+        <template x-if="fgs?.coverage"><div class="cov-toggle inline-flex rounded-lg border border-slate-200 bg-white/90 backdrop-blur p-0.5 text-xs shadow-sm">
+          <button type="button" @click="setFgsMode('graph')" :aria-pressed="fgsMode==='graph'" :class="fgsMode==='graph'?'bg-brand-500 text-white':'text-slate-500'" class="rounded px-2 py-1">图</button>
+          <button type="button" @click="setFgsMode('coverage')" :aria-pressed="fgsMode==='coverage'" :class="fgsMode==='coverage'?'bg-brand-500 text-white':'text-slate-500'" class="rounded px-2 py-1">覆盖矩阵</button>
+        </div></template>
+        <template x-if="fgs?.nodes && fgsMode==='graph'"><div class="flex items-center gap-2">
           <select aria-label="聚焦目标" :value="fgsFocusGoal" @change="focusFgsGoal($event.target.value)" class="max-w-40 rounded border px-2 py-1 text-xs"><option value="">完整图</option><template x-for="goal in fgs.goals" :key="goal.id"><option :value="goal.id" x-text="`${goal.id} · ${goal.description.slice(0, 16)}`"></option></template></select>
           <button type="button" @click="fgsPanelOpen = !fgsPanelOpen" class="fgs-drawer-toggle rounded border px-2 py-1 text-xs" aria-label="切换图详情">详情 / 执行</button>
           <details class="rt-todo" x-effect="selectedProjectId;selectedGraphId;$el.open=false" @click.outside="$el.open=false" @keydown.escape.prevent.stop="$el.open=false">
@@ -878,8 +895,86 @@
       </div>
 
 
-      <div x-show="fgs?.nodes" class="absolute bottom-2 left-3 z-10 text-[10px] text-slate-400">实线：产出 / 支撑 / 验收　虚线：范围 / 目标归属 / 执行中</div>
-      <div id="cy" role="img" :aria-label="`FGS 图：${fgs.nodes.length} 个节点，${fgs.edges.length} 条关系`" class="relative z-0 flex-1 h-full"></div>
+      <div x-show="fgs?.nodes && fgsMode==='graph'" class="absolute bottom-2 left-3 z-10 text-[10px] text-slate-400">实线：产出 / 支撑 / 验收　虚线：范围 / 目标归属 / 执行中</div>
+      <div id="cy" x-show="fgsMode==='graph'" role="img" :aria-label="`FGS 图：${fgs.nodes.length} 个节点，${fgs.edges.length} 条关系`" class="relative z-0 flex-1 h-full"></div>
+      <div x-show="fgsMode==='coverage'" x-cloak class="cov-matrix absolute inset-0 z-0 flex flex-col overflow-hidden bg-slate-50/60">
+        <template x-if="fgs?.coverage">
+        <div class="flex min-h-0 flex-1 flex-col">
+          <div class="cov-head shrink-0 border-b border-slate-200/70 bg-white/80 px-4 pt-12 pb-3">
+            <div class="flex items-center gap-3 flex-wrap">
+              <span class="text-[11px] font-semibold uppercase tracking-widest text-slate-500" x-text="fgs.coverage.mode==='benchmark'?'Benchmark · 全覆盖收敛 (∀)':'通用 · 命中目标 (∃)'"></span>
+              <span class="cov-verdict rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                :class="(fgs.coverage.mode==='benchmark'?fgs.coverage.converged:fgs.coverage.hit)?'bg-emerald-100 text-emerald-700':'bg-slate-100 text-slate-500'"
+                x-text="fgs.coverage.mode==='benchmark'?(fgs.coverage.converged?'已收敛':'未收敛'):(fgs.coverage.hit?'已命中':'未命中')"></span>
+              <span x-show="fgs.coverage.goalAchieved" class="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">目标已验收</span>
+              <span x-show="fgs.coverage.activeSteps" class="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-700" x-text="`${fgs.coverage.activeSteps} 执行进行中`"></span>
+              <span class="ml-auto text-[11px] text-slate-400">Max Step 为硬性兜底，由调度器执行</span>
+            </div>
+            <div class="mt-2 flex items-center gap-3">
+              <div class="cov-bar h-2 flex-1 overflow-hidden rounded-full bg-slate-200">
+                <div class="h-full rounded-full bg-emerald-400 transition-all" :style="`width:${Math.round(fgs.coverage.convergence*100)}%`"></div>
+              </div>
+              <span class="text-xs tabular-nums text-slate-500" x-text="`覆盖收敛 ${Math.round(fgs.coverage.convergence*100)}% · 已测 ${fgs.coverage.terminal} / 共 ${fgs.coverage.total}`"></span>
+            </div>
+            <div class="mt-2 flex items-center gap-2">
+              <label class="inline-flex items-center gap-1.5 text-[11px] text-slate-500">方法
+                <select x-model="coverageMethod" aria-label="按方法筛选" class="rounded border border-slate-200 px-2 py-1 text-xs">
+                  <option value="">全部方法</option>
+                  <template x-for="m in (fgs.coverage.methods||[])" :key="m"><option :value="m" x-text="m"></option></template>
+                </select>
+              </label>
+              <div class="flex flex-wrap items-center gap-2 text-[10px]">
+                <template x-for="st in ['positive','conditional-negative','not-applicable','blocked','inconclusive','untested']" :key="st">
+                  <span class="inline-flex items-center gap-1"><span class="cov-dot h-2.5 w-2.5 rounded-sm" :class="'cov-'+st"></span><span class="text-slate-500" x-text="coverageStateLabel(st)+' '+(fgs.coverage.counts[st]||0)"></span></span>
+                </template>
+              </div>
+            </div>
+          </div>
+          <div class="min-h-0 flex-1 overflow-auto p-4">
+            <template x-if="!fgs.coverage.total">
+              <p class="rounded-xl border border-dashed border-slate-200 bg-white/70 px-4 py-10 text-center text-sm text-slate-400">尚无覆盖观测。Worker 通过 submit_fact 的 observation(subject + condition{identity / method / payloadClass} + outcome + leavesUntested)记录测试结果后,这里会按资产×身份(行)× 漏洞类(列)折叠成矩阵,方法作为筛选维度。</p>
+            </template>
+            <table x-show="fgs.coverage.total" class="cov-table border-collapse text-xs">
+              <thead><tr>
+                <th class="cov-corner sticky left-0 top-0 z-20 bg-slate-100 px-3 py-2 text-left font-semibold text-slate-500">资产 × 身份 ＼ 漏洞类</th>
+                <template x-for="col in coverageCols()" :key="col">
+                  <th class="sticky top-0 z-10 bg-slate-100 px-3 py-2 text-left font-medium text-slate-600" x-text="col"></th>
+                </template>
+              </tr></thead>
+              <tbody>
+                <template x-for="row in coverageRows()" :key="row.key">
+                  <tr>
+                    <th scope="row" class="sticky left-0 z-10 max-w-[260px] truncate bg-white px-3 py-2 text-left font-medium text-slate-700" :title="row.identity==='—'?row.asset:row.asset+' / '+row.identity" x-text="row.identity==='—'?row.asset:row.asset+' / '+row.identity"></th>
+                    <template x-for="col in coverageCols()" :key="col">
+                      <td class="cov-cell p-0">
+                        <button type="button" @click="selectCoverageCell(coverageGridCell(row.key,col))" :disabled="!coverageGridCell(row.key,col)"
+                          class="cov-chip flex h-full w-full items-center justify-center px-3 py-2 text-[10px] font-semibold"
+                          :class="[coverageGridCell(row.key,col)?'cov-'+coverageGridCell(row.key,col).state:'cov-empty', coverageCell && coverageCell.key===(row.key+'\u0000'+col)?'cov-selected':'']"
+                          :aria-label="`${row.asset} × ${row.identity} × ${col}: ${coverageGridCell(row.key,col)?coverageStateLabel(coverageGridCell(row.key,col).state):'未发现'}`"
+                          x-text="coverageGridCell(row.key,col)?coverageStateShort(coverageGridCell(row.key,col).state):''"></button>
+                      </td>
+                    </template>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+          <div x-show="coverageCell" x-cloak class="cov-drill shrink-0 border-t border-slate-200/70 bg-white px-4 py-3">
+            <div class="flex items-center gap-2">
+              <span class="cov-dot h-2.5 w-2.5 rounded-sm" :class="coverageCell?'cov-'+coverageCell.state:''"></span>
+              <span class="text-xs font-semibold text-slate-700" x-text="coverageCell?`${coverageCell.asset} × ${coverageCell.identity} × ${coverageCell.vulnClass} · ${coverageStateLabel(coverageCell.state)}`:''"></span>
+              <button type="button" @click="coverageCell=null" class="ml-auto text-slate-400 hover:text-slate-600" aria-label="关闭">×</button>
+            </div>
+            <p class="mt-1 text-[11px] text-slate-400">产生该状态的 FGS 事件(点击下钻到 Fact 及其 evidence_ref):</p>
+            <div class="mt-1.5 flex flex-wrap gap-1.5">
+              <template x-for="fid in (coverageCell?.factIds||[])" :key="fid">
+                <button type="button" @click="setFgsMode('graph');selectFgsNode('fact',fid)" class="rounded border border-sky-200 bg-sky-50/60 px-2 py-1 font-mono text-[10px] text-sky-700 hover:bg-sky-100" x-text="factDisplayId(fid)"></button>
+              </template>
+            </div>
+          </div>
+        </div>
+        </template>
+      </div>
     </div>
 
     <div @pointerdown.prevent="startPanelResize($event)" class="fgs-resize-handle w-2 shrink-0 cursor-col-resize group flex items-stretch justify-center touch-none relative z-20">
@@ -2566,6 +2661,13 @@ function redtraceApp() {
     appPage: 'workspace',
     c2Expanded: false,
     view: 'list',
+    fgsMode: 'graph',
+    coverageMethod: '',
+    coverageCell: null,
+    _covCellsRef: null,
+    _covMethodRef: null,
+    _covGrid: null,
+    _covRows: null,
     projects: [],
     project: null,
     fgs: null,
@@ -4092,6 +4194,7 @@ function redtraceApp() {
       this.project = null; this.fgs = null;
       this.graphWorkerRuns=[];this.fgsRunId='';this.fgsRunEvents=[];
       this.sideTab='detail';this.fgsPanelOpen=true;
+      this.fgsMode='graph';this.coverageCell=null;this.coverageMethod='';this._covCellsRef=null;
       const graphHash='/projects/'+id+(this.selectedGraphId?'/graphs/'+this.selectedGraphId:'');if(location.hash!=='#'+graphHash)location.hash=graphHash;
       const [loaded] = await Promise.all([this.loadProject(id), this.loadGraphWorkerRuns()]);
       if (!loaded) return;
@@ -4169,6 +4272,45 @@ function redtraceApp() {
     },
 
     fitGraph() { if (this.cy) this.cy.fit(undefined, 50); },
+    setFgsMode(mode) {
+      this.fgsMode = mode;
+      if (mode === 'graph') this.$nextTick(() => { this.cy?.resize(); this.fitGraph(); });
+    },
+    _coverageEnsure() {
+      const cov = this.fgs?.coverage;
+      if (!cov) { this._covRows = []; this._covGrid = new Map(); return; }
+      if (this._covCellsRef === cov.cells && this._covMethodRef === this.coverageMethod) return;
+      this._covCellsRef = cov.cells; this._covMethodRef = this.coverageMethod;
+      const m = this.coverageMethod, RANK = { positive:5, 'conditional-negative':4, blocked:3, inconclusive:2, 'not-applicable':1, untested:0 };
+      const grid = new Map(), rows = new Map();
+      for (const c of cov.cells) {
+        if (m && c.method !== m) continue; // method is a viewing filter, not a verdict input
+        const rk = c.asset + '\u0000' + c.identity;
+        if (!rows.has(rk)) rows.set(rk, { asset: c.asset, identity: c.identity, key: rk });
+        const gk = rk + '\u0000' + c.vulnClass;
+        let g = grid.get(gk);
+        if (!g) { g = { asset: c.asset, identity: c.identity, vulnClass: c.vulnClass, key: gk, state: 'untested', factIds: [], stepIds: [] }; grid.set(gk, g); }
+        if (RANK[c.state] > RANK[g.state]) g.state = c.state; // strongest outcome wins across the folded methods
+        for (const f of c.factIds) if (!g.factIds.includes(f)) g.factIds.push(f);
+        for (const s of c.stepIds) if (!g.stepIds.includes(s)) g.stepIds.push(s);
+      }
+      this._covGrid = grid;
+      this._covRows = [...rows.values()].sort((a, b) => a.asset.localeCompare(b.asset) || a.identity.localeCompare(b.identity));
+    },
+    coverageRows() { this._coverageEnsure(); return this._covRows; },
+    coverageCols() {
+      this._coverageEnsure();
+      const set = new Set(); for (const g of this._covGrid.values()) set.add(g.vulnClass);
+      return [...set].sort((a, b) => (a === '—' ? -1 : b === '—' ? 1 : a.localeCompare(b)));
+    },
+    coverageGridCell(rowKey, col) { this._coverageEnsure(); return this._covGrid.get(rowKey + '\u0000' + col) || null; },
+    coverageStateLabel(state) {
+      return { positive:'阳性', 'conditional-negative':'条件否定', 'not-applicable':'不适用', blocked:'受阻', inconclusive:'未决', untested:'已发现未测' }[state] || state;
+    },
+    coverageStateShort(state) {
+      return { positive:'阳性', 'conditional-negative':'条否', 'not-applicable':'N/A', blocked:'受阻', inconclusive:'未决', untested:'待测' }[state] || state;
+    },
+    selectCoverageCell(cell) { if (cell) this.coverageCell = cell; },
 
     setupAutoFit() {
       this.teardownAutoFit();
