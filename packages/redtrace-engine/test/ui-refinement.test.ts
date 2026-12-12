@@ -154,7 +154,7 @@ test('conversation deletion uses the shared dialog; cancellation leaves all conv
 test('runtime settings expose both patrol intervals and submit them through the existing revisioned save',()=>{
  const c=ui();
  for(const field of ['inspection_interval','idle_inspection_interval']){assert(html.includes('runtimeTaskForm.tasks.commander.'+field));assert(html.includes(field+':Number(value.tasks.commander.'+field+')'))}
- const css=readFileSync(root+'/static/console.css','utf8');assert(css.includes('grid-template-rows:1fr auto'));assert(css.includes('grid-column:1/-1;align-self:end'));assert(css.includes('.runtime-settings .runtime-task-grid{grid-template-columns:repeat(3,minmax(0,1fr))'));
+ const css=readFileSync(root+'/static/console.css','utf8');assert(css.includes('grid-template-rows:minmax(0,1fr) auto'));assert(css.includes('grid-column:1/-1;align-self:end'));assert(css.includes('.runtime-settings .runtime-task-grid{grid-template-columns:repeat(3,minmax(0,1fr))'));
 });
 
 test('late file and chat responses cannot replace the latest selection', async () => {
