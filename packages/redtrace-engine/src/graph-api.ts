@@ -5,7 +5,8 @@ import type { RequestContext } from './http.ts'
 import { Store } from './store.ts'
 import { legacyIntent, legacyProjectInfo, legacySummary } from './legacy.ts'
 import { projectFgs, liveSteps } from './fgs.ts'
-import { projectCoverage } from './coverage.ts'
+import { projectFrontier } from './coverage.ts'
+import { projectTopology } from './topology.ts'
 import { HttpError } from './types.ts'
 import type { Json, Step } from './types.ts'
 import { goalUpdateSchema, stepUpdateSchema, specialistSchema } from './graph-contracts.ts'
@@ -58,7 +59,7 @@ export function graphRoutes(router: Router, store: Store, planningTodos?: (proje
     const graph = view(c).graph(p(c))
     const projection = projectFgs(graph), live = liveSteps(graph)
     // The live layer is a canvas-only virtual overlay; exports and tools keep the pure projection.
-    return { ...graphContent(graph, false), ...projection, coverage: projectCoverage(graph), ...(planningTodos ? { planningTodos: planningTodos(p(c), graph.graph!.id) } : {}), nodes: [...projection.nodes, ...live.nodes], edges: [...projection.edges, ...live.edges] }
+    return { ...graphContent(graph, false), ...projection, attackSurface: projectFrontier(graph), topology: projectTopology(graph), ...(planningTodos ? { planningTodos: planningTodos(p(c), graph.graph!.id) } : {}), nodes: [...projection.nodes, ...live.nodes], edges: [...projection.edges, ...live.edges] }
   })
   router.add('GET', '/v2/projects/:project/nodes/:node', c => {
     const detail = c.url.searchParams.get('detail') ?? 'summary'

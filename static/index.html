@@ -253,19 +253,22 @@
   <link rel="stylesheet" href="/static/legion.css?v=20261115-artex-todo-1">
 <link rel="stylesheet" href="/static/workbench.css?v=20261210-task-tokens">
 <style>
-  .cov-table { width: max-content; }
-  .cov-table th, .cov-table td { border: 1px solid #e2e8f0; }
-  .cov-chip { min-width: 72px; min-height: 34px; cursor: pointer; }
-  .cov-chip:disabled { cursor: default; }
-  .cov-dot { display: inline-block; }
-  .cov-empty { background: repeating-linear-gradient(45deg,#f8fafc,#f8fafc 4px,#f1f5f9 4px,#f1f5f9 8px); color: transparent; }
-  .cov-positive { background: #10b981; color: #fff; }
-  .cov-conditional-negative { background: #f59e0b; color: #fff; }
-  .cov-not-applicable { background: #e2e8f0; color: #64748b; }
-  .cov-blocked { background: #ef4444; color: #fff; }
-  .cov-inconclusive { background: #cbd5e1; color: #334155; }
-  .cov-untested { background: #fde68a; color: #92400e; }
-  .cov-chip.cov-selected { outline: 2px solid #4f46e5; outline-offset: -2px; }
+  /* Attack-surface audit view: low contrast. State is a small dot + a thin left bar, never a saturated fill. */
+  .atom-dot { display:inline-block; width:8px; height:8px; border-radius:9999px; flex:0 0 auto; }
+  .atom-row { border-left:2px solid transparent; }
+  /* neutral greys for leads; muted, desaturated hues only for distinct verdicts */
+  .st-untested  { background:#cbd5e1; }                                       .atom-untested  { border-left-color:#e2e8f0; }
+  .st-discovered{ background:#94a3b8; }                                       .atom-discovered{ border-left-color:#cbd5e1; }
+  .st-testing   { background:#93c5fd; }                                       .atom-testing   { border-left-color:#bfdbfe; } /* 柔蓝 */
+  .st-positive  { background:#6ee7b7; }                                       .atom-positive  { border-left-color:#a7f3d0; } /* 柔绿, gate-verified only */
+  .st-negative  { background:#e2e8f0; }                                       .atom-negative  { border-left-color:#eef2f6; }
+  .st-not-applicable { background:transparent; border:1px dashed #cbd5e1; }   .atom-not-applicable { border-left-color:#eef2f6; } /* 虚点 */
+  .st-blocked   { background:#fca5a5; }                                       .atom-blocked   { border-left-color:#fecaca; }
+  /* segmented per-goal coverage bar */
+  .cov-seg { display:flex; height:6px; width:100%; border-radius:9999px; overflow:hidden; background:#f1f5f9; }
+  .cov-seg > span { height:100%; }
+  .cov-claim { background:#eff6ff; color:#2563eb; border:1px solid #bfdbfe; }
+  #cyTopo { width:100%; height:100%; }
 </style>
 <link rel="stylesheet" href="/static/console.css?v=20261209-provider-card-1">
 </head>
@@ -872,9 +875,10 @@
     <!-- Graph -->
     <div class="flex-1 relative min-w-0">
       <div class="absolute top-3 left-3 z-10 flex items-center gap-1.5 fgs-toolbar">
-        <template x-if="fgs?.coverage"><div class="cov-toggle inline-flex rounded-lg border border-slate-200 bg-white/90 backdrop-blur p-0.5 text-xs shadow-sm">
+        <template x-if="fgs?.attackSurface"><div class="cov-toggle inline-flex rounded-lg border border-slate-200 bg-white/90 backdrop-blur p-0.5 text-xs shadow-sm">
           <button type="button" @click="setFgsMode('graph')" :aria-pressed="fgsMode==='graph'" :class="fgsMode==='graph'?'bg-brand-500 text-white':'text-slate-500'" class="rounded px-2 py-1">图</button>
-          <button type="button" @click="setFgsMode('coverage')" :aria-pressed="fgsMode==='coverage'" :class="fgsMode==='coverage'?'bg-brand-500 text-white':'text-slate-500'" class="rounded px-2 py-1">覆盖矩阵</button>
+          <button type="button" @click="setFgsMode('coverage')" :aria-pressed="fgsMode==='coverage'" :class="fgsMode==='coverage'?'bg-brand-500 text-white':'text-slate-500'" class="rounded px-2 py-1">攻击面</button>
+          <button type="button" @click="setFgsMode('topology')" :aria-pressed="fgsMode==='topology'" :class="fgsMode==='topology'?'bg-brand-500 text-white':'text-slate-500'" class="rounded px-2 py-1">内网拓扑</button>
         </div></template>
         <template x-if="fgs?.nodes && fgsMode==='graph'"><div class="flex items-center gap-2">
           <select aria-label="聚焦目标" :value="fgsFocusGoal" @change="focusFgsGoal($event.target.value)" class="max-w-40 rounded border px-2 py-1 text-xs"><option value="">完整图</option><template x-for="goal in fgs.goals" :key="goal.id"><option :value="goal.id" x-text="`${goal.id} · ${goal.description.slice(0, 16)}`"></option></template></select>
@@ -897,80 +901,121 @@
 
       <div x-show="fgs?.nodes && fgsMode==='graph'" class="absolute bottom-2 left-3 z-10 text-[10px] text-slate-400">实线：产出 / 支撑 / 验收　虚线：范围 / 目标归属 / 执行中</div>
       <div id="cy" x-show="fgsMode==='graph'" role="img" :aria-label="`FGS 图：${fgs.nodes.length} 个节点，${fgs.edges.length} 条关系`" class="relative z-0 flex-1 h-full"></div>
-      <div x-show="fgsMode==='coverage'" x-cloak class="cov-matrix absolute inset-0 z-0 flex flex-col overflow-hidden bg-slate-50/60">
-        <template x-if="fgs?.coverage">
+      <!-- Attack-surface audit view (replaces the old coverage matrix): per-goal coverage bar + frontier list -->
+      <div x-show="fgsMode==='coverage'" x-cloak class="cov-surface absolute inset-0 z-0 flex flex-col overflow-hidden bg-slate-50/60">
+        <template x-if="fgs?.attackSurface">
         <div class="flex min-h-0 flex-1 flex-col">
-          <div class="cov-head shrink-0 border-b border-slate-200/70 bg-white/80 px-4 pt-12 pb-3">
+          <div class="shrink-0 border-b border-slate-200/70 bg-white/80 px-4 pt-12 pb-3">
             <div class="flex items-center gap-3 flex-wrap">
-              <span class="text-[11px] font-semibold uppercase tracking-widest text-slate-500" x-text="fgs.coverage.mode==='benchmark'?'Benchmark · 全覆盖收敛 (∀)':'通用 · 命中目标 (∃)'"></span>
-              <span class="cov-verdict rounded-full px-2 py-0.5 text-[10px] font-semibold"
-                :class="(fgs.coverage.mode==='benchmark'?fgs.coverage.converged:fgs.coverage.hit)?'bg-emerald-100 text-emerald-700':'bg-slate-100 text-slate-500'"
-                x-text="fgs.coverage.mode==='benchmark'?(fgs.coverage.converged?'已收敛':'未收敛'):(fgs.coverage.hit?'已命中':'未命中')"></span>
-              <span x-show="fgs.coverage.goalAchieved" class="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">目标已验收</span>
-              <span x-show="fgs.coverage.activeSteps" class="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-700" x-text="`${fgs.coverage.activeSteps} 执行进行中`"></span>
-              <span class="ml-auto text-[11px] text-slate-400">Max Step 为硬性兜底，由调度器执行</span>
+              <span class="text-[11px] font-semibold uppercase tracking-widest text-slate-500" x-text="fgs.attackSurface.mode==='benchmark'?'Benchmark · 全覆盖收敛 (∀)':'通用 · 命中目标 (∃)'"></span>
+              <span class="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                :class="(fgs.attackSurface.mode==='benchmark'?fgs.attackSurface.converged:fgs.attackSurface.hit)?'bg-emerald-50 text-emerald-700':'bg-slate-100 text-slate-500'"
+                x-text="fgs.attackSurface.mode==='benchmark'?(fgs.attackSurface.converged?'已收敛':'未收敛'):(fgs.attackSurface.hit?'已命中':'未命中')"></span>
+              <span x-show="fgs.attackSurface.goalAchieved" class="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">目标已验收</span>
+              <span x-show="fgs.attackSurface.activeSteps" class="rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700" x-text="`${fgs.attackSurface.activeSteps} 执行进行中`"></span>
+              <span x-show="fgs.attackSurface.claims" class="cov-claim rounded-full px-2 py-0.5 text-[10px] font-semibold" x-text="`${fgs.attackSurface.claims} 待验收声明`"></span>
+              <span class="ml-auto text-[11px] text-slate-400">阳性仅由验收门置位 · Max Step 由调度器兜底</span>
             </div>
             <div class="mt-2 flex items-center gap-3">
-              <div class="cov-bar h-2 flex-1 overflow-hidden rounded-full bg-slate-200">
-                <div class="h-full rounded-full bg-emerald-400 transition-all" :style="`width:${Math.round(fgs.coverage.convergence*100)}%`"></div>
+              <div class="cov-seg flex-1">
+                <span class="st-positive" :style="`width:${Math.round(fgs.attackSurface.convergence*100)}%`"></span>
               </div>
-              <span class="text-xs tabular-nums text-slate-500" x-text="`覆盖收敛 ${Math.round(fgs.coverage.convergence*100)}% · 已测 ${fgs.coverage.terminal} / 共 ${fgs.coverage.total}`"></span>
+              <span class="text-xs tabular-nums text-slate-500" x-text="`收敛 ${Math.round(fgs.attackSurface.convergence*100)}% · 终态 ${fgs.attackSurface.terminal} / 共 ${fgs.attackSurface.total}`"></span>
             </div>
-            <div class="mt-2 flex items-center gap-2">
-              <label class="inline-flex items-center gap-1.5 text-[11px] text-slate-500">方法
-                <select x-model="coverageMethod" aria-label="按方法筛选" class="rounded border border-slate-200 px-2 py-1 text-xs">
-                  <option value="">全部方法</option>
-                  <template x-for="m in (fgs.coverage.methods||[])" :key="m"><option :value="m" x-text="m"></option></template>
-                </select>
-              </label>
-              <div class="flex flex-wrap items-center gap-2 text-[10px]">
-                <template x-for="st in ['positive','conditional-negative','not-applicable','blocked','inconclusive','untested']" :key="st">
-                  <span class="inline-flex items-center gap-1"><span class="cov-dot h-2.5 w-2.5 rounded-sm" :class="'cov-'+st"></span><span class="text-slate-500" x-text="coverageStateLabel(st)+' '+(fgs.coverage.counts[st]||0)"></span></span>
-                </template>
-              </div>
+            <div class="mt-2 flex flex-wrap items-center gap-2 text-[10px]">
+              <template x-for="st in ['untested','discovered','testing','positive','negative','not-applicable','blocked']" :key="st">
+                <span class="inline-flex items-center gap-1"><span class="atom-dot" :class="'st-'+st"></span><span class="text-slate-500" x-text="surfaceStateLabel(st)+' '+(fgs.attackSurface.counts[st]||0)"></span></span>
+              </template>
             </div>
           </div>
-          <div class="min-h-0 flex-1 overflow-auto p-4">
-            <template x-if="!fgs.coverage.total">
-              <p class="rounded-xl border border-dashed border-slate-200 bg-white/70 px-4 py-10 text-center text-sm text-slate-400">尚无覆盖观测。Worker 通过 submit_fact 的 observation(subject + condition{identity / method / payloadClass} + outcome + leavesUntested)记录测试结果后,这里会按资产×身份(行)× 漏洞类(列)折叠成矩阵,方法作为筛选维度。</p>
+          <div class="min-h-0 flex-1 overflow-auto p-4 space-y-3">
+            <template x-if="!fgs.attackSurface.total">
+              <p class="rounded-xl border border-dashed border-slate-200 bg-white/70 px-4 py-10 text-center text-sm text-slate-400">尚无覆盖观测。Worker 通过 submit_fact 的 observation(subject + condition{identity / method / payloadClass} + outcome + leavesUntested)记录测试结果后，这里按目标折叠成每个 (handle · action · hypothesis) 原子，未测与测试中的前沿置顶、终态折叠。</p>
             </template>
-            <table x-show="fgs.coverage.total" class="cov-table border-collapse text-xs">
-              <thead><tr>
-                <th class="cov-corner sticky left-0 top-0 z-20 bg-slate-100 px-3 py-2 text-left font-semibold text-slate-500">资产 × 身份 ＼ 漏洞类</th>
-                <template x-for="col in coverageCols()" :key="col">
-                  <th class="sticky top-0 z-10 bg-slate-100 px-3 py-2 text-left font-medium text-slate-600" x-text="col"></th>
-                </template>
-              </tr></thead>
-              <tbody>
-                <template x-for="row in coverageRows()" :key="row.key">
-                  <tr>
-                    <th scope="row" class="sticky left-0 z-10 max-w-[260px] truncate bg-white px-3 py-2 text-left font-medium text-slate-700" :title="row.identity==='—'?row.asset:row.asset+' / '+row.identity" x-text="row.identity==='—'?row.asset:row.asset+' / '+row.identity"></th>
-                    <template x-for="col in coverageCols()" :key="col">
-                      <td class="cov-cell p-0">
-                        <button type="button" @click="selectCoverageCell(coverageGridCell(row.key,col))" :disabled="!coverageGridCell(row.key,col)"
-                          class="cov-chip flex h-full w-full items-center justify-center px-3 py-2 text-[10px] font-semibold"
-                          :class="[coverageGridCell(row.key,col)?'cov-'+coverageGridCell(row.key,col).state:'cov-empty', coverageCell && coverageCell.key===(row.key+'\u0000'+col)?'cov-selected':'']"
-                          :aria-label="`${row.asset} × ${row.identity} × ${col}: ${coverageGridCell(row.key,col)?coverageStateLabel(coverageGridCell(row.key,col).state):'未发现'}`"
-                          x-text="coverageGridCell(row.key,col)?coverageStateShort(coverageGridCell(row.key,col).state):''"></button>
-                      </td>
-                    </template>
-                  </tr>
-                </template>
-              </tbody>
-            </table>
+            <template x-for="goal in surfaceGoals()" :key="goal.id">
+              <section class="rounded-xl border border-slate-200 bg-white/80 p-3">
+                <div class="flex items-center gap-3">
+                  <div class="min-w-0 flex-1">
+                    <p class="truncate text-xs font-semibold text-slate-700" :title="goal.description" x-text="`${goal.id} · ${goal.description||'目标'}`"></p>
+                    <div class="mt-1.5 cov-seg">
+                      <template x-for="seg in surfaceSegments(goal)" :key="seg.state">
+                        <span :class="'st-'+seg.state" :style="`width:${seg.pct}%`" :title="surfaceStateLabel(seg.state)+' '+seg.pct+'%'"></span>
+                      </template>
+                    </div>
+                  </div>
+                  <span class="shrink-0 text-[11px] tabular-nums text-slate-400" x-text="`${goal.terminal||0}/${goal.total||0} 终态`"></span>
+                </div>
+                <ul class="mt-2.5 space-y-1">
+                  <template x-for="atom in surfaceVisibleAtoms(goal)" :key="atom.key">
+                    <li>
+                      <button type="button" @click="selectSurfaceAtom(atom)"
+                        class="atom-row flex w-full items-center gap-2 rounded px-2 py-1 text-left hover:bg-slate-50"
+                        :class="['atom-'+atom.state, surfaceAtom&&surfaceAtom.key===atom.key?'bg-slate-50':'']"
+                        :aria-label="`${atom.handle} · ${atom.action} · ${atom.hypothesis}: ${surfaceStateLabel(atom.state)}`">
+                        <span class="atom-dot shrink-0" :class="'st-'+atom.state"></span>
+                        <span class="min-w-0 flex-1 truncate text-xs text-slate-700" x-text="atom.handle"></span>
+                        <span class="shrink-0 font-mono text-[10px] text-slate-400" x-text="atom.action"></span>
+                        <span class="hidden shrink-0 truncate text-[10px] text-slate-400 sm:block sm:max-w-[9rem]" x-text="atom.hypothesis"></span>
+                        <span x-show="atom.claim==='positive'" class="cov-claim shrink-0 rounded px-1.5 py-0.5 text-[9px] font-semibold">待验收</span>
+                        <span class="shrink-0 text-[10px] text-slate-400" x-text="surfaceStateLabel(atom.state)"></span>
+                      </button>
+                    </li>
+                  </template>
+                  <template x-if="surfaceHiddenCount(goal)">
+                    <li>
+                      <button type="button" @click="toggleSurfaceGoal(goal.id)" class="px-2 py-1 text-[11px] text-slate-400 hover:text-slate-600"
+                        x-text="surfaceGoalOpened(goal.id)?'收起终态':`展开 ${surfaceHiddenCount(goal)} 条终态原子`"></button>
+                    </li>
+                  </template>
+                </ul>
+              </section>
+            </template>
           </div>
-          <div x-show="coverageCell" x-cloak class="cov-drill shrink-0 border-t border-slate-200/70 bg-white px-4 py-3">
+          <div x-show="surfaceAtom" x-cloak class="shrink-0 border-t border-slate-200/70 bg-white px-4 py-3">
             <div class="flex items-center gap-2">
-              <span class="cov-dot h-2.5 w-2.5 rounded-sm" :class="coverageCell?'cov-'+coverageCell.state:''"></span>
-              <span class="text-xs font-semibold text-slate-700" x-text="coverageCell?`${coverageCell.asset} × ${coverageCell.identity} × ${coverageCell.vulnClass} · ${coverageStateLabel(coverageCell.state)}`:''"></span>
-              <button type="button" @click="coverageCell=null" class="ml-auto text-slate-400 hover:text-slate-600" aria-label="关闭">×</button>
+              <span class="atom-dot" :class="surfaceAtom?'st-'+surfaceAtom.state:''"></span>
+              <span class="min-w-0 flex-1 truncate text-xs font-semibold text-slate-700" x-text="surfaceAtom?`${surfaceAtom.handle} · ${surfaceAtom.action} · ${surfaceAtom.hypothesis} · ${surfaceStateLabel(surfaceAtom.state)}`:''"></span>
+              <span x-show="surfaceAtom&&surfaceAtom.claim==='positive'" class="cov-claim rounded px-1.5 py-0.5 text-[9px] font-semibold">阳性声明 · 待验收门确认</span>
+              <button type="button" @click="surfaceAtom=null" class="ml-auto text-slate-400 hover:text-slate-600" aria-label="关闭">×</button>
             </div>
-            <p class="mt-1 text-[11px] text-slate-400">产生该状态的 FGS 事件(点击下钻到 Fact 及其 evidence_ref):</p>
+            <p class="mt-1 text-[11px] text-slate-400">产生该原子的 FGS 事件（点击下钻到 Fact 及其 evidence_ref）：</p>
             <div class="mt-1.5 flex flex-wrap gap-1.5">
-              <template x-for="fid in (coverageCell?.factIds||[])" :key="fid">
+              <template x-for="fid in (surfaceAtom?.factIds||[])" :key="fid">
                 <button type="button" @click="setFgsMode('graph');selectFgsNode('fact',fid)" class="rounded border border-sky-200 bg-sky-50/60 px-2 py-1 font-mono text-[10px] text-sky-700 hover:bg-sky-100" x-text="factDisplayId(fid)"></button>
               </template>
             </div>
+          </div>
+        </div>
+        </template>
+      </div>
+      <!-- Internal-asset topology: principal→principal reachability view (Cytoscape) -->
+      <div x-show="fgsMode==='topology'" x-cloak class="absolute inset-0 z-0 flex flex-col overflow-hidden bg-slate-50/60">
+        <template x-if="fgs?.topology">
+        <div class="flex min-h-0 flex-1 flex-col">
+          <div class="shrink-0 border-b border-slate-200/70 bg-white/80 px-4 pt-12 pb-3">
+            <div class="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
+              <span class="font-semibold uppercase tracking-widest">内网资产拓扑</span>
+              <span class="inline-flex items-center gap-1"><span class="atom-dot" style="background:#93c5fd"></span>已控主体 <span class="tabular-nums" x-text="(fgs.topology.controlled||[]).length"></span></span>
+              <span class="inline-flex items-center gap-1"><span class="atom-dot" style="background:#fca5a5"></span>目标主体 <span class="tabular-nums" x-text="(fgs.topology.targets||[]).length"></span></span>
+              <span class="inline-flex items-center gap-1"><span class="inline-block h-px w-5 border-t border-dashed border-slate-300"></span>未探索边</span>
+            </div>
+          </div>
+          <template x-if="!(fgs.topology.nodes||[]).length">
+            <p class="m-4 rounded-xl border border-dashed border-slate-200 bg-white/70 px-4 py-10 text-center text-sm text-slate-400">尚无可达关系。Worker 用 observation.condition.payloadClass='reachability' 记录 主体→主体 的可达边后（增量 2 的 probe 枚举会批量补齐），这里重组为最短路径拓扑：从 attacker/origin/self 出发沿已探索边传播控制，红色为尚未被控的汇点目标。</p>
+          </template>
+          <div id="cyTopo" x-show="(fgs.topology.nodes||[]).length" class="min-h-0 flex-1"></div>
+          <div x-show="(fgs.topology.chains||[]).length" x-cloak class="shrink-0 border-t border-slate-200/70 bg-white px-4 py-3">
+            <p class="text-[11px] font-semibold text-slate-500">最短路径链（按未探索跳数升序）</p>
+            <ul class="mt-1.5 space-y-1">
+              <template x-for="chain in (fgs.topology.chains||[]).slice(0,6)" :key="chain.target">
+                <li class="flex items-center gap-2 text-[11px]">
+                  <span class="atom-dot" style="background:#fca5a5"></span>
+                  <span class="truncate text-slate-600" x-text="chain.target"></span>
+                  <span class="text-slate-400" x-text="`${chain.length} 跳`"></span>
+                  <span x-show="chain.unexplored" class="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] text-slate-500" x-text="`${chain.unexplored} 未探索`"></span>
+                </li>
+              </template>
+            </ul>
           </div>
         </div>
         </template>
@@ -2662,12 +2707,10 @@ function redtraceApp() {
     c2Expanded: false,
     view: 'list',
     fgsMode: 'graph',
-    coverageMethod: '',
-    coverageCell: null,
-    _covCellsRef: null,
-    _covMethodRef: null,
-    _covGrid: null,
-    _covRows: null,
+    surfaceGoalOpen: {},
+    surfaceAtom: null,
+    _topoCy: null,
+    _topoRef: null,
     projects: [],
     project: null,
     fgs: null,
@@ -4194,7 +4237,7 @@ function redtraceApp() {
       this.project = null; this.fgs = null;
       this.graphWorkerRuns=[];this.fgsRunId='';this.fgsRunEvents=[];
       this.sideTab='detail';this.fgsPanelOpen=true;
-      this.fgsMode='graph';this.coverageCell=null;this.coverageMethod='';this._covCellsRef=null;
+      this.fgsMode='graph';this.surfaceAtom=null;this.surfaceGoalOpen={};this._topoRef=null;if(this._topoCy){this._topoCy.destroy();this._topoCy=null;}
       const graphHash='/projects/'+id+(this.selectedGraphId?'/graphs/'+this.selectedGraphId:'');if(location.hash!=='#'+graphHash)location.hash=graphHash;
       const [loaded] = await Promise.all([this.loadProject(id), this.loadGraphWorkerRuns()]);
       if (!loaded) return;
@@ -4275,42 +4318,59 @@ function redtraceApp() {
     setFgsMode(mode) {
       this.fgsMode = mode;
       if (mode === 'graph') this.$nextTick(() => { this.cy?.resize(); this.fitGraph(); });
+      if (mode === 'topology') this.$nextTick(() => this.renderTopology());
     },
-    _coverageEnsure() {
-      const cov = this.fgs?.coverage;
-      if (!cov) { this._covRows = []; this._covGrid = new Map(); return; }
-      if (this._covCellsRef === cov.cells && this._covMethodRef === this.coverageMethod) return;
-      this._covCellsRef = cov.cells; this._covMethodRef = this.coverageMethod;
-      const m = this.coverageMethod, RANK = { positive:5, 'conditional-negative':4, blocked:3, inconclusive:2, 'not-applicable':1, untested:0 };
-      const grid = new Map(), rows = new Map();
-      for (const c of cov.cells) {
-        if (m && c.method !== m) continue; // method is a viewing filter, not a verdict input
-        const rk = c.asset + '\u0000' + c.identity;
-        if (!rows.has(rk)) rows.set(rk, { asset: c.asset, identity: c.identity, key: rk });
-        const gk = rk + '\u0000' + c.vulnClass;
-        let g = grid.get(gk);
-        if (!g) { g = { asset: c.asset, identity: c.identity, vulnClass: c.vulnClass, key: gk, state: 'untested', factIds: [], stepIds: [] }; grid.set(gk, g); }
-        if (RANK[c.state] > RANK[g.state]) g.state = c.state; // strongest outcome wins across the folded methods
-        for (const f of c.factIds) if (!g.factIds.includes(f)) g.factIds.push(f);
-        for (const s of c.stepIds) if (!g.stepIds.includes(s)) g.stepIds.push(s);
-      }
-      this._covGrid = grid;
-      this._covRows = [...rows.values()].sort((a, b) => a.asset.localeCompare(b.asset) || a.identity.localeCompare(b.identity));
+    // --- Attack-surface (frontier) view ---
+    surfaceGoals() { return this.fgs?.attackSurface?.goals || []; },
+    surfaceGoalOpened(id) { return !!this.surfaceGoalOpen[id]; },
+    toggleSurfaceGoal(id) { this.surfaceGoalOpen = { ...this.surfaceGoalOpen, [id]: !this.surfaceGoalOpen[id] }; },
+    // visible atoms for a goal: leads (untested/discovered) and testing on top, terminal folded until expanded
+    surfaceVisibleAtoms(goal) {
+      const open = this.surfaceGoalOpened(goal.id);
+      const lead = a => a.state === 'untested' || a.state === 'discovered' || a.state === 'testing';
+      const atoms = goal.atoms || [];
+      return open ? atoms : atoms.filter(lead);
     },
-    coverageRows() { this._coverageEnsure(); return this._covRows; },
-    coverageCols() {
-      this._coverageEnsure();
-      const set = new Set(); for (const g of this._covGrid.values()) set.add(g.vulnClass);
-      return [...set].sort((a, b) => (a === '—' ? -1 : b === '—' ? 1 : a.localeCompare(b)));
+    surfaceHiddenCount(goal) {
+      const lead = a => a.state === 'untested' || a.state === 'discovered' || a.state === 'testing';
+      return (goal.atoms || []).filter(a => !lead(a)).length;
     },
-    coverageGridCell(rowKey, col) { this._coverageEnsure(); return this._covGrid.get(rowKey + '\u0000' + col) || null; },
-    coverageStateLabel(state) {
-      return { positive:'阳性', 'conditional-negative':'条件否定', 'not-applicable':'不适用', blocked:'受阻', inconclusive:'未决', untested:'已发现未测' }[state] || state;
+    // segmented coverage bar: one span per state, width by share
+    surfaceSegments(goal) {
+      const order = ['positive','negative','not-applicable','blocked','testing','discovered','untested'];
+      const counts = goal.counts || {};
+      const total = order.reduce((n, s) => n + (counts[s] || 0), 0) || 1;
+      return order.filter(s => counts[s]).map(s => ({ state: s, pct: Math.round((counts[s] / total) * 100) }));
     },
-    coverageStateShort(state) {
-      return { positive:'阳性', 'conditional-negative':'条否', 'not-applicable':'N/A', blocked:'受阻', inconclusive:'未决', untested:'待测' }[state] || state;
+    surfaceStateLabel(state) {
+      return { untested:'未测', discovered:'已发现未测', testing:'测试中', positive:'阳性', negative:'否定', 'not-applicable':'不适用', blocked:'受阻' }[state] || state;
     },
-    selectCoverageCell(cell) { if (cell) this.coverageCell = cell; },
+    selectSurfaceAtom(atom) { this.surfaceAtom = atom; },
+    // --- Internal-asset topology (Cytoscape) ---
+    renderTopology() {
+      const topo = this.fgs?.topology;
+      const container = document.getElementById('cyTopo');
+      if (!container || typeof cytoscape === 'undefined') return;
+      if (this._topoCy && this._topoRef === topo) { this._topoCy.resize(); this._topoCy.fit(undefined, 40); return; }
+      if (this._topoCy) { this._topoCy.destroy(); this._topoCy = null; }
+      this._topoRef = topo;
+      const nodes = (topo?.nodes || []).map(n => ({ data: { id: n.id, label: n.id, kind: n.controlled ? 'controlled' : (n.target ? 'target' : 'asset') } }));
+      const edges = (topo?.edges || []).map(e => ({ data: { id: e.id, source: e.from, target: e.to, label: e.via, explored: e.explored ? '1' : '0' } }));
+      if (!nodes.length) { this._topoCy = null; return; }
+      const self = this;
+      this._topoCy = cytoscape({
+        container, elements: [...nodes, ...edges], pixelRatio: 2, minZoom: 0.1, maxZoom: 3,
+        layout: { name: 'dagre', rankDir: 'LR', nodeSep: 30, rankSep: 90, padding: 40, fit: true, animate: false },
+        style: [
+          { selector: 'node', style: { 'label': 'data(label)', 'font-size': 10, 'color': '#334155', 'text-valign': 'center', 'text-halign': 'center', 'width': 'label', 'height': 22, 'padding': '6px', 'shape': 'round-rectangle', 'background-color': '#f1f5f9', 'border-width': 1, 'border-color': '#cbd5e1' } },
+          { selector: 'node[kind="controlled"]', style: { 'background-color': '#dbeafe', 'border-color': '#93c5fd' } },
+          { selector: 'node[kind="target"]', style: { 'background-color': '#fee2e2', 'border-color': '#fca5a5' } },
+          { selector: 'edge', style: { 'label': 'data(label)', 'font-size': 8, 'color': '#94a3b8', 'curve-style': 'bezier', 'width': 1.4, 'line-color': '#cbd5e1', 'target-arrow-color': '#cbd5e1', 'target-arrow-shape': 'triangle', 'arrow-scale': 0.8, 'text-rotation': 'autorotate' } },
+          { selector: 'edge[explored="0"]', style: { 'line-style': 'dashed', 'line-color': '#e2e8f0', 'target-arrow-color': '#e2e8f0' } },
+        ],
+      });
+      this._topoCy.on('tap', 'node', e => self.selectFgsNode && self.clearSelection && self.clearSelection());
+    },
 
     setupAutoFit() {
       this.teardownAutoFit();
