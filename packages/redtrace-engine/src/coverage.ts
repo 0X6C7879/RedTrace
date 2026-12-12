@@ -19,19 +19,22 @@ import type { Graph, ObservationOutcome } from './types.ts'
  *
  * State machine:
  *   未测 untested ─(枚举建表)▶ 已发现未测 discovered ─(worker 领取)▶ 测试中 testing
- *                                                       ├▶ 阳性 positive   ◀ 仅验收门可判（本增量不置）
+ *                                                       ├▶ 阳性 positive   ◀ 仅验收门可判（obs.verified 置）
  *                                                       ├▶ 否定 negative
  *                                                       └▶ 不适用 not-applicable
  *   受阻 blocked = 非终态，可重试。终态 = negative / not-applicable / (gate-verified positive)。
  *
- * INTERFACE LEFT FOR THE ACCEPTANCE GATE (增量 3): 'positive' is reserved for a code verifier. This
- * projection NEVER emits 'positive' — a worker's `confirmed` outcome is a *claim*, surfaced as a
- * 'testing' atom with claim='positive' that stays in the frontier until the gate verifies it. So
- * failures/false-positives are never marked as coverage, and 已发现未测 is a lead, not a win.
+ * ACCEPTANCE GATE (增量 3): 'positive' is set ONLY by the code verifier (gate.ts). A worker's `confirmed`
+ * outcome is a *claim*, surfaced as a 'testing' atom with claim='positive' that stays in the frontier
+ * until the gate rules. A gate verdict is an Observation with `verified:true` (worker submit_fact is
+ * schema-closed and cannot set it): it is AUTHORITATIVE for its atom, overriding the worker claim and
+ * ignoring RANK — confirmed→positive(verified, terminal), denied-for-identity→negative, inconclusive→
+ * testing (未决, 不强行给绿). So failures/false-positives are never marked as coverage, and a claim is a
+ * lead, not a win, until the gate reproduces it in a clean sandbox.
  */
 export type AtomState = 'untested' | 'discovered' | 'testing' | 'positive' | 'negative' | 'not-applicable' | 'blocked'
 export const ATOM_STATES: AtomState[] = ['untested', 'discovered', 'testing', 'positive', 'negative', 'not-applicable', 'blocked']
-/** Terminal = done for this atom. Gate-verified positive is terminal too but is never emitted this increment. */
+/** Terminal = done for this atom. A positive is terminal only once the gate verified it (atom.verified). */
 const TERMINAL: AtomState[] = ['negative', 'not-applicable', 'positive']
 
 export interface Atom {
@@ -40,8 +43,8 @@ export interface Atom {
   action: string
   hypothesis: string
   state: AtomState
-  claim?: 'positive' // worker claims a hit; only the acceptance gate may promote this to state 'positive'
-  verified: boolean // gate verdict — always false until the acceptance gate (增量 3) lands
+  claim?: 'positive' // worker claims a hit; cleared once the gate rules (only the gate sets state 'positive')
+  verified: boolean // true once an acceptance-gate verdict (obs.verified) ruled on this atom
   goalId: string
   factIds: string[]
   stepIds: string[]
@@ -86,6 +89,13 @@ const OUTCOME_STATE: Record<ObservationOutcome, AtomState> = {
   confirmed: 'testing', 'denied-for-identity': 'negative',
   'not-applicable': 'not-applicable', blocked: 'blocked', inconclusive: 'testing',
 }
+// Gate verdict → atom state. Distinct from OUTCOME_STATE: a GATE `confirmed` is a verified hit (positive),
+// not a claim; `inconclusive` stays a non-terminal lead (未决, never forced green). Applied authoritatively
+// after the per-fact merge, so a gate verdict overrides a worker claim regardless of RANK.
+const GATE_STATE: Record<ObservationOutcome, AtomState> = {
+  confirmed: 'positive', 'denied-for-identity': 'negative',
+  'not-applicable': 'not-applicable', blocked: 'blocked', inconclusive: 'testing',
+}
 // Strongest signal wins when several Facts share one dedupe key. A claimed hit outranks a closed
 // negative (we want the lead visible); a terminal verdict outranks a bare lead.
 const RANK: Record<AtomState, number> = { positive: 6, testing: 5, negative: 4, blocked: 3, 'not-applicable': 2, discovered: 1, untested: 0 }
@@ -118,6 +128,9 @@ export function projectFrontier(graph: Graph): FrontierView {
     return atom
   }
   const addFact = (atom: Atom, id: string) => { if (!atom.factIds.includes(id)) atom.factIds.push(id) }
+  // Gate verdicts collected during the pass, applied authoritatively afterwards (last verdict per atom wins,
+  // facts being append-ordered). Kept out of the RANK merge so a verdict can refute a higher-ranked claim.
+  const gateVerdicts = new Map<string, ObservationOutcome>()
 
   for (const fact of graph.facts) {
     const obs = fact.observation
@@ -132,6 +145,9 @@ export function projectFrontier(graph: Graph): FrontierView {
     const goalId = factGoal(fact)
 
     const atom = touch(handle, action, hypothesis, goalId)
+    // A gate verdict (obs.verified) is not a worker claim: record its evidence and the verdict, then skip the
+    // claim/RANK merge and leads. It is applied authoritatively after the loop (阳性只由验收门置).
+    if (obs.verified) { addFact(atom, fact.id); for (const sid of [...(fact.producerStepIds ?? []), ...(fact.stepId ? [fact.stepId] : [])]) if (!atom.stepIds.includes(sid)) atom.stepIds.push(sid); gateVerdicts.set(atom.key, obs.outcome); continue }
     // A `candidate` observation records an enumerated-but-untested atom (probe/worker 建表), not a test
     // outcome: it lands as 'discovered' and carries no claim, keeping its own (handle, action, hypothesis).
     // 'discovered' has the lowest non-zero rank, so it seeds a fresh atom but never downgrades a tested one.
@@ -148,6 +164,16 @@ export function projectFrontier(graph: Graph): FrontierView {
       if (RANK.discovered > RANK[lead.state]) lead.state = 'discovered'
       addFact(lead, fact.id)
     }
+  }
+
+  // Apply gate verdicts last: authoritative for the atom, overriding the worker claim and ignoring RANK. The
+  // verdict clears the claim (the gate has ruled — no longer "awaiting the gate") and marks the atom verified.
+  for (const [key, outcome] of gateVerdicts) {
+    const atom = atoms.get(key)
+    if (!atom) continue
+    atom.state = GATE_STATE[outcome]
+    atom.verified = true
+    atom.claim = undefined
   }
 
   const activeByGoal = new Map<string, number>()

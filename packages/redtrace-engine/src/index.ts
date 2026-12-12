@@ -29,9 +29,12 @@ import type { RuntimeCatalog } from './console-api.ts'
 import { dshUpdateRoutes } from './dsh-update.ts'
 import { ProbeRegistry, ProbeRunner, defaultRegistry } from './probe.ts'
 import { probeRoutes } from './probe-api.ts'
+import { OracleRegistry, GateRunner, defaultOracles } from './gate.ts'
+import { gateRoutes } from './gate-api.ts'
 
-export { Store, Scheduler, Configuration, Router, LegionStore, ProjectEvidence, ProbeRegistry, ProbeRunner, defaultRegistry }
+export { Store, Scheduler, Configuration, Router, LegionStore, ProjectEvidence, ProbeRegistry, ProbeRunner, defaultRegistry, OracleRegistry, GateRunner, defaultOracles }
 export type { Probe, AtomDraft, Handle, OperationTaskSpec } from './probe.ts'
+export type { Oracle, GateRecipe, GateVerdict } from './gate.ts'
 export type * from './types.ts'
 export type { ProbeModel, DiscoverModels } from './config-api.ts'
 export type { StepUpdate } from './store.ts'
@@ -102,6 +105,7 @@ export async function createEngine(options: { root: string; database?: string; c
   const operations = new Operations(store, root, adapterGate)
   operationRoutes(router, operations)
   probeRoutes(router, operations, store)
+  gateRoutes(router, operations, store)
   verbRoutes(router, operations, adapterGate)
   const deletion = new ProjectDeletion(store, operations, root, configuration.workspaceRoot)
   deletion.stopRuntime=id=>scheduler.stopProject(id)
