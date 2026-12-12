@@ -81,6 +81,24 @@ test('submit_fact contract requires observation for scoped negative results, wit
   assert.ok(!schema.required?.includes('observation'))
 })
 
+test('submit_fact observation carries an optional structured condition tuple that round-trips and is boundary-checked', async t => {
+  const { store, project, activate } = fixture(t)
+  const { call, tools } = activate(store.addStep(project.id, { description: 'probe identity B on admin', sourceIds: ['origin'] }))
+  const fact: Fact = await call('submit_fact', { title: '403 for identity B', description: 'Endpoint denied identity B',
+    evidence: [{ description: 'n/a' }],
+    observation: { subject: '/admin', outcome: 'denied-for-identity',
+      condition: { identity: 'identity-B', method: 'GET', path: '/admin', payloadClass: 'none' }, leavesUntested: ['identity-C'] } })
+  assert.deepEqual(fact.observation!.condition, { identity: 'identity-B', method: 'GET', path: '/admin', payloadClass: 'none' })
+  const indexed = (await call('read_graph', {})).facts.find((f: any) => f.id === fact.id)
+  assert.deepEqual(indexed.observation.condition, fact.observation!.condition) // condition surfaces unstripped at the title index
+
+  const submitFact = tools.find(t => t.name === 'submit_fact')!
+  const nested = (submitFact.parameters as any).properties.observation.properties.condition
+  assert.equal(nested.type, 'object'); assert.deepEqual(nested.required, ['identity']) // condition optional, but identity required within it
+  await assert.rejects(submitFact.execute('fixture', { title: 'missing identity', description: 'x', evidence: [{ description: 'n/a' }],
+    observation: { subject: '/admin', outcome: 'denied-for-identity', condition: { method: 'GET' } } }), /Invalid tool arguments/)
+})
+
 test('Fact promotes native HTTP evidence IDs and Run-local tool spills without losing Graph isolation', async t => {
   const { root, store, project, config } = fixture(t)
   const step=store.addStep(project.id,{description:'retain HTTP output',sourceIds:['origin']}),run=store.claim(project.id,'execute',worker,step.id)
