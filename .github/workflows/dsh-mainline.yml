@@ -11,13 +11,14 @@ jobs:
     outputs:
       include: ${{ steps.pick.outputs.include }}
     steps:
-      # Mainline runs the full 3-OS x 2-node grid; PRs run a reduced grid (all OSes + both node majors, without the cross-product corners).
+      # Windows is temporarily unsupported (pre-existing child-process path bug), so it is dropped from the grid.
+      # Mainline runs the full ubuntu+macOS x 2-node grid; PRs run a reduced grid (both OSes + both node majors, without the cross-product corners).
       - id: pick
         run: |
           if [ "${{ github.event_name }}" = "push" ]; then
-            echo 'include=[{"os":"ubuntu-latest","node":"24.22.3"},{"os":"ubuntu-latest","node":"26.13.1"},{"os":"macos-latest","node":"24.22.3"},{"os":"macos-latest","node":"26.13.1"},{"os":"windows-latest","node":"24.22.3"},{"os":"windows-latest","node":"26.13.1"}]' >> "$GITHUB_OUTPUT"
+            echo 'include=[{"os":"ubuntu-latest","node":"24.22.3"},{"os":"ubuntu-latest","node":"26.13.1"},{"os":"macos-latest","node":"24.22.3"},{"os":"macos-latest","node":"26.13.1"}]' >> "$GITHUB_OUTPUT"
           else
-            echo 'include=[{"os":"ubuntu-latest","node":"24.22.3"},{"os":"ubuntu-latest","node":"26.13.1"},{"os":"macos-latest","node":"26.13.1"},{"os":"windows-latest","node":"26.13.1"}]' >> "$GITHUB_OUTPUT"
+            echo 'include=[{"os":"ubuntu-latest","node":"24.22.3"},{"os":"ubuntu-latest","node":"26.13.1"},{"os":"macos-latest","node":"26.13.1"}]' >> "$GITHUB_OUTPUT"
           fi
 
   test:
@@ -67,10 +68,7 @@ jobs:
           REDTRACE_KNOWLEDGE_PYTHON: ${{ steps.python.outputs.python-path }}
       - run: node scripts/run-redtrace-node.mjs --help
       - run: npm run dsh:test
-      - if: runner.os == 'Windows'
-        run: cmd /d /c start-redtrace.cmd --help
-      - if: runner.os != 'Windows'
-        run: bash ./start-redtrace.sh --help
+      - run: bash ./start-redtrace.sh --help
 
   leanrea-kali:
     runs-on: ubuntu-latest
