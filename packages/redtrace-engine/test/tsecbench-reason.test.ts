@@ -4,7 +4,7 @@ import { Capabilities } from '../src/capabilities.ts'
 import { test } from 'node:test'
 import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { Store } from '../src/store.ts'
@@ -99,7 +99,8 @@ for bypass in ({}, {'NO_PROXY': 'localhost'}, {'no_proxy': 'localhost'}, {'NO_PR
 
 test('TSecBench uses Python from inherited PATH', async () => {
   const python = execFileSync('python3', ['-c', 'import sys;print(sys.executable)'], { encoding: 'utf8' }).trim()
-  const root = mkdtempSync(path.join(os.tmpdir(), 'tsecbench-python-'))
+  // macOS tmpdir is /var/... -> /private/var/...; Python reports the resolved path.
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'tsecbench-python-')))
   const skill = path.join(root, 'skills', 'tsecbench-api')
   mkdirSync(path.join(skill, 'scripts'), { recursive: true })
   symlinkSync(python, path.join(root, 'python3'))
