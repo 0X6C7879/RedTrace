@@ -11,6 +11,9 @@
 <script src="/static/vendor/dagre.min.js"></script>
 <script src="/static/vendor/cytoscape.min.js"></script>
 <script src="/static/vendor/cytoscape-dagre.js"></script>
+<script defer src="/static/vendor/three.min.js?v=0.187.0"></script>
+<script defer src="/static/vendor/3d-force-graph.min.js?v=1.80.3"></script>
+<link rel="stylesheet" href="/static/fgs-overview.css?v=20261212-overview-1">
 <script defer src="/static/audit.js?v=20261211-general-history-2"></script>
 <script defer src="/static/capabilities.js?v=20261115-console-1"></script>
 <script defer src="/static/plugins.js?v=20261201-resource-1"></script>
@@ -879,6 +882,7 @@
           <button type="button" @click="setFgsMode('graph')" :aria-pressed="fgsMode==='graph'" :class="fgsMode==='graph'?'bg-brand-500 text-white':'text-slate-500'" class="rounded px-2 py-1">图</button>
           <button type="button" @click="setFgsMode('coverage')" :aria-pressed="fgsMode==='coverage'" :class="fgsMode==='coverage'?'bg-brand-500 text-white':'text-slate-500'" class="rounded px-2 py-1">攻击面</button>
           <button type="button" @click="setFgsMode('topology')" :aria-pressed="fgsMode==='topology'" :class="fgsMode==='topology'?'bg-brand-500 text-white':'text-slate-500'" class="rounded px-2 py-1">内网拓扑</button>
+          <button type="button" @click="setFgsMode('overview')" :aria-pressed="fgsMode==='overview'" :class="fgsMode==='overview'?'bg-brand-500 text-white':'text-slate-500'" class="rounded px-2 py-1">3D 总览</button>
         </div></template>
         <template x-if="fgs?.nodes && fgsMode==='graph'"><div class="flex items-center gap-2">
           <select aria-label="聚焦目标" :value="fgsFocusGoal" @change="focusFgsGoal($event.target.value)" class="max-w-40 rounded border px-2 py-1 text-xs"><option value="">完整图</option><template x-for="goal in fgs.goals" :key="goal.id"><option :value="goal.id" x-text="`${goal.id} · ${goal.description.slice(0, 16)}`"></option></template></select>
@@ -901,6 +905,29 @@
 
       <div x-show="fgs?.nodes && fgsMode==='graph'" class="absolute bottom-2 left-3 z-10 text-[10px] text-slate-400">实线：产出 / 支撑 / 验收　虚线：范围 / 目标归属 / 执行中</div>
       <div id="cy" x-show="fgsMode==='graph'" role="img" :aria-label="`FGS 图：${fgs.nodes.length} 个节点，${fgs.edges.length} 条关系`" class="relative z-0 flex-1 h-full"></div>
+      <!-- Global explore view: the same complete FGS projection, including folded Facts. -->
+      <section x-show="fgsMode==='overview'" x-cloak class="fgs-overview absolute inset-0 z-0 flex flex-col" aria-label="FGS 3D 总览">
+        <header class="fgs-overview-heading">
+          <div><h3>全局探索 <span class="ml-1 text-slate-400 font-normal">/ Explore</span></h3><p x-text="`${fgs.nodes.length} 个节点 · ${fgs.edges.length} 条关系 · Web 与内网来源贯通`"></p></div>
+          <div class="fgs-overview-actions"><button type="button" @click="freezeOverview()" :aria-pressed="overviewFrozen" x-text="overviewFrozen?'恢复布局':'固定布局'"></button><button type="button" @click="fitOverview()">适配全图</button></div>
+        </header>
+        <div class="fgs-overview-stage">
+          <div id="fgsOverview" role="img" tabindex="0" :aria-label="`可旋转的 FGS 空间图：${fgs.nodes.length} 个节点，${fgs.edges.length} 条关系`" aria-describedby="fgsOverviewHelp" @keydown.home.prevent="fitOverview()"></div>
+          <div class="fgs-overview-search">
+            <label for="fgsOverviewSearch" class="sr-only">查找总览节点</label>
+            <input id="fgsOverviewSearch" type="search" x-model="overviewQuery" placeholder="搜索节点 ID 或名称…" autocomplete="off" @keydown.escape="overviewQuery=''" @keydown.enter.prevent="if(overviewSearchResults().length){focusOverviewNode(overviewSearchResults()[0].id);overviewQuery=''}">
+            <div x-show="overviewQuery.trim()" x-cloak class="fgs-overview-results" aria-label="总览节点搜索结果">
+              <template x-for="node in overviewSearchResults()" :key="node.id"><button type="button" @click="focusOverviewNode(node.id);overviewQuery=''"><strong x-text="node.id+' · '+node.nodeType"></strong><span x-text="node.label"></span></button></template>
+              <p x-show="!overviewSearchResults().length" role="status">没有匹配的节点</p>
+            </div>
+          </div>
+          <div class="fgs-overview-legend">
+            <div class="fgs-overview-legend-row"><template x-for="item in overviewTypes" :key="item.type"><span><i class="atom-dot" :style="{background:item.color}"></i><span x-text="item.label"></span></span></template></div>
+            <div class="fgs-overview-legend-row"><span>观测状态</span><template x-for="item in overviewStates" :key="item.state"><span><i class="atom-dot" :style="{background:item.color}"></i><span x-text="surfaceStateLabel(item.state)"></span></span></template></div>
+            <p id="fgsOverviewHelp" class="fgs-overview-help">拖动空白旋转 · 滚轮缩放 · 右键拖动平移 · 点击节点或关系查看证据 · Home 适配全图<br>箭头沿执行来源 → 产出 / 事实 → 发现；观测颜色表示该 Fact 的记录，阳性仅来自验收门。</p>
+          </div>
+        </div>
+      </section>
       <!-- Attack-surface audit view (replaces the old coverage matrix): per-goal coverage bar + frontier list -->
       <div x-show="fgsMode==='coverage'" x-cloak class="cov-surface absolute inset-0 z-0 flex flex-col overflow-hidden bg-slate-50/60">
         <template x-if="fgs?.attackSurface">
@@ -1207,14 +1234,14 @@
             <div class="px-4 py-3 border-b border-slate-100 bg-slate-50/80">
               <div class="flex items-center gap-2">
                 <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[10px] font-mono font-bold">关系</span>
-                <span class="text-[11px] text-slate-500 font-medium" x-text="fgsRelationLabel(fgsEdgeSelection.relation)"></span>
+                <span class="text-[11px] text-slate-500 font-medium" x-text="fgsRelationLabel(fgsEdgeSelection?.relation)"></span>
               </div>
             </div>
             <div class="p-4 space-y-4">
               <div class="flex flex-wrap items-center gap-1.5 text-sm">
-                <button type="button" class="font-mono text-sky-600 underline underline-offset-2 break-all" @click="fgsOpenReference(fgsEdgeSelection.source)" x-text="factDisplayId(fgsEdgeSelection.source)"></button>
-                <span class="text-xs text-slate-400" x-text="`—${fgsRelationLabel(fgsEdgeSelection.relation)}→`"></span>
-                <button type="button" class="font-mono text-sky-600 underline underline-offset-2 break-all" @click="fgsOpenReference(fgsEdgeSelection.target)" x-text="factDisplayId(fgsEdgeSelection.target)"></button>
+                <button type="button" class="font-mono text-sky-600 underline underline-offset-2 break-all" @click="fgsOpenReference(fgsEdgeSelection.source)" x-text="factDisplayId(fgsEdgeSelection?.source)"></button>
+                <span class="text-xs text-slate-400" x-text="`—${fgsRelationLabel(fgsEdgeSelection?.relation)}→`"></span>
+                <button type="button" class="font-mono text-sky-600 underline underline-offset-2 break-all" @click="fgsOpenReference(fgsEdgeSelection.target)" x-text="factDisplayId(fgsEdgeSelection?.target)"></button>
               </div>
             </div>
           </section>
@@ -2653,6 +2680,7 @@
 </div>
 
 <script src="/static/fgs-view.js?v=20261129-fgs-labels-2"></script>
+<script src="/static/fgs-overview.js?v=20261212-overview-1"></script>
 <script>
 // Common-env row drag reordering. Module-level state keeps the per-frame hot
 // path (1:1 pointer tracking, gap transforms, spring settle) off Alpine's
@@ -2695,6 +2723,7 @@ function redtraceApp() {
     dshStarting: false,
     dshPollTimer: null,
     ...window.redtraceFgsView,
+    ...window.redtraceOverview,
     ...window.redtraceWorkbench,
     legion: null, legionPanel:'commander', legionQuery:'', legionResults:[], legionPreview:'', legionPreviewItem:null, legionPreviewMeta:null,
     legionLoading:false, legionUpdatedAt:null, legionError:'', legionNotice:'', legionPending:{}, legionErrors:{}, legionDeadline:'',
@@ -2938,6 +2967,9 @@ function redtraceApp() {
     async transferLegionExperience() { await this.legionAction('/v2/legion/transfer', { ...this.legionTransfer, sourceId: Number(this.legionTransfer.sourceId) }, '已发送未验证 Hint；仍需目标题目实际复验'); },
 
     async init() {
+      this.$watch('appPage', page => { if (page === 'workspace') this.$nextTick(() => this.renderOverview()); else this.pauseOverview(); });
+      this.$watch('fgsSelection', () => this.highlightOverviewSelection());
+      this.$watch('fgsEdgeSelection', () => this.highlightOverviewSelection());
       window.redtraceConfirm = (options) => this.requestDangerConfirm(options);
       this._panelResizeMove = (e) => this.onPanelResize(e);
       this._panelResizeStop = () => this.stopPanelResize();
@@ -4219,6 +4251,7 @@ function redtraceApp() {
     },
 
     async openCommander(id){
+      this.destroyOverview();
       this.teardownAutoFit();if(this.cy){this.cy.destroy();this.cy=null;}
       if(this.legionProjectId!==id){this.workerHistory=[];this.workerHistoryBefore=undefined;this.workerHistoryProject='';}
       this.selectedProjectId=id;this.selectedGraphId='';this.legionProjectId=id;this.view='benchmark';this.appPage='workspace';this.legionPanel='commander';
@@ -4227,6 +4260,7 @@ function redtraceApp() {
     },
     async openProject(id,graphId='') {
       if(!graphId){await this.openCommander(id);return;}
+      this.destroyOverview();
       this.appPage='workspace';this.selectedGraphId=graphId;this.legionProjectId=id;
       this.rememberProjectListScroll();
       this.graphLogEvents=[];this.graphLogHasMore=false;this.graphLogError='';
@@ -4259,6 +4293,7 @@ function redtraceApp() {
     },
     backFromGraph(){this.openCommander(this.selectedProjectId);},
     backToList(fromRoute) {
+      this.destroyOverview();
       this.view = 'list';
       this.shouldRestoreProjectListScroll = true;
       this.project = null;
@@ -4310,15 +4345,18 @@ function redtraceApp() {
 
     updateGraph() {
       if (!this.fgs) return;
+      if (this.fgsMode === 'overview') { this.$nextTick(() => this.renderOverview()); return; }
       if (this.cy) this.updateFgsGraph();
       else this.$nextTick(() => this.initGraph());
     },
 
-    fitGraph() { if (this.cy) this.cy.fit(undefined, 50); },
+    fitGraph() { if (this.fgsMode === 'overview') this.fitOverview(); else if (this.cy) this.cy.fit(undefined, 50); },
     setFgsMode(mode) {
+      if (this.fgsMode === 'overview' && mode !== 'overview') { this.pauseOverview(); this.updateFgsGraph(); }
       this.fgsMode = mode;
       if (mode === 'graph') this.$nextTick(() => { this.cy?.resize(); this.fitGraph(); });
       if (mode === 'topology') this.$nextTick(() => this.renderTopology());
+      if (mode === 'overview') this.$nextTick(() => this.renderOverview());
     },
     // --- Attack-surface (frontier) view ---
     surfaceGoals() { return this.fgs?.attackSurface?.goals || []; },

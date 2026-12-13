@@ -11,6 +11,7 @@ const html=readFileSync(path.join(root,'static/index.html'),'utf8')
 function page(){
   const context=vm.createContext({window:{},console,localStorage:{getItem(){return null},setItem(){}},location:{hash:'#/projects/p/commander'}})
   vm.runInContext(readFileSync(path.join(root,'static/fgs-view.js'),'utf8'),context)
+  vm.runInContext(readFileSync(path.join(root,'static/fgs-overview.js'),'utf8'),context)
   vm.runInContext(readFileSync(path.join(root,'static/workbench.js'),'utf8'),context)
   vm.runInContext([...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].find(m=>m[1].includes('function redtraceApp()'))![1],context)
   const app=vm.runInContext('redtraceApp()',context)
