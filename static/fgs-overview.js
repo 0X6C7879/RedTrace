@@ -19,6 +19,13 @@ window.redtraceOverview = {
     { state: 'not-applicable', color: '#475569' },
     { state: 'blocked', color: '#d59797' },
   ],
+  // Goal/Step status is not an observation: an accepted Goal must not share the gate-only positive colour.
+  overviewStatuses: [
+    { status: 'achieved', label: '目标已验收', color: '#e3cf6e' },
+    { status: 'running', label: '执行中', color: '#83b7dd' },
+    { status: 'blocked', label: '阻塞', color: '#d59797' },
+    { status: 'cancelled', label: '已取消', color: '#66758a' },
+  ],
   overviewNodeState(node, observation) {
     if (observation) {
       if (observation.verified && observation.outcome === 'confirmed') return 'positive';
@@ -31,12 +38,12 @@ window.redtraceOverview = {
     const observations = new Map(this.fgs.facts.map(fact => [fact.id, fact.observation]));
     const types = new Map(this.overviewTypes.map(item => [item.type, item.color]));
     const states = new Map(this.overviewStates.map(item => [item.state, item.color]));
+    const statuses = new Map(this.overviewStatuses.map(item => [item.status, item.color]));
     return {
       // Include folded Facts and every goal; the audit's frontier and 2D focus are separate slices.
       nodes: this.fgs.nodes.map(node => {
         const state = this.overviewNodeState(node, observations.get(node.id));
-        const statusColor = { achieved: '#7bc5aa', running: '#83b7dd', blocked: '#d59797', cancelled: '#66758a' }[node.status];
-        return { ...node, state, color: states.get(state) || statusColor || types.get(node.nodeType) };
+        return { ...node, state, color: states.get(state) || statuses.get(node.status) || types.get(node.nodeType) };
       }),
       links: this.fgs.edges.map(edge => ({ ...edge, stepIds: [...edge.stepIds] })),
     };
