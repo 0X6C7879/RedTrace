@@ -924,6 +924,7 @@
           <div class="fgs-overview-legend">
             <div class="fgs-overview-legend-row"><template x-for="item in overviewTypes" :key="item.type"><span><i class="atom-dot" :style="{background:item.color}"></i><span x-text="item.label"></span></span></template></div>
             <div class="fgs-overview-legend-row"><span>观测状态</span><template x-for="item in overviewStates" :key="item.state"><span><i class="atom-dot" :style="{background:item.color}"></i><span x-text="surfaceStateLabel(item.state)"></span></span></template></div>
+            <div class="fgs-overview-legend-row"><span>目标 / 执行</span><template x-for="item in overviewStatuses" :key="item.status"><span><i class="atom-dot" :style="{background:item.color}"></i><span x-text="item.label"></span></span></template></div>
             <p id="fgsOverviewHelp" class="fgs-overview-help">拖动空白旋转 · 滚轮缩放 · 右键拖动平移 · 点击节点或关系查看证据 · Home 适配全图<br>箭头沿执行来源 → 产出 / 事实 → 发现；观测颜色表示该 Fact 的记录，阳性仅来自验收门。</p>
           </div>
         </div>
@@ -2680,7 +2681,7 @@
 </div>
 
 <script src="/static/fgs-view.js?v=20261129-fgs-labels-2"></script>
-<script src="/static/fgs-overview.js?v=20261212-overview-1"></script>
+<script src="/static/fgs-overview.js?v=20261213-overview-2"></script>
 <script>
 // Common-env row drag reordering. Module-level state keeps the per-frame hot
 // path (1:1 pointer tracking, gap transforms, spring settle) off Alpine's
