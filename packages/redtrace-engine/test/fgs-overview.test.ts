@@ -86,6 +86,7 @@ test('3D overview distinguishes worker claims, gate verdicts and accepted goals'
     assert.notEqual(node(claim.id).color, node(verified.id).color)
     assert.equal(node(goal.id).status, 'achieved')
     assert.equal(node(goal.id).state, '')
+    assert.notEqual(node(goal.id).color, node(verified.id).color, 'accepted Goal must not look like a gate-verified positive')
   } finally { store.close() }
 })
 
