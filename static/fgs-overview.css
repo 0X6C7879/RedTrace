@@ -1,0 +1,26 @@
+.fgs-overview { background: #090d14; color: #c3cbd8; }
+.fgs-overview-heading { padding: 3.5rem 1rem .8rem; border-bottom: 1px solid #253040; display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.fgs-overview-heading h3 { font-size: 13px; font-weight: 600; color: #e2e8f0; }
+.fgs-overview-heading p { margin-top: 4px; font-size: 11px; color: #9aa7bb; }
+.fgs-overview-actions { display: flex; gap: 6px; flex-shrink: 0; }
+.fgs-overview-actions button { padding: 6px 10px; border: 1px solid #39465a; border-radius: 7px; font-size: 11px; color: #c3cbd8; }
+.fgs-overview-actions button:hover, .fgs-overview-actions button[aria-pressed=true] { background: #202b3b; color: #f1f5f9; }
+.fgs-overview-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+#fgsOverview { position: absolute; inset: 0; }
+#fgsOverview:focus-visible { outline: 2px solid #83b7dd; outline-offset: -3px; }
+.fgs-overview-search { position: absolute; top: 16px; left: 16px; width: 250px; z-index: 1; }
+.fgs-overview-search input { width: 100%; border: 1px solid #39465a; border-radius: 8px; padding: 8px 10px; background: #101722; color: #e2e8f0; font-size: 12px; }
+.fgs-overview-search input::placeholder { color: #9aa7bb; }
+.fgs-overview-search input:focus { outline: 2px solid #83b7dd; outline-offset: 2px; }
+.fgs-overview-results { margin-top: 6px; border: 1px solid #39465a; border-radius: 8px; background: #101722; max-height: 300px; overflow-y: auto; }
+.fgs-overview-results button { display: block; width: 100%; text-align: left; padding: 9px 10px; font-size: 11px; }
+.fgs-overview-results button:hover, .fgs-overview-results button:focus-visible { background: #202b3b; }
+.fgs-overview-results strong { display: block; color: #e2e8f0; font-weight: 500; }
+.fgs-overview-results span { display: block; margin-top: 3px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #9aa7bb; }
+.fgs-overview-results p { padding: 10px; font-size: 11px; color: #9aa7bb; }
+.fgs-overview-legend { position: absolute; left: 16px; bottom: 14px; max-width: calc(100% - 32px); padding: 10px 12px; border: 1px solid #253040; border-radius: 8px; background: rgb(16 23 34 / 92%); pointer-events: none; font-size: 10px; }
+.fgs-overview-legend-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.fgs-overview-legend-row + .fgs-overview-legend-row { margin-top: 8px; }
+.fgs-overview-legend-row > span { display: inline-flex; gap: 5px; align-items: center; }
+.fgs-overview-help { margin-top: 9px; color: #9aa7bb; line-height: 1.6; }
+.fgs-overview-tooltip { max-width: 320px; padding: 8px 10px; border: 1px solid #39465a; border-radius: 7px; background: #101722; color: #e2e8f0; font: 11px/1.6 system-ui, sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; }
