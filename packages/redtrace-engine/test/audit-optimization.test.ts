@@ -21,6 +21,7 @@ const routes = () => {
 function app() {
   const context = vm.createContext({ window: {}, console })
   vm.runInContext(source('static/fgs-view.js'), context)
+  vm.runInContext(source('static/fgs-overview.js'), context)
   const script = [...source('static/index.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].find(item => item[1].includes('function redtraceApp()'))![1]
   vm.runInContext(script, context)
   return vm.runInContext('redtraceApp()', context)
