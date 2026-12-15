@@ -146,12 +146,17 @@ test('native planners fill distinct ready slots and read hot-loaded targets in t
   for (const taskKey of ['A','B','C']) store.createGraph(benchmark.id, { taskKey, title: taskKey, origin: 'local fixture', goal: 'verify' })
   const server = createServer(async (req, res) => {
     let raw = ''; for await (const chunk of req) raw += chunk
-    const body = domainFixtureRequest(JSON.parse(raw),res), text = body.messages.map((m: any) => typeof m.content === 'string' ? m.content : (m.content ?? []).map((b: any) => b.text ?? '').join('\n')).join('\n')
+    const body = domainFixtureRequest(JSON.parse(raw),res), msgText = (m: any) => typeof m.content === 'string' ? m.content : (m.content ?? []).map((b: any) => b.text ?? '').join('\n'), text = body.messages.map(msgText).join('\n')
     const id = text.match(/分配 Project=(proj_\d+)/)![1]
-    const capacity = JSON.parse([...text.matchAll(/当前规划容量：(\{[^\n]+\})/g)].at(-1)![1]); observed.push({ id, ...capacity })
-    const available = capacity.taskSlots
+    const capacity = body.messages.filter((m: any) => m.role === 'user').map((m: any) => { try { return JSON.parse(msgText(m))?.planningCapacity } catch { return undefined } }).filter(Boolean).at(-1)
+    assert.ok(capacity, 'turn payload carries planningCapacity while system prompt stays static')
+    assert(!body.messages.filter((m: any) => m.role === 'system').map(msgText).join('\n').includes('当前规划容量'), 'dynamic planningCapacity must stay out of static system prompt')
+    observed.push({ id, ...capacity })
+    // planningCapacity is sent once per cycle, so count this cycle's own spawns instead of expecting per-step refresh.
+    const lastUser = body.messages.map((m: any) => m.role).lastIndexOf('user'), spawned = body.messages.slice(lastUser).filter((m: any) => m.role === 'assistant' && m.tool_calls?.some((c: any) => c.function.name === 'legion_spawn')).length
+    const available = capacity.taskSlots - spawned
     const name = available > 0 ? 'legion_spawn' : 'legion_wait'
-    const args = available > 0 ? { taskKey: capacity.unassignedTaskKeys[0], role: 'soldier', mission: 'recon independent question ' + capacity.unassignedTaskKeys[0] } : { through: 0 }
+    const args = available > 0 ? { taskKey: capacity.unassignedTaskKeys[spawned], role: 'soldier', mission: 'recon independent question ' + capacity.unassignedTaskKeys[0] } : { through: 0 }
     res.writeHead(200, { 'Content-Type': 'text/event-stream' })
     res.end('data: ' + JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', created: 1, model: 'fixture', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-' + observed.length, type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, finish_reason: 'tool_calls' }] }) + '\n\ndata: [DONE]\n\n')
   })
@@ -190,6 +195,48 @@ test('native planners fill distinct ready slots and read hot-loaded targets in t
     assert(observed.some(c => c.id === benchmark.id && c.maxTasks === 5 && c.targetTasks === 3 && c.taskSlots === 0))
     assert(changedDuringStep,'configuration changed after the native step captured its declarations')
     assert.deepEqual(nativeToolErrors,[],'configuration refresh must preserve the current step tool identities')
+  } finally {
+    for (const resident of engine.commanderSessions.values()) await resident.handle.dispose()
+    await ctx.fiber.dispose(); store.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('runCommander resolves model-level api/base_url override via modelRouteName', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'redtrace-commander-route-'))
+  const store = new Store(path.join(root, 'engine.db')), legion = new LegionStore(store), configuration = new Configuration(root)
+  configuration.initialize()
+  const project = store.createProject({ mode: 'benchmark', title: 'Route Override', origin: 'local', goal: 'verify route' }).project
+  let hits = 0
+  const server = createServer(async (req, res) => {
+    for await (const _ of req) {}
+    hits++
+    const delta = { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name: 'legion_messages', arguments: JSON.stringify({ action: 'wait', through: 0 }) } }] }
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    res.end('data: ' + JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', created: 1, model: 'override-model', choices: [{ index: 0, delta, finish_reason: 'tool_calls' }] }) + '\n\ndata: [DONE]\n\n')
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  configuration.commit(configuration.read().revision, raw => {
+    raw.providers = {
+      gw: {
+        api: 'anthropic-messages',
+        base_url: 'http://127.0.0.1:1',
+        api_key: 'fixture',
+        models: [{ id: 'override-model', api: 'openai-completions', base_url: 'http://127.0.0.1:' + (server.address() as any).port + '/v1', context_window: 100000, max_tokens: 1000, reasoning: 'off', reasoning_efforts: false }],
+      },
+    }
+    raw.workers = [{ name: 'commander', provider: 'gw', model: 'override-model', roles: ['commander'], max_running: 1 }]
+  })
+  const { Context } = await load('vendor/deepseek-harness/vendor/cordis/lib/index.js'), ctx = new Context()
+  const engine: any = { store, legion, configuration, commanderSessions: new Map(), sessionRefresh: new Map() }
+  try {
+    for (const file of ['vendor/deepseek-harness/packages/session/session-projection/lib/index.js', 'packages/redtrace-dsh/lib/core.js']) { const m = await load(file); await ctx.plugin(m.default ?? m).await() }
+    const persistence = await load('vendor/deepseek-harness/packages/session/session-persistence-jsonl/lib/index.js'); await ctx.plugin(persistence, { root: root + '/sessions' }).await()
+    const llm = await import(new URL('../compat/llm.mjs', import.meta.url).href)
+    await ctx.plugin(llm, { providers: providerProfiles(configuration.resolvedSnapshot().config).providers, credentialSource: { root, filename: configuration.filename, revision: configuration.read().revision } }).await()
+    const { runCommander } = await import(new URL('../compat/legion.mjs', import.meta.url).href)
+    const campaign = await runCommander(ctx, engine, configuration.resolvedSnapshot().config.workers[0], AbortSignal.timeout(10000), project.id)
+    assert.equal(campaign.status, 'idle')
+    assert.equal(hits, 1)
   } finally {
     for (const resident of engine.commanderSessions.values()) await resident.handle.dispose()
     await ctx.fiber.dispose(); store.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); rmSync(root, { recursive: true, force: true })

@@ -109,7 +109,7 @@ test('platform-confirmed task status is distinct from internal proof; empty camp
 
 for(const [name,fixture,marker] of [
  ['native Benchmark dispatch, task FGS acceptance and deterministic campaign completion','benchmark-autonomy.fixture.mjs','BENCHMARK_AUTONOMY=true'],
- ['native Benchmark compaction restores full STATE into a fresh resident Session','benchmark-resident-context.fixture.mjs','BENCHMARK_RESIDENT_RELAY=true'],
+ ['native Benchmark compaction preserves full STATE and continues on the same resident Session','benchmark-resident-context.fixture.mjs','BENCHMARK_RESIDENT_RELAY=true'],
 ])test(name,{timeout:90000},async()=>{const{execFile}=await import('node:child_process'),{promisify}=await import('node:util');const result=await promisify(execFile)(process.execPath,[new URL('./'+fixture,import.meta.url).pathname],{maxBuffer:2*1024*1024});assert(result.stdout.includes(marker),result.stdout)})
 
 

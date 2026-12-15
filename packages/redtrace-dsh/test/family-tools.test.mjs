@@ -1,4 +1,5 @@
-import {domainAction,originalTool,TOOL_DOMAINS} from '../lib/tool-domains.js'
+import {domainAction,domainTools,originalTool,TOOL_DOMAINS} from '../lib/tool-domains.js'
+import {request,query} from '../lib/api-utils.js'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
@@ -31,7 +32,8 @@ function withTask(probe) {
   const previousFetch = globalThis.fetch
   globalThis.fetch = async (url, init) => {
     observed.push({ url: String(url), body: init?.body === undefined ? null : JSON.parse(init.body) })
-    return { ok: true, status: 201, async json() { return probe(observed.length) } }
+    const value = probe(observed.length)
+    return new Response(JSON.stringify(value), { status: 201, headers: { 'content-type': 'application/json' } })
   }
   return {
     observed, execution, task,
@@ -195,4 +197,45 @@ test('family tools require the live Agent task and its Engine server even with a
     for (const [name, value] of Object.entries(previous)) { if (value === undefined) delete process.env[name]; else process.env[name] = value }
     harness.done()
   }
+})
+
+test('domain tools propagate action-level isConcurrencySafe and honor dynamic toolEnabled gates', () => {
+  let kindsEnabled = true
+  const { tools, ctx } = collector()
+  c2Apply(ctx, { toolEnabled: name => name !== 'c2_listener_kinds' || kindsEnabled })
+  const manage = tools.find(t => t.name === 'c2_manage')
+  assert.equal(typeof manage.isConcurrencySafe, 'function')
+  assert.equal(manage.isConcurrencySafe({ action: 'kinds', listener_id: 'lis_1' }), true)
+  assert.equal(manage.isConcurrencySafe({ action: 'listener', listener_type: 'tcp_reverse', name: 'x' }), false)
+  assert.equal(manage.isConcurrencySafe({ action: 'unknown' }), false)
+  assert.equal(manage.isConcurrencySafe(null), false)
+  kindsEnabled = false
+  assert.equal(manage.isConcurrencySafe({ action: 'kinds', listener_id: 'lis_1' }), false)
+})
+
+test('api-utils preserves HTTP status and raw text on non-JSON or empty error responses', async () => {
+  const previousFetch = globalThis.fetch
+  const task = { type: 'soldier', projectId: 'proj_1', worker: 'explorer', server: 'http://redtrace.test' }
+  try {
+    globalThis.fetch = async () => new Response('Bad Gateway Upstream', { status: 502, statusText: 'Bad Gateway' })
+    await assert.rejects(request('http://redtrace.test', '/fail', {}), /RedTrace API 502: Bad Gateway Upstream/)
+    await assert.rejects(query(task, '/fail'), /RedTrace API 502: Bad Gateway Upstream/)
+    globalThis.fetch = async () => new Response('', { status: 500, statusText: 'Internal Server Error' })
+    await assert.rejects(request('http://redtrace.test', '/empty', {}), /RedTrace API 500: Internal Server Error/)
+  } finally {
+    globalThis.fetch = previousFetch
+  }
+})
+
+test('domainTools propagates maximum timeoutMs across member tools', () => {
+  const make = (name, timeoutMs) => ({
+    name,
+    description: name,
+    parameters: { type: 'object', properties: { target: { type: 'string' } }, required: ['target'] },
+    ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    execute: async () => ({}),
+  })
+  const aggregated = domainTools([make('webshell_test', 45_000), make('webshell_register', 310_000)])
+  assert.equal(aggregated.length, 1)
+  assert.equal(aggregated[0].timeoutMs, 310_000)
 })

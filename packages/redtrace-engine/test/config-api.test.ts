@@ -88,3 +88,60 @@ test('worker mutations probe the live model before commit and retain the old sna
     assert.equal((await call('/worker-config')).data.workers.some((item: any) => item.name === 'bad'), false)
   } finally { await engine.close(); await ctx.fiber.dispose(); model.closeAllConnections(); await new Promise<void>(resolve => model.close(() => resolve())); rmSync(root, { recursive: true, force: true }) }
 })
+
+test('omitted context_window and max_tokens inherit DSH catalog capacities and fall back to conservative defaults', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'redtrace-model-window-'))
+  const { Context } = await import(new URL('../../../vendor/deepseek-harness/vendor/cordis/lib/index.js', import.meta.url).href)
+  const { mount } = await import('../../redtrace-dsh/lib/loader.js')
+  const { providerProfiles } = await import('../src/models.ts')
+  const ctx = new Context()
+  try {
+    const config = new Configuration(root).resolve({
+      role_version: 5,
+      providers: {
+        openai: {
+          api: 'openai-completions',
+          base_url: 'http://127.0.0.1:9/v1',
+          api_key: 'fixture',
+          models: [
+            { id: 'gpt-4o' },
+            { id: 'custom-unknown-model' },
+            { id: 'explicit-model', context_window: 64000, max_tokens: 4096 },
+          ],
+        },
+      },
+      workers: [],
+    })
+    const [catalogModel, unknownModel, explicitModel] = config.providers.openai.models
+    assert.equal(catalogModel.contextWindow, undefined)
+    assert.equal(catalogModel.maxTokens, undefined)
+    assert.equal(unknownModel.contextWindow, undefined)
+    assert.equal(unknownModel.maxTokens, undefined)
+    assert.equal(explicitModel.contextWindow, 64000)
+    assert.equal(explicitModel.maxTokens, 4096)
+
+    const { providers } = providerProfiles(config) as { providers: Record<string, any> }
+    assert.equal(providers.openai.defaultContextWindow, 200_000)
+    assert.equal(providers.openai.defaultMaxTokens, 32_768)
+    assert.equal('contextWindow' in providers.openai.models[0], false)
+    assert.equal('maxTokens' in providers.openai.models[0], false)
+
+    await mount(ctx, 'vendor/deepseek-harness/packages/llm/llm/lib/index.js')
+    await mount(ctx, 'packages/redtrace-engine/compat/llm.mjs', { providers })
+    const llm = ctx.get('llm')
+    const knownInfo = await llm.resolveModelInfo('openai', 'gpt-4o')
+    assert.equal(knownInfo.context.contextWindow, 128000)
+    assert.equal(knownInfo.defaultMaxTokens, undefined)
+
+    const unknownInfo = await llm.resolveModelInfo('openai', 'custom-unknown-model')
+    assert.equal(unknownInfo.context.contextWindow, 200_000)
+    assert.equal(unknownInfo.defaultMaxTokens, undefined)
+
+    const explicitInfo = await llm.resolveModelInfo('openai', 'explicit-model')
+    assert.equal(explicitInfo.context.contextWindow, 64000)
+    assert.equal(explicitInfo.defaultMaxTokens, 4096)
+  } finally {
+    await ctx.fiber.dispose()
+    rmSync(root, { recursive: true, force: true })
+  }
+})

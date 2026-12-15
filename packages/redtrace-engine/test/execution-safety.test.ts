@@ -286,3 +286,71 @@ test('timeout, connection refusal and real SSH output truncation retain failure/
     })
   } finally { for(const client of clients)client.end();await new Promise<void>(resolve=>server.close(()=>resolve())) }
 })
+
+test('executeChannel detects split end-frame across chunks and executeSsh decodes split UTF-8 without replacement chars', async () => {
+  const f = fixture()
+  const tcpServer = createTcpServer()
+  const connected = new Promise<import('node:net').Socket>(r => tcpServer.once('connection', r))
+  await new Promise<void>(r => tcpServer.listen(0, '127.0.0.1', r))
+  const peer = createConnection((tcpServer.address() as { port: number }).port, '127.0.0.1')
+  await new Promise<void>(r => peer.once('connect', r))
+  const accepted = await connected
+  peer.once('data', chunk => {
+    const framed = fixtureFrame(chunk.toString(), 'payload-' + 'x'.repeat(2048) + '-中文')
+    const endPos = framed.indexOf('RTEND')
+    const pieces = [
+      framed.slice(0, endPos + 10),
+      framed.slice(endPos + 10, endPos + 37),
+      framed.slice(endPos + 37, endPos + 39),
+      framed.slice(endPos + 39),
+    ]
+    pieces.forEach((piece, index) => setTimeout(() => peer.write(piece), index * 10))
+  })
+  try {
+    const result = await (f.operations as any).executeChannel(accepted, 'echo split', 2, new AbortController().signal)
+    assert.equal(result.completion, 'known')
+    assert.equal(result.exit_code, 0)
+    assert.equal(result.combined_output, 'payload-' + 'x'.repeat(2048) + '-中文')
+  } finally {
+    peer.destroy(); accepted.destroy(); await new Promise<void>(r => tcpServer.close(() => r())); await f.close()
+  }
+
+  const key = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs1', format: 'pem' })
+  const clients = new Set<any>()
+  let releaseAbort!: () => void
+  const chunksSent = new Promise<void>(resolve => { releaseAbort = resolve })
+  const server = new ssh2.Server({ hostKeys: [key] }, client => {
+    clients.add(client); client.on('error', () => {}); client.on('close', () => clients.delete(client))
+    client.on('authentication', ctx => ctx.accept())
+    client.on('ready', () => client.on('session', accept => accept().on('exec', accept => {
+      const stream = accept()
+      const textBytes = Buffer.from('你好世界😀', 'utf8')
+      stream.write(textBytes.subarray(0, 2))
+      setTimeout(() => {
+        stream.write(textBytes.subarray(2, 13))
+        setTimeout(() => {
+          stream.write(textBytes.subarray(13))
+          setTimeout(() => releaseAbort(), 20)
+        }, 10)
+      }, 10)
+    })))
+  })
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
+  try {
+    const abort = new AbortController()
+    const resource = { id: 'local-utf8-split', kind: 'c2_session', target: '127.0.0.1', metadata_json: JSON.stringify({ connection_type: 'direct', shell_type: 'ssh', port: (server.address() as { port: number }).port }), secret_json: JSON.stringify({ username: 'fixture', password: 'fixture' }) }
+    const pending = executeOperation(resource, { action: 'command', input_json: JSON.stringify({ command: 'utf8 split', timeout: 5 }) }, '.', abort.signal)
+    await chunksSent
+    abort.abort()
+    await assert.rejects(pending, (error: unknown) => {
+      assert.ok(error instanceof ExecutionError)
+      assert.equal(error.result.error_code, 'CANCELLED')
+      assert.equal(error.result.combined_output, '你好世界😀')
+      assert.equal(error.result.combined_output.includes('\uFFFD'), false)
+      return true
+    })
+  } finally {
+    for (const client of clients) client.end()
+    await new Promise<void>(r => server.close(() => r()))
+  }
+})

@@ -1,6 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { compactToolText } from '../lib/spill.js'
+import { mkdtempSync, rmSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { apply as applySpill, compactToolText } from '../lib/spill.js'
+import { load } from '../lib/loader.js'
 
 test('only exact adjacent lines fold; counts, CRLF and unique attack clues remain', () => {
   const line='unchanged progress indicator: completed 42 of 100\r\n'
@@ -40,4 +44,52 @@ test('Rust folding matches original UTF-16 semantics for mixed line groups and e
     cases.push(groups.join('') + (next() % 2 ? 'last line without newline' : ''))
   }
   for (const text of cases) assert.equal(compactToolText(text), originalCompact(text))
+})
+
+test('redtrace-spill skips disk writes for small savings or evidence_query, and writes once when worthwhile', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'redtrace-spill-gate-'))
+  const { Context } = await load('vendor/deepseek-harness/vendor/cordis/lib/index.js')
+  const ctx = new Context()
+  try {
+    let postExecute
+    ctx.provide('tools', {})
+    const originalOn = ctx.on.bind(ctx)
+    ctx.on = (event, listener, ...rest) => {
+      if (event === 'tools/post-execute' && !postExecute) postExecute = listener
+      return originalOn(event, listener, ...rest)
+    }
+    await applySpill(ctx, { sessionRoot: root })
+    const realStore = ctx.get('spillStore')
+    let saveCalls = 0
+    const realSave = realStore.saveText.bind(realStore)
+    realStore.saveText = async (...args) => { saveCalls++; return realSave(...args) }
+
+    const agent = { session: { header: { id: 'sess-spill-gate' } } }
+    const runHook = async (name, text) => {
+      const content = [{ type: 'text', text }]
+      return postExecute({ agent, name, callId: 'c-' + name }, { content }, async () => ({ kind: 'accept', content }))
+    }
+
+    // Short repeated output: folds in memory, saves <= 256 chars -> zero disk writes.
+    const shortRepeated = 'dup-line\n'.repeat(12)
+    const shortRes = await runHook('bash', shortRepeated)
+    assert.equal(saveCalls, 0)
+    assert.equal(shortRes.content[0].text, shortRepeated)
+
+    // Exempt merged evidence_query domain: never folds or writes to spill.
+    const longEvidence = 'evidence-row-0123456789abcdef\n'.repeat(40)
+    const evRes = await runHook('evidence_query', longEvidence)
+    assert.equal(saveCalls, 0)
+    assert.equal(evRes.content[0].text, longEvidence)
+
+    // Large repeated output on normal tool: spills once and returns compacted notice.
+    const longRepeated = 'repeat-row-0123456789abcdef\n'.repeat(40)
+    const longRes = await runHook('bash', longRepeated)
+    assert.equal(saveCalls, 1)
+    assert.match(longRes.content[0].text, /相邻相同行已按次数折叠/)
+    assert.ok(longRes.content[0].text.length < longRepeated.length)
+  } finally {
+    await ctx.fiber.dispose()
+    rmSync(root, { recursive: true, force: true })
+  }
 })

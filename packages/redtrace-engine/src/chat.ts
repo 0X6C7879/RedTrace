@@ -8,7 +8,7 @@ import type { Router } from './http.ts'
 import { body, projectMode, queryNumber } from './http.ts'
 import { HttpError, requiredText, now } from './types.ts'
 import type { AgentTool } from './tool-types.ts'
-import { Check } from 'typebox/value'
+import { validateToolArguments } from './tool-validation.ts'
 import { modelReasoningEfforts } from './models.ts'
 
 export interface Upload { id:string;chatId:string;type:'image'|'file';attachment:Record<string,any>;createdAt:string }
@@ -110,8 +110,8 @@ export function chatRoutes(router:Router,chats:ChatStore,configuration:()=>Engin
 /** Cross-project queries are bounded and on demand. Mutations only use existing Hint/mailbox entry points. */
 export function chatTools(store:Store,chat?:Chat,chats?:ChatStore,resources={projects:true,uploads:true}):AgentTool[] {
   const text=Type.String({minLength:1}),limit=Type.Optional(Type.Integer({minimum:1,maximum:100})),offset=Type.Optional(Type.Integer({minimum:0}))
-  const tool=(name:string,description:string,parameters:any,execute:(args:any)=>unknown):AgentTool=>({name,label:name,description,parameters,executionMode:'sequential',async execute(_id,args){if(!Check(parameters,args))throw new HttpError(422,'Invalid tool arguments');const value=await execute(args);return {content:[{type:'text',text:JSON.stringify(value)}],details:value}}})
-  const files=resources.uploads&&chats&&chat?[tool('attachment_read',"本对话文件按字节读，默认从 0 读 7600。返回 UTF-8/base64。图片用原生输入。",Type.Object({id:text,offset,length:Type.Optional(Type.Integer({minimum:1,maximum:7600}))},{additionalProperties:false}),args=>chats.readUpload!(chats.owned(chat.id,[args.id])[0],args.offset,args.length))]:[]
+  const tool=(name:string,description:string,parameters:any,execute:(args:any)=>unknown,isConcurrencySafe?:(args:any)=>boolean):AgentTool=>({name,label:name,description,parameters,executionMode:'sequential',...(isConcurrencySafe?{isConcurrencySafe}:{}),async execute(_id,args){validateToolArguments(name,parameters,args);const value=await execute(args);return {content:[{type:'text',text:JSON.stringify(value)}],details:value}}})
+  const files=resources.uploads&&chats&&chat?[tool('attachment_read',"本对话文件按字节读，默认从 0 读 7600。返回 UTF-8/base64。图片用原生输入。",Type.Object({id:text,offset,length:Type.Optional(Type.Integer({minimum:1,maximum:7600}))},{additionalProperties:false}),args=>chats.readUpload!(chats.owned(chat.id,[args.id])[0],args.offset,args.length),()=>true)]:[]
   if(!resources.projects)return files
   const attachments=Type.Optional(Type.Array(text,{uniqueItems:true}))
   const blocks=(ids:string[]=[])=>(chats?.owned(chat!.id,ids)??[]).map(u=>({type:u.type,attachment:u.attachment}))
@@ -126,10 +126,10 @@ export function chatTools(store:Store,chat?:Chat,chats?:ChatStore,resources={pro
     if(args.kind==='workers')return view.runs(args.projectId).slice(start,end).map(r=>({id:r.id,graphId:r.graphId,stepId:r.stepId,worker:r.worker,status:r.status,error:r.error,predecessorRunId:r.predecessorRunId}))
     if(args.kind==='progress')return {project:view.project(args.projectId),goals:view.nodes(args.projectId,['goal'],{offset:start,limit:args.limit??50,context:true}),steps:view.nodes(args.projectId,['step'],{offset:start,limit:args.limit??50,context:true})}
     return view.nodes(args.projectId,args.kind==='findings'?['finding']:['fact','goal','step','finding','hint'],{offset:start,limit:args.limit??50,context:true})
-  })
+  },()=>true)
   return [
     ...files,
-    tool('projects',"按标题筛选项目，分页返回摘要和当前状态。",Type.Object({query:Type.Optional(Type.String()),offset,limit},{additionalProperties:false}),args=>store.projects().filter(p=>!args.query||p.title.toLowerCase().includes(args.query.toLowerCase())).slice(args.offset??0,(args.offset??0)+(args.limit??50)).map(p=>({id:p.id,title:p.title,mode:p.mode,status:p.status,objective:p.objective}))),
+    tool('projects',"按标题筛选项目，分页返回摘要和当前状态。",Type.Object({query:Type.Optional(Type.String()),offset,limit},{additionalProperties:false}),args=>store.projects().filter(p=>!args.query||p.title.toLowerCase().includes(args.query.toLowerCase())).slice(args.offset??0,(args.offset??0)+(args.limit??50)).map(p=>({id:p.id,title:p.title,mode:p.mode,status:p.status,objective:p.objective})),()=>true),
     // Project chats are Standard-only. Keep the handler's explicit 403 for older requests.
     chat?.projectId?{...query,parameters:queryParameters(kinds)}:query,
     tool('project_hint',"向明确指定的 Project/Graph 添加未验证 Hint 并转项目协调者，不接管 FGS/Worker。",Type.Object({projectId:text,graphId:text,content:text,attachmentIds:attachments},{additionalProperties:false}),args=>store.commanderInput(args.projectId,args.content,chat?.projectId?'chief':'global-assistant',args.graphId,blocks(args.attachmentIds))),

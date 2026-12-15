@@ -17,6 +17,8 @@ export interface Project {
   ctfyCompetitionId?: string
   initialPlanningPending: boolean; planningRetryPending: boolean
   failureCount?: number; failureSignature?: string | null; circuitOpen?: boolean; contextRevision?: number
+  /** Accumulated time spent 'active'; the open segment is added at read time. */
+  activeMs?: number; segmentStartedAt?: string
 }
 export interface ProjectGraph {
   id: string; projectId: string; type: 'main' | 'benchmark_task'; taskKey: string | null; title: string
@@ -50,14 +52,8 @@ export interface NodeBase { graphId?: string | null; id: string; projectId: stri
 export type ObservationOutcome = 'confirmed' | 'denied-for-identity' | 'blocked' | 'not-applicable' | 'inconclusive'
 /** Structured condition under which an Observation holds: a (identity, method, path, payloadClass) tuple that makes coverage machine-comparable. */
 export interface ObservationCondition { identity: string; method?: string; path?: string; payloadClass?: string }
-/**
- * Machine-readable coverage facet for a Fact: what was tested, how it went, and what is still untested.
- * `verified` marks a Fact as an ACCEPTANCE-GATE VERDICT (增量 3), never a worker claim: only the code
- * verifier (gate.ts, via the operations channel) sets it, and the worker's submit_fact schema is closed
- * so it cannot. When true, coverage treats the observation as authoritative over any worker claim on the
- * same atom — this is what makes 阳性 settle only at the gate.
- */
-export interface Observation { subject: string; vector?: string; condition?: ObservationCondition; outcome: ObservationOutcome; leavesUntested?: string[]; candidate?: boolean; verified?: boolean }
+/** Machine-readable coverage facet for a Fact: what was tested, how it went, and what is still untested. */
+export interface Observation { subject: string; vector?: string; condition?: ObservationCondition; outcome: ObservationOutcome; leavesUntested?: string[]; candidate?: boolean }
 export interface Fact extends NodeBase { producerRunId?:string; kind: 'fact'; title: string; description: string; doc?: Evidence; stepId: string | null; evidence: Evidence[]; producerStepIds?: string[]; observation?: Observation }
 export interface Goal extends NodeBase { kind: 'goal'; description: string; parentId: string | null; status: 'open' | 'achieved' | 'cancelled'; evidenceIds: string[] }
 export interface Step extends NodeBase, LegionAssignment {
@@ -103,13 +99,17 @@ export interface Worker {
 export interface Provider {
   api: 'openai-completions' | 'openai-responses' | 'anthropic-messages'; baseUrl: string
   apiKey?: string; apiKeyEnv?: string
-  models: { id: string; contextWindow: number; maxTokens: number; reasoning?: ReasoningPolicy; reasoningEfforts?: Record<string, string | null> | boolean | null; thinkingFormat?: string; api?: Provider['api']; baseUrl?: string; compat?: Record<string, unknown> }[]
+  models: { id: string; contextWindow?: number; maxTokens?: number; reasoning?: ReasoningPolicy; reasoningEfforts?: Record<string, string | null> | boolean | null; thinkingFormat?: string; api?: Provider['api']; baseUrl?: string; compat?: Record<string, unknown> }[]
 }
-export interface LlmPolling { enabled: boolean; models: Record<string, string[]> }
+export interface LlmPolling { enabled: boolean; models: Record<string, string[]>; cooldownMs?: number }
+/** Benchmark time strategy in minutes: stall tiers (tactical < secondAngle < general < park) and the final submission window. */
+export interface Tactics { tactical: number; secondAngle: number; general: number; park: number; submission: number }
+export const DEFAULT_TACTICS: Tactics = { tactical: 5, secondAngle: 10, general: 20, park: 30, submission: 20 }
 export interface EngineConfig {
   runFingerprint?: {sourceRoot:string;configHash:string}
   llmPolling?: LlmPolling
   commanderInspection?: {active:number;idle:number}
+  tactics?: Tactics
   maxBenchmarkTasks?: number | null
   taskLimits?: Record<string, {timeout:number;concludeTimeout:number}>
   workers: Worker[]; providers: Record<string, Provider>; maxProjectWorkers: number

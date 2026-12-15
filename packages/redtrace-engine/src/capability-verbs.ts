@@ -13,7 +13,7 @@
  */
 
 import { Type } from 'typebox'
-import { Check } from 'typebox/value'
+import { validateToolArguments } from './tool-validation.ts'
 import type { TSchema, Static } from 'typebox'
 import type { AgentTool, AgentToolResult } from './tool-types.ts'
 import { resourceKinds, terminalTasks } from './operations.ts'
@@ -300,8 +300,13 @@ export async function dispatchVerb(runtime: VerbRuntime, verb: string, args: Rec
   runtime.operations.available(resource,{actor_type:'worker',actor:context.worker})
   if (verb === 'pivot.validate') {
     const lease=runtime.operations.lease(resource,{owner_type:'worker',owner:context.worker,run_id:context.runId,ttl_seconds:60})
+    let failed=false
     try { return await runtime.operations.pivots.validate(channel.id,args) }
-    finally { runtime.operations.releaseLease(runtime.operations.resource(channel.id),{actor_type:'worker',actor:context.worker,fencing_token:lease.fencing_token}) }
+    catch (error) { failed=true; throw error }
+    finally {
+      try { runtime.operations.releaseLease(runtime.operations.resource(channel.id),{actor_type:'worker',actor:context.worker,fencing_token:lease.fencing_token}) }
+      catch (releaseError) { if (!failed) throw releaseError }
+    }
   }
   if (verb === 'pivot.close') return { route_id: channel.id, closed: await runtime.operations.pivots.close(channel.id) }
   const task = runtime.operations.createTask(context.projectId, channel.id, {
@@ -333,6 +338,36 @@ export async function verbTask(runtime: VerbRuntime, taskId: string, projectId?:
 
 // ─── Agent tool factory ───────────────────────────────────────────────────────
 
+export interface RemotePrerequisites {
+  hasChannel: boolean
+  hasPivotFoothold: boolean
+  hasRemoteTask: boolean
+  hasC2Listener: boolean
+}
+
+export function projectRemotePrerequisites(runtime: VerbRuntime, projectId: string): RemotePrerequisites {
+  const row = runtime.operations.store.db.prepare(`SELECT
+    EXISTS(SELECT 1 FROM shared_resources WHERE project_id=? AND kind IN ('webshell','c2_session')) AS hasChannel,
+    EXISTS(SELECT 1 FROM shared_resources WHERE project_id=? AND kind IN ('webshell','c2_session','proxy')) AS hasPivotFoothold,
+    EXISTS(SELECT 1 FROM operation_tasks WHERE project_id=?) AS hasRemoteTask,
+    EXISTS(SELECT 1 FROM shared_resources WHERE project_id=? AND kind='c2_listener') AS hasC2Listener`
+  ).get(projectId, projectId, projectId, projectId) as Record<string, number>
+  return {
+    hasChannel: Boolean(row?.hasChannel),
+    hasPivotFoothold: Boolean(row?.hasPivotFoothold),
+    hasRemoteTask: Boolean(row?.hasRemoteTask),
+    hasC2Listener: Boolean(row?.hasC2Listener),
+  }
+}
+
+export function remoteToolPrereqSatisfied(name: string, prereqs: RemotePrerequisites): boolean {
+  if (name.startsWith('remote_file_') || name === 'remote_command' || name === 'remote_session_probe') return prereqs.hasChannel
+  if (name.startsWith('pivot_')) return prereqs.hasPivotFoothold
+  if (name === 'remote_task') return prereqs.hasRemoteTask
+  if (name === 'c2_payload' || name.startsWith('c2_payload_')) return prereqs.hasC2Listener
+  return true
+}
+
 const toolName = (verb: string) => verb.replaceAll('.', '_')
 export const verbToolAvailable = (runtime: VerbRuntime, name: string) => {
   if (name === 'remote_task') return true // Polling an existing task remains useful after its channel plugin stops.
@@ -340,18 +375,19 @@ export const verbToolAvailable = (runtime: VerbRuntime, name: string) => {
   return !verb || availableAdapters(runtime, verb.id).length > 0
 }
 
-function verbTool<T extends TSchema>(name: string, description: string, parameters: T, execute: (args: Static<T>, signal?: AbortSignal) => unknown | Promise<unknown>): AgentTool<T> {
-  return { name, label: name, description, parameters, executionMode: 'sequential', execute: async (_id, args, signal) => {
-    if (!Check(parameters, args)) throw new HttpError(422, 'Invalid tool arguments')
+function verbTool<T extends TSchema>(name: string, description: string, parameters: T, execute: (args: Static<T>, signal?: AbortSignal) => unknown | Promise<unknown>, isConcurrencySafe?: (args: Static<T>) => boolean): AgentTool<T> {
+  return { name, label: name, description, parameters, executionMode: 'sequential', timeoutMs: 310_000, ...(isConcurrencySafe ? { isConcurrencySafe } : {}), execute: async (_id, args, signal) => {
+    validateToolArguments(name, parameters, args)
     const value = await execute(args, signal)
     const outcome = value as { status?: string; error?: string } | null
     return { content: [{ type: 'text', text: JSON.stringify(value) }], details: value, ...(outcome?.error || ['failed', 'cancelled', 'rejected'].includes(outcome?.status ?? '') ? { isError: true } : {}) } as AgentToolResult<unknown>
   } }
 }
 
-const wrapDispatch = (runtime: VerbRuntime, context: TaskContext) => async (verb: string, args: Record<string, unknown>) => {
+const wrapDispatch = (runtime: VerbRuntime, context: TaskContext) => async (verb: string, args: Record<string, unknown>, callSignal?: AbortSignal) => {
+  const signal = callSignal ? AbortSignal.any([context.signal, callSignal]) : context.signal
   try {
-    return await dispatchVerb(runtime, verb, args, { projectId: context.run.projectId, worker: context.worker.name, stepId: context.run.stepId, runId: context.run.id, signal: context.signal })
+    return await dispatchVerb(runtime, verb, args, { projectId: context.run.projectId, worker: context.worker.name, stepId: context.run.stepId, runId: context.run.id, signal })
   } catch (error) {
     if (error instanceof VerbDispatchError) {
       return { error: error.message, available_channels: error.hint.available, establish: error.hint.establish }
@@ -364,7 +400,7 @@ const wrapDispatch = (runtime: VerbRuntime, context: TaskContext) => async (verb
 export function verbTools(context: TaskContext, runtime: VerbRuntime): AgentTool[] {
   const dispatch = wrapDispatch(runtime, context)
   return verbRegistry.filter(verb => !['remote.file.touch'].includes(verb.id)).filter(verb => verb.id === 'remote.task' || ADAPTERS.some(adapter => !adapter.stub && adapter.verbs.includes(verb.id)))
-    .map(verb => verbTool(toolName(verb.id), verb.description, verb.parameters, async args => dispatch(verb.id, args as Record<string, unknown>)))
+    .map(verb => verbTool(toolName(verb.id), verb.description, verb.parameters, async (args, signal) => dispatch(verb.id, args as Record<string, unknown>, signal), verb.id === 'pivot.paths' ? () => true : undefined))
 }
 
 // ─── Resource registry tools ──────────────────────────────────────────────────
@@ -405,7 +441,7 @@ export function resourceTools(context: TaskContext, runtime: VerbRuntime): Agent
           .all(...values as never[], args.limit ?? 200) as unknown as Array<Record<string, unknown>>
         ops.audit(context.run.projectId, null, null, { actor_type: 'worker', actor: context.worker.name, intent_id: context.run.stepId }, 'resource.list', 'succeeded', { kinds: args.kind ? [args.kind] : [], count: rows.length })
         return { resources: rows.map(row => ops.publicResource(row)) }
-      }),
+      }, () => true),
     verbTool('resource_get',
       '读单个共享资源、最近 operation task/审计。',
       Type.Object({ resource_id: Type.String({ minLength: 1, maxLength: 64 }) }),
@@ -416,7 +452,7 @@ export function resourceTools(context: TaskContext, runtime: VerbRuntime): Agent
           tasks: (ops.store.db.prepare('SELECT * FROM operation_tasks WHERE resource_id=? AND project_id=? ORDER BY created_at DESC LIMIT 50').all(row.id, context.run.projectId) as unknown as Array<Record<string, unknown>>).map(task => ops.publicTask(task)),
           audit: (ops.store.db.prepare('SELECT * FROM resource_audit_events WHERE resource_id=? AND project_id=? ORDER BY id DESC LIMIT 100').all(row.id, context.run.projectId) as unknown as Array<Record<string, unknown>>).map(({ detail_json, ...event }) => ({ ...event, detail: JSON.parse(String(detail_json)) })),
         }
-      }),
+      }, () => true),
   ]
   const step = context.run.stepId ? context.store.node<Step>(context.run.projectId, context.run.stepId, 'step') : undefined
   return step?.role === 'scout' ? [] : tools

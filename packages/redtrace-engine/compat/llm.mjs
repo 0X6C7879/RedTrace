@@ -55,7 +55,20 @@ export function installModelPolling(ctx, providers, polling = {}) {
       yield chunk
     }
   }
-  const groups = new Map(), cursors = new Map(), routed = new WeakSet()
+  const STICKY_LIMIT = 512
+  const cooldownMs = polling.cooldownMs ?? 30_000
+  const groups = new Map(), cursors = new Map(), sticky = new Map(), cooldowns = new Map(), routed = new WeakSet()
+  const rememberSticky = (key, provider) => {
+    sticky.delete(key)
+    if (sticky.size >= STICKY_LIMIT) sticky.delete(sticky.keys().next().value)
+    sticky.set(key, provider)
+  }
+  const isCooling = (provider, model, now) => {
+    const key = `${provider}\0${model}`, until = cooldowns.get(key)
+    if (until === undefined) return false
+    if (until <= now) { cooldowns.delete(key); return false }
+    return true
+  }
   for (const [provider, profile] of Object.entries(providers)) {
     for (const model of profile.models ?? []) {
       const members = groups.get(model.id) ?? []
@@ -67,16 +80,35 @@ export function installModelPolling(ctx, providers, polling = {}) {
   ctx.on('llm/stream', async function* (options, next) {
     const members = groups.get(options.model)
     if (polling.enabled === false || routed.has(options) || !members?.includes(options.provider) || members.length < 2) { yield* observe(next()); return }
-    const start = cursors.get(options.model) ?? (Object.hasOwn(polling.models ?? {}, options.model) ? 0 : members.indexOf(options.provider))
-    cursors.set(options.model, (start + 1) % members.length)
+    if (options.signal?.aborted) {
+      yield { type: 'finish', reason: { kind: 'aborted', failure: { code: 'ABORTED', message: 'LLM polling aborted by caller' } } }
+      return
+    }
+    const stickyKey = options.sessionId ? `${String(options.sessionId)}\0${options.model}` : undefined
+    const pinned = stickyKey ? sticky.get(stickyKey) : undefined
+    let start
+    if (pinned !== undefined && members.includes(pinned)) {
+      start = members.indexOf(pinned)
+      rememberSticky(stickyKey, pinned)
+    } else {
+      start = cursors.get(options.model) ?? (Object.hasOwn(polling.models ?? {}, options.model) ? 0 : members.indexOf(options.provider))
+      cursors.set(options.model, (start + 1) % members.length)
+      if (stickyKey) rememberSticky(stickyKey, members[start])
+    }
+    const now = Date.now(), healthy = [], cooling = []
+    for (let i = 0; i < members.length; i++) {
+      const candidate = members[(start + i) % members.length]
+      ;(isCooling(candidate, options.model, now) ? cooling : healthy).push(candidate)
+    }
+    const candidates = [...healthy, ...cooling]
     const session = options.sessionId ? ctx.get('sessions')?.get(options.sessionId) : undefined
     let spent = {}, retryableFailure
-    for (let attempt = 0; attempt < members.length; attempt++) {
+    for (let attempt = 0; attempt < candidates.length; attempt++) {
       if (options.signal?.aborted) {
         yield { type: 'finish', reason: { kind: 'aborted', failure: { code: 'ABORTED', message: 'LLM polling aborted by caller' } } }
         return
       }
-      const provider = members[(start + attempt) % members.length]
+      const provider = candidates[attempt]
       const changed = provider !== options.provider
       // A response from another endpoint must not replay opaque state attributed to the Worker's endpoint.
       const request = changed ? { ...options, provider, messages: options.messages.map(message =>
@@ -88,18 +120,24 @@ export function installModelPolling(ctx, providers, polling = {}) {
       for await (const chunk of observe(changed ? ctx.get('llm').stream(request) : next())) {
         if (chunk.type === 'usage') { usage = chunk.usage; continue }
         if (chunk.type === 'finish') {
-          if(chunk.reason.kind==='error') {
-            session?.append('llm/polling-failed',{provider,model:options.model,code:chunk.reason.failure.code,failure:chunk.reason.failure,usage})
-            if(!emitted&&RETRYABLE_MODEL_FAILURE_CODES.includes(chunk.reason.failure.code))retryableFailure=chunk.reason
-          }
-          if (!emitted && attempt + 1 < members.length && canFailover(chunk.reason, options.signal)) {
-            spent = addUsage(spent, usage)
-            const code = chunk.reason.failure.code
-            ctx.logger.warn('LLM polling: %s/%s failed (%s); trying next provider', provider, options.model, code)
-            break
+          if (chunk.reason.kind === 'error') {
+            session?.append('llm/polling-failed', { provider, model: options.model, code: chunk.reason.failure.code, failure: chunk.reason.failure, usage })
+            if (!emitted && RETRYABLE_MODEL_FAILURE_CODES.includes(chunk.reason.failure.code)) retryableFailure = chunk.reason
+            if (!emitted && canFailover(chunk.reason, options.signal)) {
+              if (cooldownMs > 0) cooldowns.set(`${provider}\0${options.model}`, Date.now() + cooldownMs)
+              if (attempt + 1 < candidates.length) {
+                spent = addUsage(spent, usage)
+                const code = chunk.reason.failure.code
+                ctx.logger.warn('LLM polling: %s/%s failed (%s); trying next provider', provider, options.model, code)
+                break
+              }
+            }
+          } else if (chunk.reason.kind !== 'aborted') {
+            cooldowns.delete(`${provider}\0${options.model}`)
+            if (stickyKey) rememberSticky(stickyKey, provider)
           }
           if (usage || Object.keys(spent).length) yield { type: 'usage', usage: addUsage(spent, usage) }
-          yield !emitted&&chunk.reason.kind==='error'&&retryableFailure ? {...chunk,reason:retryableFailure,replayState:undefined} : changed ? { ...chunk, replayState: undefined } : chunk
+          yield !emitted && chunk.reason.kind === 'error' && retryableFailure ? { ...chunk, reason: retryableFailure, replayState: undefined } : changed ? { ...chunk, replayState: undefined } : chunk
           return
         }
         emitted = true

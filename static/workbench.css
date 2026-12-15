@@ -204,3 +204,7 @@ body .wb-global-layout .wb-send[aria-busy=true] { opacity: .85; cursor: progress
 
 .wb-global-layout .chat-message-error { display: grid; gap: .25rem; margin: .6rem 0 0; padding-top: .6rem; border-top: 1px solid var(--rt-border-soft); color: var(--rt-danger); font-size: .75rem; line-height: 1.6; overflow-wrap: anywhere; }
 .wb-global-layout .chat-message-error strong { font-size: .7rem; font-weight: 500; }
+.wb-time-summary{margin-left:0;justify-content:flex-start}.wb-time-summary [data-phase=endgame] strong{color:var(--rt-amber)}.wb-time-summary [data-phase=submission] strong,.wb-time-summary [data-phase=ended] strong{color:var(--rt-danger)}
+.benchmark-task-time{font-variant-numeric:tabular-nums}.benchmark-task-time b{font-weight:500;color:var(--rt-amber)}.benchmark-task-time[data-rec=park] b{color:var(--rt-danger)}
+.wb-session-meta{display:flex;gap:.75rem;font-variant-numeric:tabular-nums}
+.wb-task-chip{display:inline-flex;align-items:center;padding:1px 8px;border:1px solid var(--rt-border);border-radius:999px;font-size:11px}

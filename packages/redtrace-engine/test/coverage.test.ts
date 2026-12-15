@@ -35,17 +35,23 @@ test('an atom is (handle, action, hypothesis, state, evidence); dedupe key is ha
   assert.deepEqual([...a.stepIds].sort(), ['s0', 's1'])
 })
 
-test('a worker confirmed outcome is a CLAIM, not a terminal positive — it stays in the frontier (gate only, 增量 3)', () => {
+test('standard counts a worker claim as a hit while the atom stays in testing', () => {
   const view = projectFrontier(graph('standard', [
     fact('f1', { subject: 'A', condition: { identity: 'anon', payloadClass: 'RCE' }, outcome: 'confirmed' }),
   ]))
   const a = atomOf(view, 'A', 'RCE')
-  assert.equal(a.state, 'testing') // never 'positive' this increment
+  assert.equal(a.state, 'testing')
   assert.equal(a.claim, 'positive')
-  assert.equal(a.verified, false)
-  assert.equal(view.terminal, 0) // a claim is not terminal
-  assert.equal(view.hit, true) // ∃ sees the claim
+  assert.equal(view.terminal, 0)
+  assert.equal(view.hit, true)
   assert.equal(view.converged, false)
+})
+
+test('only benchmark counts an achieved root goal without claims as a hit', () => {
+  const accepted = projectFrontier(graph('benchmark', [], [], true))
+  assert.equal(accepted.goalAchieved, true)
+  assert.equal(accepted.hit, true)
+  assert.equal(projectFrontier(graph('standard', [], [], true)).hit, false)
 })
 
 test('handle folds in condition.path; hypothesis falls back to the free-text vector', () => {
@@ -101,12 +107,15 @@ test('benchmark converges only when no atom is left non-terminal (∀); a claim 
     fact('f1', { subject: 'A', condition: { identity: 'anon', payloadClass: 'SQLi' }, outcome: 'confirmed' }),
   ]))
   assert.equal(open.mode, 'benchmark')
+  assert.equal(open.claims, 1)
+  assert.equal(open.hit, false)
   assert.equal(open.converged, false) // the claim is not terminal
   const closed = projectFrontier(graph('benchmark', [
     fact('f1', { subject: 'A', condition: { identity: 'anon', payloadClass: 'SQLi' }, outcome: 'denied-for-identity' }),
     fact('f2', { subject: 'A', condition: { identity: 'anon', payloadClass: 'XSS' }, outcome: 'not-applicable' }),
   ]))
   assert.equal(closed.converged, true)
+  assert.equal(closed.hit, false)
 })
 
 test('an empty graph is a valid, convergence-zero view', () => {

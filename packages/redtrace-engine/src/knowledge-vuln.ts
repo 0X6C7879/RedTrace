@@ -117,19 +117,38 @@ export async function vulnerabilitySearch(_evidenceRoot: string, context: TaskCo
   catch (error) { return { ...location, results: [], total: 0, nextOffset: null, diagnostics: [{ status: 'unavailable', error: String(error), action: 'Repair the local runtime/index; no online fallback was attempted' }] } }
 }
 
+const readOnlyVulnDbs = new Map<string, { db: DatabaseSync; size: number; mtimeMs: number }>()
+function openReadOnlyVulnDb(database: string): DatabaseSync {
+  const info = statSync(database)
+  const cached = readOnlyVulnDbs.get(database)
+  if (cached && cached.size === info.size && cached.mtimeMs === info.mtimeMs && cached.db.isOpen) {
+    readOnlyVulnDbs.delete(database)
+    readOnlyVulnDbs.set(database, cached)
+    return cached.db
+  }
+  if (cached) { readOnlyVulnDbs.delete(database); try { cached.db.close() } catch {} }
+  const db = new DatabaseSync(database, { readOnly: true })
+  readOnlyVulnDbs.set(database, { db, size: info.size, mtimeMs: info.mtimeMs })
+  if (readOnlyVulnDbs.size > 8) {
+    const oldest = readOnlyVulnDbs.keys().next().value!
+    const evicted = readOnlyVulnDbs.get(oldest)
+    readOnlyVulnDbs.delete(oldest)
+    try { evicted?.db.close() } catch {}
+  }
+  return db
+}
+
 export async function readVulnerability(config: EngineConfig, id: string, offset = 0, length = 8192) {
   const data = knowledgeData(config)
   if (!data.database || !existsSync(data.database)) return undefined
   await verifyKnowledgeIndex(data.database)
   if (/^CVE-\d{4}-\d{4,}$/i.test(id)) {
-    const db = new DatabaseSync(data.database, { readOnly: true })
-    try {
-      const row = db.prepare('SELECT * FROM cves WHERE id=?').get(id.toUpperCase()) as { id: string; description: string; configurations: string; status: string; modified: string } | undefined
-      if (!row) return undefined
-      const body = Buffer.from(JSON.stringify({ ...row, configurations: JSON.parse(row.configurations), reference: `https://nvd.nist.gov/vuln/detail/${row.id}`, database: data.database }))
-      if (offset > body.length) throw new Error('Offset is outside the entry')
-      return { id: row.id, path: data.database, offset, totalBytes: body.length, text: body.subarray(offset, offset + length).toString('utf8'), nextOffset: offset + length < body.length ? offset + length : null }
-    } finally { db.close() }
+    const db = openReadOnlyVulnDb(data.database)
+    const row = db.prepare('SELECT * FROM cves WHERE id=?').get(id.toUpperCase()) as { id: string; description: string; configurations: string; status: string; modified: string } | undefined
+    if (!row) return undefined
+    const body = Buffer.from(JSON.stringify({ ...row, configurations: JSON.parse(row.configurations), reference: `https://nvd.nist.gov/vuln/detail/${row.id}`, database: data.database }))
+    if (offset > body.length) throw new Error('Offset is outside the entry')
+    return { id: row.id, path: data.database, offset, totalBytes: body.length, text: body.subarray(offset, offset + length).toString('utf8'), nextOffset: offset + length < body.length ? offset + length : null }
   }
   const native = require('./native/redtrace_native.node') as { readKnowledgeArtifact(database: string, id: string, offset: number, length: number): string | null }
   const result = native.readKnowledgeArtifact(data.database, id, offset, length)

@@ -4,13 +4,13 @@ import { createHash, createHmac, createCipheriv, createDecipheriv, randomBytes, 
 import { closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { parse, stringify } from 'yaml'
-import { HttpError, integer, requiredText } from './types.ts'
+import { DEFAULT_TACTICS, HttpError, integer, requiredText } from './types.ts'
 import type { EngineConfig, Provider, Worker } from './types.ts'
 
 type RawModel = { id: string; context_window?: number; max_tokens?: number; reasoning?: Worker['reasoning']; reasoning_efforts?: Record<string, string | null> | boolean | null; thinking_format?: string; api?: Provider['api']; base_url?: string; compat?: Record<string, unknown> }
 type RawProvider = { api: Provider['api']; base_url: string; api_key?: string; api_key_env?: string; models: RawModel[] }
 type RawWorker = { roles?: Worker['roles']; name: string; provider: string; model?: string; reasoning?: Worker['reasoning']; enabled?: boolean; bootstrap?: boolean; reason?: boolean; explore?: boolean; max_running?: number; priority?: number; backend?: Worker['backend'] | 'pi' }
-export interface RawConfig { providers?: Record<string, RawProvider>; workers: RawWorker[]; tool_settings?: Record<string, { enabled: boolean; roles?: Worker['roles']; workers?: string[]; actions?: Record<string,{enabled:boolean;roles?:Worker['roles']}> }>; runtime?: Record<string, unknown>; tasks?: Record<string, { timeout: number; conclude_timeout: number; max_intents?: number; max_benchmark_tasks?: number; inspection_interval?:number; idle_inspection_interval?:number }>; common_env?: Record<string, string>; llm_polling?: { enabled?: boolean; models?: Record<string, string[]> }; [key: string]: unknown }
+export interface RawConfig { providers?: Record<string, RawProvider>; workers: RawWorker[]; tool_settings?: Record<string, { enabled: boolean; roles?: Worker['roles']; workers?: string[]; actions?: Record<string,{enabled:boolean;roles?:Worker['roles']}> }>; runtime?: Record<string, unknown>; tasks?: Record<string, { timeout: number; conclude_timeout: number; max_intents?: number; max_benchmark_tasks?: number; inspection_interval?:number; idle_inspection_interval?:number; tactical_minutes?:number; second_angle_minutes?:number; general_minutes?:number; park_minutes?:number; submission_minutes?:number }>; common_env?: Record<string, string>; llm_polling?: { enabled?: boolean; models?: Record<string, string[]> }; [key: string]: unknown }
 const secretPattern = /^\$\{REDTRACE_SECRET:([a-f0-9]{32})\}$/
 const sensitiveEnvironment = /(?:^|_)(?:KEY|TOKEN|SECRET|PASSWORD)$/
 const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex')
@@ -47,7 +47,10 @@ export class Configuration {
   readonly secretRoot: string
   readonly workspaceRoot: string
   private cached?: { signature: string; raw: RawConfig; revision: string; config: EngineConfig }
+  private cachedAt = 0
   resolvedSnapshot() {
+    const nowMs = performance.now()
+    if (this.cached && nowMs - this.cachedAt < 100) return this.cached
     const signature = [this.filename, ...['master.key', 'worker-config.enc'].map(file => path.join(this.secretRoot, file))].map(file => {
       try { const s = statSync(file, { bigint: true }); return `${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}` }
       catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'missing'; throw error }
@@ -58,6 +61,7 @@ export class Configuration {
       config.runFingerprint = {sourceRoot,configHash:hash(JSON.stringify({raw:value.raw,config}))}
       this.cached = { signature, ...value, config }
     }
+    this.cachedAt = nowMs
     return this.cached
   }
   constructor(root: string, filename = path.join(root, '.redtrace/redtrace.yaml')) {
@@ -80,6 +84,7 @@ export class Configuration {
       }
       atomicWrite(this.filename, readFileSync(source))
     } else atomicWrite(this.filename, stringify({ providers: {}, workers: [], runtime: { max_project_workers: 4, max_running_projects: 1 }, tasks: { commander: { timeout: 300, conclude_timeout: 30, max_intents: 4 }, general: { timeout: 900, conclude_timeout: 30 }, soldier: { timeout: 900, conclude_timeout: 30 } } } satisfies RawConfig))
+    this.cachedAt = 0
     this.commit(this.read().revision, () => {})
   }
   read(): { raw: RawConfig; revision: string } {
@@ -156,7 +161,7 @@ export class Configuration {
         models: p.models.map(m => {
           if (m.api && !['openai-completions', 'openai-responses', 'anthropic-messages'].includes(m.api)) throw new HttpError(422, 'Unsupported model API override')
           if (m.base_url) { const u = new URL(m.base_url); if (!['http:', 'https:'].includes(u.protocol)) throw new HttpError(422, 'Invalid model base URL') }
-          return { id: requiredText(m.id, 'model id'), contextWindow: integer(m.context_window ?? 1000000, 'context_window', 1), maxTokens: integer(m.max_tokens ?? 128000, 'max_tokens', 1), reasoning: m.reasoning ?? 'auto_max', reasoningEfforts: m.reasoning_efforts, thinkingFormat: m.thinking_format ?? 'auto', ...(m.api ? { api: m.api } : {}), ...(m.base_url ? { baseUrl: m.base_url } : {}), ...(m.compat ? { compat: m.compat } : {}) }
+          return { id: requiredText(m.id, 'model id'), ...(m.context_window !== undefined ? { contextWindow: integer(m.context_window, 'context_window', 1) } : {}), ...(m.max_tokens !== undefined ? { maxTokens: integer(m.max_tokens, 'max_tokens', 1) } : {}), reasoning: m.reasoning ?? 'auto_max', reasoningEfforts: m.reasoning_efforts, thinkingFormat: m.thinking_format ?? 'auto', ...(m.api ? { api: m.api } : {}), ...(m.base_url ? { baseUrl: m.base_url } : {}), ...(m.compat ? { compat: m.compat } : {}) }
         }) }
     }
     const llmPolling = { enabled: raw.llm_polling?.enabled ?? true, models: raw.llm_polling?.models ?? {} }
@@ -175,7 +180,7 @@ export class Configuration {
         priority: integer(w.priority ?? 0, 'priority', -2147483648), maxRunning: integer(w.max_running ?? 1, 'max_running', 1), backend: w.provider === 'mock' ? 'mock' as const : 'dsh' as const }
     })
     if (new Set(workers.map(w => w.name)).size !== workers.length) throw new HttpError(422, 'Worker names must be unique')
-    return { workers, providers, llmPolling, commanderInspection:{active:integer(raw.tasks?.commander?.inspection_interval??60,'inspection_interval',1),idle:integer(raw.tasks?.commander?.idle_inspection_interval??90,'idle_inspection_interval',1)}, taskLimits: Object.fromEntries(FIXED_ROLES.map(role=>[role,{timeout:integer(raw.tasks?.[role]?.timeout??(['commander','planner','main'].includes(role)?300:900),role+' timeout',1),concludeTimeout:integer(raw.tasks?.[role]?.conclude_timeout??30,role+' conclude timeout',1)}])), commonEnv: Object.fromEntries(Object.entries(raw.common_env ?? {}).map(([name, value]) => { if (!/^[A-Z][A-Z0-9_]*$/.test(name) || typeof value !== 'string') throw new HttpError(422, 'Invalid common environment'); return [name, resolve(value)!] })), maxProjectWorkers: integer(raw.runtime?.max_project_workers ?? 4, 'max_project_workers', 1), maxRunningProjects: integer(raw.runtime?.max_running_projects ?? 1, 'max_running_projects', 1),
+    return { workers, providers, llmPolling, commanderInspection:{active:integer(raw.tasks?.commander?.inspection_interval??60,'inspection_interval',1),idle:integer(raw.tasks?.commander?.idle_inspection_interval??90,'idle_inspection_interval',1)}, tactics:{tactical:integer(raw.tasks?.commander?.tactical_minutes??DEFAULT_TACTICS.tactical,'tactical_minutes',1),secondAngle:integer(raw.tasks?.commander?.second_angle_minutes??DEFAULT_TACTICS.secondAngle,'second_angle_minutes',1),general:integer(raw.tasks?.commander?.general_minutes??DEFAULT_TACTICS.general,'general_minutes',1),park:integer(raw.tasks?.commander?.park_minutes??DEFAULT_TACTICS.park,'park_minutes',1),submission:integer(raw.tasks?.commander?.submission_minutes??DEFAULT_TACTICS.submission,'submission_minutes',1)}, taskLimits: Object.fromEntries(FIXED_ROLES.map(role=>[role,{timeout:integer(raw.tasks?.[role]?.timeout??(['commander','planner','main'].includes(role)?300:900),role+' timeout',1),concludeTimeout:integer(raw.tasks?.[role]?.conclude_timeout??30,role+' conclude timeout',1)}])), commonEnv: Object.fromEntries(Object.entries(raw.common_env ?? {}).map(([name, value]) => { if (!/^[A-Z][A-Z0-9_]*$/.test(name) || typeof value !== 'string') throw new HttpError(422, 'Invalid common environment'); return [name, resolve(value)!] })), maxProjectWorkers: integer(raw.runtime?.max_project_workers ?? 4, 'max_project_workers', 1), maxRunningProjects: integer(raw.runtime?.max_running_projects ?? 1, 'max_running_projects', 1),
       maxBenchmarkTasks: raw.tasks?.commander?.max_benchmark_tasks === undefined ? null : integer(raw.tasks.commander.max_benchmark_tasks, 'max_benchmark_tasks', 1),
       maxSteps: raw.tasks?.commander?.max_intents === undefined ? null : integer(raw.tasks.commander.max_intents, 'max_intents', 1), decideTimeout: integer(raw.tasks?.commander?.timeout ?? 300, 'commander timeout', 1), executeTimeout: integer(raw.tasks?.soldier?.timeout ?? 900, 'execute timeout', 1), concludeTimeout: integer(raw.tasks?.soldier?.conclude_timeout ?? 30, 'conclude timeout', 1),
       bootstrapTimeout: integer(raw.tasks?.soldier?.timeout ?? 900, 'bootstrap timeout', 1), bootstrapConcludeTimeout: integer(raw.tasks?.soldier?.conclude_timeout ?? 30, 'bootstrap conclude timeout', 1), workspaceRoot: this.workspaceRoot }
@@ -186,7 +191,7 @@ export class Configuration {
       role_groups: MODE_ROLES,
       runtime: { max_project_workers: config.maxProjectWorkers, max_running_projects: config.maxRunningProjects },
       llm_polling: config.llmPolling,
-      tasks: Object.fromEntries(Object.entries(config.taskLimits!).map(([role,limits])=>[role,{timeout:limits.timeout,conclude_timeout:limits.concludeTimeout,...(role==='commander'?{inspection_interval:config.commanderInspection!.active,idle_inspection_interval:config.commanderInspection!.idle,...(config.maxSteps!==null?{max_intents:config.maxSteps}:{}),...(config.maxBenchmarkTasks!=null?{max_benchmark_tasks:config.maxBenchmarkTasks}:{})}:{})}])), common_env: Object.entries(config.commonEnv ?? {}).map(([name, value]) => ({ name, value })),
+      tasks: Object.fromEntries(Object.entries(config.taskLimits!).map(([role,limits])=>[role,{timeout:limits.timeout,conclude_timeout:limits.concludeTimeout,...(role==='commander'?{inspection_interval:config.commanderInspection!.active,idle_inspection_interval:config.commanderInspection!.idle,tactical_minutes:config.tactics!.tactical,second_angle_minutes:config.tactics!.secondAngle,general_minutes:config.tactics!.general,park_minutes:config.tactics!.park,submission_minutes:config.tactics!.submission,...(config.maxSteps!==null?{max_intents:config.maxSteps}:{}),...(config.maxBenchmarkTasks!=null?{max_benchmark_tasks:config.maxBenchmarkTasks}:{})}:{})}])), common_env: Object.entries(config.commonEnv ?? {}).map(([name, value]) => ({ name, value })),
       providers: Object.entries(raw.providers ?? {}).map(([name, p]) => ({ name, api: p.api, base_url: p.base_url, api_key_configured: !!p.api_key, api_key_env: p.api_key_env ?? null,
         models: p.models.map(m => ({ ...m, reasoning: m.reasoning ?? 'auto_max', reasoning_efforts: m.reasoning_efforts ?? null, thinking_format: m.thinking_format ?? 'auto' })), referenced: config.workers.some(w => w.provider === name) })),
       workers: config.workers.map(w => ({ ...(w.roles ? { roles: w.roles } : {}), name: w.name, type: w.provider === 'mock' ? 'mock' : 'dsh', provider: w.provider, model: w.model, ...(w.reasoning ? { reasoning: w.reasoning } : {}), enabled: w.enabled,
@@ -208,6 +213,6 @@ export class Configuration {
     atomicWrite(path.join(this.secretRoot, 'worker-config.enc'), encryptSecrets(Buffer.from(readFileSync(keyFile, 'utf8'), 'base64url'), secrets))
     // Single engine writer; revision is checked again immediately before the atomic swap.
     if (this.read().revision !== revision) throw new HttpError(409, 'Configuration changed during save')
-    atomicWrite(this.filename, stringify(raw)); return this.snapshot()
+    atomicWrite(this.filename, stringify(raw)); this.cachedAt = 0; return this.snapshot()
   }
 }

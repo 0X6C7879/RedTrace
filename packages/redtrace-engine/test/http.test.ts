@@ -64,7 +64,10 @@ test('native Step creation and atomic conclude survive reopening the database', 
     const other = (await request('/v2/projects', 'POST', { mode:'standard', title: 'Other', origin: 'Other scope', goal: 'Other goal' })).data.project.id
     assert.equal((await request(`/v2/projects/${other}/runs/${runs[0].id}/events`)).status, 404)
     await engine.close(); engine = await serveEngine({ root, port: 0, autoStart: false })
-    assert.deepEqual((await request(`/v2${base}/graph`)).data, graph)
+    const afterRestart = (await request(`/v2${base}/graph`)).data
+    // A restart folds the open active segment and starts a new one; everything else must survive reopening unchanged.
+    Object.assign(afterRestart.project, { activeMs: graph.project.activeMs, segmentStartedAt: graph.project.segmentStartedAt })
+    assert.deepEqual(afterRestart, graph)
   } finally { await engine.close(); rmSync(root, { recursive: true, force: true }) }
 })
 

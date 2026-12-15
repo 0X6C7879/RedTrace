@@ -4,6 +4,7 @@ import { createReadStream, createWriteStream, readFileSync, renameSync, statSync
 import { basename as pathModuleBasename, join as pathModuleJoin } from 'node:path'
 import { createHash } from 'node:crypto'
 import { pipeline } from 'node:stream/promises'
+import { StringDecoder } from 'node:string_decoder'
 import { Client, type ConnectConfig, type SFTPWrapper } from 'ssh2'
 import { runProcess } from './shell.ts'
 import { ExecutionError, commandFrame, executionResult, parseCommandFrame, quoteShell, validateExecutionResult, type ExecutionResult } from './execution-result.ts'
@@ -116,6 +117,8 @@ const remoteHash = (sftp: SFTPWrapper, file: string, bytes?: number) => bytes ==
 async function executeSsh(resource: any, metadata: any, secret: any, action: string, args: any, signal: AbortSignal): Promise<ExecutionResult> {
   const started_at = new Date().toISOString()
   let partialOutput = ''
+  let flushDecoders = () => {}
+  const readPartial = () => { flushDecoders(); return partialOutput }
   return withSsh(resource, metadata, secret, signal, async client => {
     if (['command', 'probe', 'probe_info'].includes(action)) {
       const commandResult = await new Promise<ExecutionResult>((resolve, reject) => {
@@ -123,11 +126,27 @@ async function executeSsh(resource: any, metadata: any, secret: any, action: str
       if (!command.trim()) return reject(new ExecutionError('PROTOCOL_ERROR', 'command is required'))
       const remote = args.cwd ? `cd -- ${quoteShell(String(args.cwd))} && ${command}` : command
       client.exec(remote, (error, stream) => {
-        if (error) return reject(error); const stdout: Buffer[] = [], stderr: Buffer[] = []
+        if (error) return reject(error)
+        const stdout: Buffer[] = [], stderr: Buffer[] = []
+        const stdoutDecoder = new StringDecoder('utf8'), stderrDecoder = new StringDecoder('utf8')
+        flushDecoders = () => { partialOutput += stdoutDecoder.end() + stderrDecoder.end() }
         let size = 0
-        const collect = (chunks: Buffer[], value: Buffer) => { size += value.length; if (size > 2 * 1024 * 1024) { stream.close(); reject(new ExecutionError('PROTOCOL_ERROR', 'SSH output exceeds 2 MiB', partialOutput, { truncated: true })); return }; chunks.push(Buffer.from(value)); partialOutput += value.toString() }
-        stream.on('data', (value: Buffer) => collect(stdout, value)); stream.stderr.on('data', (value: Buffer) => collect(stderr, value)); stream.once('error', reject)
-        stream.on('close', (code: number | undefined, signalName: string | undefined) => { const out = Buffer.concat(stdout).toString(), err = Buffer.concat(stderr).toString(); resolve(executionResult(out + err, code ?? null, { stdout: out, stderr: err, started_at, execution_context: { resource_id: resource.id, target: resource.target, user: secret.username || metadata.username || null, cwd: args.cwd ?? null, signal: signalName ?? null } })) })
+        const collect = (chunks: Buffer[], decoder: StringDecoder, value: Buffer) => {
+          size += value.length
+          if (size > 2 * 1024 * 1024) {
+            stream.close()
+            reject(new ExecutionError('PROTOCOL_ERROR', 'SSH output exceeds 2 MiB', readPartial(), { truncated: true }))
+            return
+          }
+          chunks.push(Buffer.from(value))
+          partialOutput += decoder.write(value)
+        }
+        stream.on('data', (value: Buffer) => collect(stdout, stdoutDecoder, value)); stream.stderr.on('data', (value: Buffer) => collect(stderr, stderrDecoder, value)); stream.once('error', reject)
+        stream.on('close', (code: number | undefined, signalName: string | undefined) => {
+          flushDecoders()
+          const out = Buffer.concat(stdout).toString('utf8'), err = Buffer.concat(stderr).toString('utf8')
+          resolve(executionResult(out + err, code ?? null, { stdout: out, stderr: err, started_at, execution_context: { resource_id: resource.id, target: resource.target, user: secret.username || metadata.username || null, cwd: args.cwd ?? null, signal: signalName ?? null } }))
+        })
       })
       })
       if (action === 'probe_info' && commandResult.exit_code === 0) {
@@ -178,7 +197,7 @@ async function executeSsh(resource: any, metadata: any, secret: any, action: str
       if (action === 'delete_file') return await new Promise<ExecutionResult>((resolve, reject) => sftp.unlink(path, error => error ? reject(error) : resolve(result())))
       throw new ExecutionError('CAPABILITY_UNSUPPORTED', `SSH/SFTP does not support ${action}`)
     })
-  }, Number(args.timeout ?? 60), () => partialOutput)
+  }, Number(args.timeout ?? 60), readPartial)
 }
 
 export function operationSupported(resource: any, action: string) {

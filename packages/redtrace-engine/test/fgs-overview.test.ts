@@ -3,7 +3,6 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import vm from 'node:vm'
 import { projectFgs, liveSteps, type FgsNode, type FgsEdge } from '../src/fgs.ts'
-import { verdictToObservation } from '../src/gate.ts'
 import { graphContent } from '../src/graph-content.ts'
 import { Store } from '../src/store.ts'
 import type { Graph } from '../src/types.ts'
@@ -63,30 +62,26 @@ test('3D overview preserves the complete FGS and isolates force-layout mutations
   } finally { store.close() }
 })
 
-test('3D overview distinguishes worker claims, gate verdicts and accepted goals', () => {
+test('3D overview distinguishes worker observations and accepted goals', () => {
   const store = new Store(':memory:')
   try {
     const id = store.createProject({ title: 'Verdicts', origin: 'Local fixture', goal: 'Verify' }).project.id
     const goal = store.addGoal(id, 'Human accepted result')
-    const recipe = { handle: 'fixture', action: 'POST', hypothesis: 'RCE' }
-    const claim = store.addFact(id, 'Worker claim', { observation: { ...verdictToObservation(recipe, 'reproduced'), verified: false } })
-    const verified = store.addFact(id, 'Gate reproduction', { creator: 'gate', observation: verdictToObservation(recipe, 'reproduced') })
-    const denied = store.addFact(id, 'Gate refutation', { creator: 'gate', observation: verdictToObservation(recipe, 'not_reproduced') })
-    const pending = store.addFact(id, 'Gate unresolved', { creator: 'gate', observation: verdictToObservation(recipe, 'inconclusive') })
-    const candidate = store.addFact(id, 'Enumerated lead', { observation: { ...verdictToObservation(recipe, 'inconclusive'), verified: false, candidate: true } })
+    const claim = store.addFact(id, 'Worker claim', { observation: { subject: 'fixture', outcome: 'confirmed' } })
+    const denied = store.addFact(id, 'Denied', { observation: { subject: 'fixture', outcome: 'denied-for-identity' } })
+    const pending = store.addFact(id, 'Unresolved', { observation: { subject: 'fixture', outcome: 'inconclusive' } })
+    const candidate = store.addFact(id, 'Enumerated lead', { observation: { subject: 'fixture', outcome: 'inconclusive', candidate: true } })
     store.updateGoal(id, goal.id, { status: 'achieved', evidenceIds: [claim.id] })
     const data = overview(canvas(store.graph(id))).overviewData()
     const node = (id: string) => data.nodes.find(node => node.id === id)!
 
     assert.equal(node(claim.id).state, 'testing')
-    assert.equal(node(verified.id).state, 'positive')
     assert.equal(node(denied.id).state, 'negative')
     assert.equal(node(pending.id).state, 'testing')
     assert.equal(node(candidate.id).state, 'discovered')
-    assert.notEqual(node(claim.id).color, node(verified.id).color)
     assert.equal(node(goal.id).status, 'achieved')
     assert.equal(node(goal.id).state, '')
-    assert.notEqual(node(goal.id).color, node(verified.id).color, 'accepted Goal must not look like a gate-verified positive')
+    assert.notEqual(node(goal.id).color, node(claim.id).color)
   } finally { store.close() }
 })
 

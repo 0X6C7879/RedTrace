@@ -65,10 +65,11 @@ export function providerProfiles(config: EngineConfig) {
             ...(format === 'deepseek' ? { requiresReasoningContentOnAssistantMessages: true } : {}) })
         : () => ({ allowEmptySignature: true })
       providers[routeName] = { retryPolicy: {mode:'normal',retryableCodes:[...RETRYABLE_MODEL_FAILURE_CODES]}, displayName: name, api, baseURL: baseUrl, apiKeyEnv: keyName,
+        defaultContextWindow: 200_000, defaultMaxTokens: 32_768,
         models: models.map(m => {
           const efforts = piAiEfforts(modelReasoningEfforts(m))
           const compat = { ...autoCompat(m.thinkingFormat), ...(m.compat ?? {}) }
-          return { id: m.id, name: m.id, contextWindow: m.contextWindow, maxTokens: m.maxTokens, input: ['text', 'image'],
+          return { id: m.id, name: m.id, ...(m.contextWindow !== undefined ? { contextWindow: m.contextWindow } : {}), ...(m.maxTokens !== undefined ? { maxTokens: m.maxTokens } : {}), input: ['text', 'image'],
             ...(efforts === undefined ? {} : efforts === false ? { reasoningEfforts: false } : { reasoningEfforts: efforts }),
             compat }
         }) }

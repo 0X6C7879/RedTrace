@@ -1,4 +1,5 @@
 import { readFileSync, mkdirSync, writeFileSync, statSync, rmSync, realpathSync } from 'node:fs'
+import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto'
 import net from 'node:net'
@@ -37,7 +38,9 @@ export class Operations {
   private listeners = new Map<string, net.Server | net.Socket>()
   private channels = new Map<string, net.Socket>()
   private staleTimer: NodeJS.Timeout
+  private scheduled = false
   private closed = false
+  private diskWrites = new Set<Promise<void>>()
   private readonly isAdapterAvailable: (plugin: string) => boolean
   readonly pivots: PivotRuntime
   constructor(store: Store, root: string, isAdapterAvailable: (plugin: string) => boolean = () => true) {
@@ -72,7 +75,14 @@ export class Operations {
     this.staleTimer.unref()
     this.wake()
   }
-  wake() { queueMicrotask(() => { if (!this.closed) this.dispatch() }) }
+  wake() {
+    if (this.closed || this.scheduled) return
+    this.scheduled = true
+    queueMicrotask(() => {
+      this.scheduled = false
+      if (!this.closed) this.dispatch()
+    })
+  }
   private dispatch() {
     const db = this.store.db
     const runningResources = new Set<string>()
@@ -123,7 +133,7 @@ export class Operations {
       })()
     }
   }
-  async close() { this.closed = true; clearInterval(this.staleTimer); for (const entry of this.running.values()) entry.abort.abort(); for (const id of [...this.listeners.keys()]) this.stopListener(id); for (const socket of this.channels.values()) socket.destroy(); await this.pivots.closeAll(); await Promise.all([...this.running.values()].map(r => r.completion)); await new Promise<void>(resolve => setImmediate(resolve)) }
+  async close() { this.closed = true; clearInterval(this.staleTimer); for (const entry of this.running.values()) entry.abort.abort(); for (const id of [...this.listeners.keys()]) this.stopListener(id); for (const socket of this.channels.values()) socket.destroy(); await this.pivots.closeAll(); await Promise.all([...this.running.values()].map(r => r.completion)); await Promise.all([...this.diskWrites]); await new Promise<void>(resolve => setImmediate(resolve)) }
   async cancelProject(project: string) {
     this.store.db.prepare("UPDATE operation_tasks SET cancel_requested=1,status=CASE WHEN status IN ('queued','running') THEN 'cancelled' ELSE status END,completed_at=CASE WHEN status IN ('queued','running') THEN ? ELSE completed_at END WHERE project_id=? AND status NOT IN ('succeeded','failed','cancelled','rejected')").run(now(), project)
     for (const [id, entry] of this.running) if (this.task(id).project_id === project) entry.abort.abort()
@@ -169,11 +179,26 @@ export class Operations {
     return new Promise<ExecutionResult>((resolve, reject) => {
       const chunks: Buffer[] = []; let timeout: NodeJS.Timeout, settled = false
       const done = (error?: Error, result?: ExecutionResult) => { if (settled) return; settled = true; clearTimeout(timeout); signal.removeEventListener('abort', abort); socket.off('data', data); socket.off('close', closed); error ? reject(error) : resolve(result!) }
-      let bytes = 0
-      const data = (chunk: Buffer) => { bytes += chunk.length; chunks.push(chunk); if (bytes > 64 * 1024 * 1024) { done(new ExecutionError('PROTOCOL_ERROR', 'Raw channel exceeded the 64 MiB transport buffer; received output retained, resynchronization required', Buffer.concat(chunks).toString(), { truncated: true })); return }; const result = parseCommandFrame(Buffer.concat(chunks).toString(), frame); if (result) done(undefined, { ...result, execution_context: { protocol: 'raw_tcp' } }) }
-      const closed = () => done(new ExecutionError('TRANSPORT_ERROR', 'shell channel closed', Buffer.concat(chunks).toString()))
-      const abort = () => done(new ExecutionError('CANCELLED', 'Operation cancelled; external side effects may have occurred', Buffer.concat(chunks).toString()))
-      socket.on('data', data); socket.once('close', closed); signal.addEventListener('abort', abort, { once: true }); timeout = setTimeout(() => done(new ExecutionError('TIMEOUT', 'shell command timed out; external result is unknown', Buffer.concat(chunks).toString())), Math.max(.5, Math.min(300, seconds)) * 1000)
+      let bytes = 0, tail = ''
+      const data = (chunk: Buffer) => {
+        bytes += chunk.length; chunks.push(chunk)
+        if (bytes > 64 * 1024 * 1024) { done(new ExecutionError('PROTOCOL_ERROR', 'Raw channel exceeded the 64 MiB transport buffer; received output retained, resynchronization required', Buffer.concat(chunks).toString('utf8'), { truncated: true })); return }
+        const window = tail + chunk.toString('latin1')
+        tail = window.length > 256 ? window.slice(-256) : window
+        let pos = 0
+        while ((pos = window.indexOf(frame.end, pos)) !== -1) {
+          const afterEnd = pos + frame.end.length
+          if (window[afterEnd] === ':' && window.indexOf('\n', afterEnd + 1) !== -1) {
+            const result = parseCommandFrame(Buffer.concat(chunks).toString('utf8'), frame)
+            if (result) { done(undefined, { ...result, execution_context: { protocol: 'raw_tcp' } }); return }
+            break
+          }
+          pos = afterEnd
+        }
+      }
+      const closed = () => done(new ExecutionError('TRANSPORT_ERROR', 'shell channel closed', Buffer.concat(chunks).toString('utf8')))
+      const abort = () => done(new ExecutionError('CANCELLED', 'Operation cancelled; external side effects may have occurred', Buffer.concat(chunks).toString('utf8')))
+      socket.on('data', data); socket.once('close', closed); signal.addEventListener('abort', abort, { once: true }); timeout = setTimeout(() => done(new ExecutionError('TIMEOUT', 'shell command timed out; external result is unknown', Buffer.concat(chunks).toString('utf8'))), Math.max(.5, Math.min(300, seconds)) * 1000)
       socket.write(frame.command + '\n')
     })
   }
@@ -392,7 +417,8 @@ export class Operations {
   }
   finish(id: string, result: ExecutionResult) {
     result = validateExecutionResult(result)
-    return this.store.transaction(() => {
+    let diskCopy: { directory: string; file: string; content: string } | undefined
+    const completed = this.store.transaction(() => {
       const task = this.task(id); if (terminalTasks.includes(task.status) && (task.status !== 'cancelled' || task.result_ref)) return this.publicTask(task)
       const at = now(), resource = this.resource(task.resource_id), succeeded = result.completion === 'known' && result.error_code === null && result.exit_code === 0, status = task.status === 'cancelled' ? 'cancelled' : succeeded ? 'succeeded' : 'failed'
       const output = result.combined_output, outputId = uid('out'), content = output
@@ -405,7 +431,8 @@ export class Operations {
         result.execution_context.file_resource_id = file.id
       }
       this.store.db.prepare('INSERT INTO operation_results VALUES (?,?,?,?,?,?,?,?)').run(outputId, task.project_id, id, 'text/plain; charset=utf-8', content, Buffer.byteLength(content), digest(content), at)
-      const directory = path.join(this.outputRoot, resource.kind === 'webshell' ? 'webshell' : 'c2', 'results'); mkdirSync(directory, { recursive: true }); writeFileSync(path.join(directory, `${id}-${outputId}.txt`), content, { mode: 0o600 })
+      const directory = path.join(this.outputRoot, resource.kind === 'webshell' ? 'webshell' : 'c2', 'results')
+      diskCopy = { directory, file: path.join(directory, `${id}-${outputId}.txt`), content }
       if (JSON.parse(task.input_json).publish_result) this.create(task.project_id, { kind: 'result', name: `${resource.name} · ${task.action}`, target: ref, summary: output, metadata: { result_id: outputId, task_id: id }, actor_type: task.actor_type, actor: task.actor, source_task_id: id })
       const outputSummary = summarize(output || (succeeded ? '任务已完成，未返回文本输出' : [result.error_code, result.execution_context.error_message].filter(Boolean).join(': ') || 'operation failed'))
       const bounded = { ...result, stdout: result.stdout?.slice(0, 16384) ?? null, stderr: result.stderr?.slice(0, 16384) ?? null, combined_output: result.combined_output.slice(0, 32768), truncated: result.truncated || Buffer.byteLength(output) > 32768, saved_bytes: Buffer.byteLength(content) }
@@ -429,6 +456,15 @@ export class Operations {
       }
       return this.publicTask(this.task(id))
     })
+    if (diskCopy) {
+      const { directory, file, content } = diskCopy
+      const write = mkdir(directory, { recursive: true })
+        .then(() => writeFile(file, content, { mode: 0o600 }))
+        .catch(() => {})
+        .finally(() => { this.diskWrites.delete(write) })
+      this.diskWrites.add(write)
+    }
+    return completed
   }
 }
 

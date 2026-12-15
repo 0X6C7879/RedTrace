@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { originalTool } from '../../redtrace-dsh/lib/tool-domains.js'
-import { executionRole, coordinatorRole } from '../../redtrace-dsh/lib/roles.js'
+import { executionRole, coordinatorRole, plannerRole } from '../../redtrace-dsh/lib/roles.js'
 import { toolAllowed } from '../src/console-api.ts'
 import { state } from '../../redtrace-dsh/lib/state.js'
 import { load } from '../../redtrace-dsh/lib/loader.js'
@@ -91,10 +91,10 @@ export async function runtimeCatalog(ctx, engine, catalog = [], namesOnly = fals
   }
 }
 // User tool switches apply at native dispatch, including PTC and Commander calls.
-function agentRole(engine, agent) {
+function resolveAgentRole(engine, agent) {
   const id=String(agent?.session?.id??'')
   const row=engine.store.db.prepare('SELECT data FROM runs WHERE id=?').get(id),run=row&&JSON.parse(row.data)
-  if(run?.activity==='plan')return 'general'
+  if(run?.activity==='plan')return plannerRole(engine.store.project(run.projectId).mode)
   if(run?.stepId){
     const role=engine.store.node(run.projectId,run.stepId,'step').role
     return role==='scout'?role:executionRole(engine.store.project(run.projectId).mode,role)
@@ -104,12 +104,23 @@ function agentRole(engine, agent) {
 }
 export async function mountToolSettings(ctx, engine) {
   const tools = ctx.get('tools')
+  const roleCache = new WeakMap()
+  const agentRole = agent => {
+    const key = agent?.session ?? agent
+    if (key && typeof key === 'object') {
+      const cached = roleCache.get(key)
+      if (cached !== undefined) return cached
+    }
+    const role = resolveAgentRole(engine, agent)
+    if (role && key && typeof key === 'object') roleCache.set(key, role)
+    return role
+  }
   const { configureToolVisibility } = await load('packages/redtrace-dsh/lib/tool-registry.js')
   ctx.effect(() => configureToolVisibility(ctx.get('redtraceToolRegistry'), agent => {
-    const settings = engine.configuration.resolvedSnapshot().raw.tool_settings, role = agentRole(engine, agent)
+    const settings = engine.configuration.resolvedSnapshot().raw.tool_settings, role = agentRole(agent)
     return name => toolAllowed(settings, name, role)
   }))
-  tools.guard(exec=>{const settings=engine.configuration.resolvedSnapshot().raw.tool_settings,role=agentRole(engine,exec.agent),original=originalTool(exec.name,exec.arguments?.action);return toolAllowed(settings,exec.name,role)&&(!original||toolAllowed(settings,original,role))?undefined:'工具已在管理配置中停用或未绑定此角色'})
+  tools.guard(exec=>{const settings=engine.configuration.resolvedSnapshot().raw.tool_settings,role=agentRole(exec.agent),original=originalTool(exec.name,exec.arguments?.action);return toolAllowed(settings,exec.name,role)&&(!original||toolAllowed(settings,original,role))?undefined:'工具已在管理配置中停用或未绑定此角色'})
 }
 
 /** Keep native MCP definitions/ownership; refresh scoped registrations with each native remount. */

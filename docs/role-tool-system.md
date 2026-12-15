@@ -12,7 +12,7 @@
 | Benchmark | `benchmark` | Commander / General / Soldier |
 | Standard（通用模式） | `standard` | Main / Planner / Worker |
 
-角色名以 [MODE_ROLES](../packages/redtrace-dsh/src/roles.ts) 为准。`general` 是 Benchmark 的角色键。旧客户端在创建项目、筛选会话模型和查询工具统计时仍可传 `mode=general`。接口统一返回 `standard`，`role=general` 仍表示 Benchmark 角色。独立全局助手不属于任何一个项目。它的[提示词、工具 Schema 与实测结果](global-chat-audit.md)单独记录。
+角色名以 [MODE_ROLES](../packages/redtrace-dsh/src/roles.ts) 为准。`general` 是 Benchmark 的角色键。`mode` 只接受 `benchmark` / `standard`，`role=general` 表示 Benchmark 角色。独立全局助手不属于任何一个项目。它的[提示词、工具 Schema 与实测结果](global-chat-audit.md)单独记录。
 
 Standard 的 Planner 是唯一规划者，独占主 FGS、Goal 验收、Step 创建和任务级 TodoList。Worker 仅领取执行 Step、调用执行工具并写回 Fact / Finding；没有 TodoList、建 Step、Goal 管理或验收工具。不创建动态 Agent、专业小队或 Sapper 式升级角色。Benchmark 专业 Agent 仍继承 Soldier；原有报告、单题规划、首派、巡检和交接保持。
 

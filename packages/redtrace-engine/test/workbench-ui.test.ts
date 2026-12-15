@@ -171,7 +171,7 @@ test('platform-confirmed completion outranks Park without forging internal Goal 
  const a=app();a.legionProjectId='P';a.legion={projects:[{id:'P',...project}]};a.workbench={graphs:[graph],conversations:[{id:'G',graphId:'G'}],project:{mode:'benchmark',status:'active'},steps:[],goals:[{graphId:'G',status:'achieved'}]};a.conversationId='G'
  assert.equal(a.conversationTaskState().label,'目标已验收')
  assert.equal(a.benchmarkPlatformStatus(a.conversationBenchmarkMetadata()),'平台未完成')
- project.platform.T.is_completed=true;assert.equal(a.conversationTaskState().label,'平台已完成')
+ project.platform.T.is_completed=true;assert.equal(a.conversationTaskState(),null)
  assert.equal(a.benchmarkPlatformStatus(a.conversationBenchmarkMetadata()),'平台已完成')
  assert(!html.includes('aria-label="Graph 执行容量"'));assert(!html.includes('class="wb-control-menu"'));assert(!html.includes('未绑定角色'))
  assert(html.includes('系统上下文'));assert(html.includes('rt-token-dot'));assert(!html.includes('class="wb-token-scope"'))

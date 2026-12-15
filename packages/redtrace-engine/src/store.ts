@@ -2,7 +2,7 @@ import { recoverableModelFailure, modelRecoveryDelay } from './model-recovery.ts
 import { executorRole, plannerRole, isReportStep, isGraphPlannerRole, LEGACY_ROLE_ALIASES } from '../../redtrace-dsh/src/roles.ts'
 import { TOOL_DOMAINS } from '../../redtrace-dsh/src/tool-domains.ts'
 import { parseExitStatus } from '../../../vendor/deepseek-harness/packages/shell/shell/src/render.ts'
-import { DatabaseSync } from 'node:sqlite'
+import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import { CommanderTodos, taskTodoPlanner } from './legion-todos.ts'
 import { mkdirSync } from 'node:fs'
 import { lstat, readdir, readFile, readlink } from 'node:fs/promises'
@@ -12,13 +12,20 @@ import { execFile } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { promisify } from 'node:util'
 import { CONTEXT_FACT_SQL, factTitle, nodeContent } from './graph-content.ts'
-import { activeEvidence, HttpError, integer, now, requiredText, isScopeId } from './types.ts'
-import type { Activity, Evidence, Fact, Finding, Goal, Graph, GraphEvent, GraphNode, Input, Json, LegionAssignment, Project, ProjectGraph, Run, Step, Worker, GraphPlanner, TaskAssignment, EngineConfig } from './types.ts'
+import { activeEvidence, DEFAULT_TACTICS, HttpError, integer, now, requiredText, isScopeId } from './types.ts'
+import type { Activity, Evidence, Fact, Finding, Goal, Graph, GraphEvent, GraphNode, Input, Json, LegionAssignment, Project, ProjectGraph, Run, Step, Worker, GraphPlanner, TaskAssignment, EngineConfig, Tactics } from './types.ts'
 import { auditRole, conversationAuditEvents, HISTORICAL_STANDARD_ROLES } from './audit-projection.ts'
 
 export const ACTIVE_NODE_SQL = "COALESCE(json_extract(data,'$.deleted'),0)=0"
 export const STATE_EVENT_SQL = "type NOT IN ('run.fingerprint','run.completed','step.completed','task.started','task.completed')"
 const execFileAsync = promisify(execFile)
+type SourceFingerprint = { commit: Json; dirty: Json; treeHash: Json; skillsHash: Json; profileHash: Json; error?: Json }
+type CachedSourceFingerprint = { value: SourceFingerprint; expiresAt: number; watched: Array<[string, string]> }
+const SOURCE_FINGERPRINT_TTL_MS = 5_000
+async function statStamp(file: string): Promise<string> {
+  try { const s = await lstat(file, { bigint: true }); return `${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}` }
+  catch { return 'missing' }
+}
 const toolAliases=new Map<string,[string,string]>([...Object.entries(TOOL_DOMAINS).flatMap(([name,actions])=>Object.entries(actions).map(([action,original])=>[original,[name,action]] as [string,[string,string]])),['http_batch',['http_session','batch']],['http_replay',['http_session','replay']]])
 // Native calls retain arguments as JSON text; older callers supply an object.
 const auditArguments = (alias: string) => `(CASE WHEN json_valid(json_extract(${alias}.data,'$.arguments')) THEN json_extract(${alias}.data,'$.arguments') END)`
@@ -43,6 +50,7 @@ export class Store {
   readonly db: DatabaseSync
   readonly changes = new EventEmitter()
   stepLimit: () => number | null = () => null
+  tactics: () => Tactics = () => DEFAULT_TACTICS
   runFingerprint?: EngineConfig['runFingerprint']
   readonly projectScope?: string
   readonly graphScope?: string
@@ -62,17 +70,17 @@ export class Store {
   private graphFilter() { return this.graphScope ? " AND graph_id='" + this.graphScope.replaceAll("'", "''") + "'" : '' }
   projectGraphs(projectId: string): ProjectGraph[] {
     const competitionId=this.project(projectId).ctfyCompetitionId
-    return this.db.prepare('SELECT data FROM project_graphs WHERE project_id=? ORDER BY rowid').all(projectId).map(r => JSON.parse(String(r.data))).filter(g=>!competitionId||!g.competitionId||g.competitionId===competitionId)
+    return this.stmt('SELECT data FROM project_graphs WHERE project_id=? ORDER BY rowid').all(projectId).map(r => JSON.parse(String(r.data))).filter(g=>!competitionId||!g.competitionId||g.competitionId===competitionId)
   }
   projectGraph(projectId: string, graphId: string): ProjectGraph {
     this.project(projectId)
-    const row = this.db.prepare('SELECT data FROM project_graphs WHERE project_id=? AND id=?').get(projectId, graphId)
+    const row = this.stmt('SELECT data FROM project_graphs WHERE project_id=? AND id=?').get(projectId, graphId)
     if (!row) throw new HttpError(404, 'Graph not found in this Project')
     return JSON.parse(String(row.data))
   }
   scopeFact(projectId:string): Fact {
     this.project(projectId)
-    return JSON.parse(String(this.db.prepare("SELECT data FROM nodes WHERE project_id=? AND id='origin'").get(projectId)!.data))
+    return JSON.parse(String(this.stmt("SELECT data FROM nodes WHERE project_id=? AND id='origin'").get(projectId)!.data))
   }
   private rootGoalId(projectId: string) { return this.graphScope ? this.projectGraph(projectId, this.graphScope).goalId : 'goal' }
   private originId(projectId: string) { return this.graphScope ? this.projectGraph(projectId, this.graphScope).originId : 'origin' }
@@ -94,11 +102,107 @@ export class Store {
   private depth = 0
   private pending = new Set<string>()
   private fingerprinting = new Set<string>()
+  private fingerprintedRuns = new Set<string>()
+  private statements = new Map<string, StatementSync>()
+  private sourceFingerprintCache = new Map<string, CachedSourceFingerprint>()
+  private sourceFingerprintInflight = new Map<string, Promise<SourceFingerprint>>()
   private pendingSteps = new Set<string>()
   private notifications = new Set<string>()
   private stepNotifications = new Set<string>()
   private notificationScheduled = false
   private pendingAudit: { projectId: string; data: Json }[] = []
+  stmt(sql: string): StatementSync {
+    let statement = this.statements.get(sql)
+    if (!statement) {
+      statement = this.db.prepare(sql)
+      this.statements.set(sql, statement)
+    }
+    return statement
+  }
+  private async collectSourceFingerprint(sourceRoot: string): Promise<SourceFingerprint> {
+    const existing = this.sourceFingerprintInflight.get(sourceRoot)
+    if (existing) return existing
+    const cached = this.sourceFingerprintCache.get(sourceRoot)
+    if (cached && Date.now() < cached.expiresAt) {
+      const stamps = await Promise.all(cached.watched.map(([file]) => statStamp(file)))
+      if (stamps.every((stamp, index) => stamp === cached.watched[index][1])) return cached.value
+    }
+    const promise = (async (): Promise<SourceFingerprint> => {
+      const fingerprint: SourceFingerprint = { commit: null, dirty: null, treeHash: null, skillsHash: null, profileHash: null }
+      const watchedPaths = new Set<string>()
+      try {
+        const tree = createHash('sha256'), skills = createHash('sha256')
+        const content = async (file: string) => (await lstat(file)).isSymbolicLink() ? Buffer.from(await readlink(file)) : readFile(file)
+        let skillFiles: string[]
+        if ((await readdir(sourceRoot)).includes('.git')) {
+          const gitDir = path.join(sourceRoot, '.git')
+          watchedPaths.add(path.join(gitDir, 'HEAD'))
+          watchedPaths.add(path.join(gitDir, 'index'))
+          watchedPaths.add(path.join(gitDir, 'packed-refs'))
+          try {
+            const head = (await readFile(path.join(gitDir, 'HEAD'), 'utf8')).trim()
+            if (head.startsWith('ref: ')) watchedPaths.add(path.join(gitDir, head.slice(5).trim()))
+          } catch {}
+          const options = { cwd: sourceRoot, maxBuffer: Infinity, encoding: 'buffer' as const }
+          const [commit, diff, untracked, listed] = await Promise.all([
+            execFileAsync('git', ['rev-parse', 'HEAD'], options),
+            execFileAsync('git', ['diff', 'HEAD', '--binary', '--no-ext-diff', '--no-textconv'], options),
+            execFileAsync('git', ['ls-files', '--others', '--exclude-standard', '-z', '--', 'skills/', 'profiles/'], options),
+            execFileAsync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', 'skills/'], options),
+          ])
+          fingerprint.commit = commit.stdout.toString('utf8').trim()
+          const files = untracked.stdout.toString('utf8').split('\0').filter(Boolean).sort()
+          fingerprint.dirty = diff.stdout.length > 0 || files.length > 0
+          tree.update(diff.stdout)
+          for (const file of files) { const full = path.join(sourceRoot, file); watchedPaths.add(full); tree.update(await content(full)) }
+          const included = new Set(listed.stdout.toString('utf8').split('\0').filter(Boolean))
+          const includedDirectories = new Set<string>(), directories = [sourceRoot]
+          for (const file of included) for (let directory = path.posix.dirname(file); directory !== '.'; directory = path.posix.dirname(directory)) includedDirectories.add(directory)
+          skillFiles = []
+          for (const directory of directories) {
+            if (directory !== sourceRoot) watchedPaths.add(directory)
+            for (const entry of await readdir(directory, { withFileTypes: true })) {
+              const file = path.join(directory, entry.name), relative = path.relative(sourceRoot, file).replaceAll('\\', '/')
+              if (entry.isDirectory() && includedDirectories.has(relative)) directories.push(file)
+              else if ((entry.isFile() || entry.isSymbolicLink()) && included.has(relative)) { skillFiles.push(file); watchedPaths.add(file) }
+            }
+          }
+          watchedPaths.add(path.join(sourceRoot, 'skills'))
+          watchedPaths.add(path.join(sourceRoot, 'profiles'))
+          watchedPaths.add(path.join(sourceRoot, 'profiles/redtrace'))
+        } else {
+          // Hash source files, excluding installed dependencies and generated runtime state.
+          const excluded = new Set(['.git', 'node_modules', '.redtrace', '.redtrace-secrets', '.codegraph', '.fast', 'workspaces', 'datas', 'logs', 'output', '__pycache__', '.venv', 'venv'])
+          const files: string[] = [], directories = [sourceRoot]
+          for (const directory of directories) {
+            watchedPaths.add(directory)
+            for (const entry of await readdir(directory, { withFileTypes: true })) {
+              const file = path.join(directory, entry.name), relative = path.relative(sourceRoot, file).replaceAll('\\', '/')
+              if (excluded.has(entry.name) || entry.name.startsWith('.venv-') || entry.name === '.env' || entry.name.startsWith('.env.') || entry.name.endsWith('.tsbuildinfo') || ['redtrace.yaml', 'redtrace.local.yaml', 'packages/redtrace-dsh/lib', 'packages/redtrace-engine/src/native/target', 'packages/redtrace-engine/src/native/redtrace_native.node', 'packages/redtrace-engine/src/native/build.sha256'].includes(relative) || /^vendor\/deepseek-harness\/.*\/lib$/.test(relative)) continue
+              if (entry.isDirectory()) directories.push(file)
+              else if (entry.isFile() || entry.isSymbolicLink()) { files.push(file); watchedPaths.add(file) }
+            }
+          }
+          for (const file of files.sort()) tree.update(await content(file))
+          skillFiles = files.filter(file => path.relative(sourceRoot, file).replaceAll('\\', '/').startsWith('skills/'))
+        }
+        fingerprint.treeHash = tree.digest('hex')
+        for (const file of skillFiles.sort()) skills.update(await content(file))
+        fingerprint.skillsHash = skills.digest('hex')
+        const profileFiles = ['node.cordis.yml', 'dsh-packages.json'].map(file => path.join(sourceRoot, 'profiles/redtrace', file))
+        for (const file of profileFiles) watchedPaths.add(file)
+        fingerprint.profileHash = createHash('sha256').update(Buffer.concat(await Promise.all(profileFiles.map(file => readFile(file))))).digest('hex')
+        const watched = await Promise.all([...watchedPaths].map(async file => [file, await statStamp(file)] as [string, string]))
+        this.sourceFingerprintCache.set(sourceRoot, { value: fingerprint, expiresAt: Date.now() + SOURCE_FINGERPRINT_TTL_MS, watched })
+        if (this.sourceFingerprintCache.size > 16) this.sourceFingerprintCache.delete(this.sourceFingerprintCache.keys().next().value!)
+      } catch (error) {
+        fingerprint.error = error instanceof Error ? error.message : String(error)
+      }
+      return fingerprint
+    })().finally(() => { this.sourceFingerprintInflight.delete(sourceRoot) })
+    this.sourceFingerprintInflight.set(sourceRoot, promise)
+    return promise
+  }
   constructor(filename: string) {
     if (filename !== ':memory:') mkdirSync(path.dirname(path.resolve(filename)), { recursive: true })
     this.db = new DatabaseSync(filename, { timeout: 5000 })
@@ -164,10 +268,12 @@ export class Store {
       CREATE INDEX IF NOT EXISTS events_evidence ON events(project_id,graph_id,created_at) WHERE type IN ('fact.added','finding.added');
       CREATE INDEX IF NOT EXISTS global_chats_status ON global_chats(json_extract(data,'$.status'));
       CREATE INDEX IF NOT EXISTS events_execution_run ON events(project_id,json_extract(data,'$.runId'),id)
-        WHERE type IN ('execute.started','execute.paused','execute.succeeded','execute.failed','execute.unknown','execute.cancelled','planner.started','planner.paused','planner.succeeded','planner.failed','planner.unknown','planner.cancelled');`)
+        WHERE type IN ('execute.started','execute.paused','execute.succeeded','execute.failed','execute.unknown','execute.cancelled','planner.started','planner.paused','planner.succeeded','planner.failed','planner.unknown','planner.cancelled');
+      CREATE INDEX IF NOT EXISTS events_run_fingerprint ON events(project_id,json_extract(data,'$.runId')) WHERE type='run.fingerprint';`)
     this.migrateFactTitles()
     this.migrateLegacyStepRoles()
     this.migrateTodoAcceptance()
+    this.restartSegments()
     this.migrateGraphPlanners()
     this.migrateToolCalls()
     this.migrateCommandOutcomes()
@@ -230,6 +336,19 @@ export class Store {
       this.db.prepare('INSERT INTO metadata VALUES (?,?)').run('todo-fact-acceptance','1')
     })
   }
+  /** A restart closes every open active segment at the Project's last event and starts a new one. */
+  private restartSegments() {
+    for (const p of this.projects()) if (p.status === 'active') {
+      if (p.segmentStartedAt) p.activeMs = (p.activeMs ?? 0) + Math.max(0, Date.parse(String(this.db.prepare('SELECT MAX(created_at) AS at FROM events WHERE project_id=?').get(p.id)?.at ?? p.segmentStartedAt)) - Date.parse(p.segmentStartedAt))
+      p.segmentStartedAt = now(); this.saveProject(p)
+    }
+  }
+  /** Moves a Project between statuses, folding or opening its active segment; callers save it. */
+  transition(p: Project, status: Project['status']) {
+    if (p.status === 'active' && status !== 'active') { p.activeMs = (p.activeMs ?? 0) + Math.max(0, Date.now() - Date.parse(p.segmentStartedAt!)); delete p.segmentStartedAt }
+    else if (p.status !== 'active' && status === 'active') p.segmentStartedAt = now()
+    p.status = status
+  }
   private migrateLegacyStepRoles() {
     this.transaction(()=>{
       for(const row of this.db.prepare("SELECT n.data FROM nodes n JOIN projects p ON p.id=n.project_id WHERE n.kind='step' AND (n.role='reporter' OR json_extract(p.data,'$.mode')='standard' AND (n.role IN ('general','soldier','leader','operator') OR n.role IS NULL))").all()) {
@@ -260,11 +379,6 @@ export class Store {
       }
       this.db.exec('CREATE TABLE IF NOT EXISTS legion_messages(id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,sender TEXT NOT NULL,receiver TEXT NOT NULL,data TEXT NOT NULL,created_at TEXT NOT NULL)')
       this.db.exec('CREATE TABLE IF NOT EXISTS project_campaigns(project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, data TEXT NOT NULL)')
-      // Migrate just the mode and its derived index, never role names or historical payloads.
-      const renamed = this.db.prepare("UPDATE projects SET data=json_set(data,'$.mode','standard') WHERE json_extract(data,'$.mode')='general'").run()
-      if (renamed.changes && this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tool_calls'").get()) {
-        this.db.exec("UPDATE tool_calls SET mode='standard' WHERE mode='general'")
-      }
       if (this.db.prepare('SELECT 1 FROM metadata WHERE key=?').get('project-graphs')) return
       const legacyCampaign = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign'").get() ? this.db.prepare('SELECT data FROM campaign WHERE id=1').get() : undefined
       if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign'").get()) this.db.exec('ALTER TABLE campaign RENAME TO campaign_archive')
@@ -287,7 +401,7 @@ export class Store {
       this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS graphs_main ON project_graphs(project_id) WHERE json_extract(data,'$.type')='main'")
     })
   }
-  close() { this.notifications.clear(); this.stepNotifications.clear(); this.changes.removeAllListeners(); this.db.close() }
+  close() { this.notifications.clear(); this.stepNotifications.clear(); this.statements.clear(); this.fingerprintedRuns.clear(); this.sourceFingerprintCache.clear(); this.sourceFingerprintInflight.clear(); this.changes.removeAllListeners(); this.db.close() }
   transaction<T>(fn: () => T): T {
     if (this.depth) return fn()
     this.db.exec('BEGIN IMMEDIATE')
@@ -297,7 +411,7 @@ export class Store {
       result = fn()
       if (result instanceof Promise) throw new Error('SQLite transactions must be synchronous')
       this.db.exec('COMMIT')
-    } catch (error) { this.db.exec('ROLLBACK'); this.pending.clear(); this.pendingSteps.clear(); this.pendingAudit = []; throw error }
+    } catch (error) { this.db.exec('ROLLBACK'); this.pending.clear(); this.pendingSteps.clear(); this.pendingAudit = []; this.fingerprintedRuns.clear(); throw error }
     finally { this.depth-- }
     for (const id of this.pending) this.notifications.add(id)
     for (const key of this.pendingSteps) this.stepNotifications.add(key)
@@ -317,7 +431,7 @@ export class Store {
     return result!
   }
   private next(scope: string, kind: string, prefix: string) {
-    const row = this.db.prepare(`INSERT INTO counters VALUES (?,?,1) ON CONFLICT(scope,kind)
+    const row = this.stmt(`INSERT INTO counters VALUES (?,?,1) ON CONFLICT(scope,kind)
       DO UPDATE SET value=value+1 RETURNING value`).get(scope, kind) as { value: number }
     return prefix + String(row.value).padStart(3, '0')
   }
@@ -333,12 +447,12 @@ export class Store {
   }
   project(id: string): Project {
     if (this.projectScope && id !== this.projectScope) throw new HttpError(403, 'Cannot access another Project')
-    const row = this.db.prepare('SELECT data FROM projects WHERE id=?').get(id) as { data: string } | undefined
+    const row = this.stmt('SELECT data FROM projects WHERE id=?').get(id) as { data: string } | undefined
     if (!row) throw new HttpError(404, 'Project not found')
     const project = JSON.parse(row.data) as Project
     project.evidenceSeq ??= project.factSeq
     project.acknowledgedEvidenceSeq ??= project.acknowledgedFactSeq
-    project.hintSeq ??= Number(this.db.prepare("SELECT COUNT(*) AS value FROM events WHERE project_id=? AND type IN ('hint.added','hint.deleted')").get(id)?.value ?? 0)
+    project.hintSeq ??= Number(this.stmt("SELECT COUNT(*) AS value FROM events WHERE project_id=? AND type IN ('hint.added','hint.deleted')").get(id)?.value ?? 0)
     project.acknowledgedHintSeq ??= 0
     return project
   }
@@ -368,12 +482,12 @@ export class Store {
       return this.project(id)
     })
   }
-  private saveProject(p: Project) { this.db.prepare('UPDATE projects SET data=? WHERE id=?').run(JSON.stringify(p), p.id) }
+  private saveProject(p: Project) { this.stmt('UPDATE projects SET data=? WHERE id=?').run(JSON.stringify(p), p.id) }
   node<T extends GraphNode = GraphNode>(projectId: string, id: string, kind?: T['kind']): T {
     this.project(projectId)
     if (id === 'origin') id = this.originId(projectId)
     if (id === 'goal') id = this.rootGoalId(projectId)
-    const row = this.db.prepare('SELECT data FROM nodes WHERE project_id=? AND id=?').get(projectId, id) as { data: string } | undefined
+    const row = this.stmt('SELECT data FROM nodes WHERE project_id=? AND id=?').get(projectId, id) as { data: string } | undefined
     if (!row) throw new HttpError(404, 'Node not found')
     const value = { version: 1, ...JSON.parse(row.data) } as T
     if (this.graphScope && value.graphId !== this.graphScope) throw new HttpError(404, 'Node belongs to another Graph')
@@ -431,7 +545,7 @@ export class Store {
       if(node.kind==='step'){node.goalId=resolve(node.goalId);node.sourceIds=node.sourceIds.map(resolve)}
       if(node.kind==='goal'&&node.parentId)node.parentId=resolve(node.parentId)
     }
-    const prior = this.db.prepare('SELECT data FROM nodes WHERE project_id=? AND id=?').get(node.projectId, node.id)
+    const prior = this.stmt('SELECT data FROM nodes WHERE project_id=? AND id=?').get(node.projectId, node.id)
     const previous = prior ? JSON.parse(String(prior.data)) as GraphNode : undefined
     const refs = node.kind === 'step' ? [node.goalId, ...node.sourceIds, ...node.factIds, ...(node.parentStepId ? [node.parentStepId] : [])] : node.kind === 'goal' ? [...(node.parentId ? [node.parentId] : []), ...node.evidenceIds] : node.kind === 'finding' ? node.factIds : node.kind !== 'fact' && node.stepId ? [node.stepId] : []
     const producerIds = node.kind === 'fact' || node.kind === 'finding' ? new Set([...(node.producerStepIds ?? []), ...(node.stepId ? [node.stepId] : [])]) : []
@@ -443,14 +557,14 @@ export class Store {
     if (!node.graphId && node.id !== 'origin') throw new HttpError(422,'graphId is required')
     if (node.graphId) this.projectGraph(node.projectId,node.graphId)
     if(node.kind==='fact'||node.kind==='finding')for(const evidence of [...(node.kind==='fact'?node.evidence:[]),...(node.kind==='fact'&&node.doc?[node.doc]:[]),...(node.kind==='finding'&&node.report?[node.report]:[])]){
-      if(evidence.runId){const producer=this.db.prepare('SELECT project_id,graph_id FROM runs WHERE id=?').get(evidence.runId);if(producer&&(producer.project_id!==node.projectId||producer.graph_id!==node.graphId))throw new HttpError(422,'Cross-Graph evidence producer')}
-      if(evidence.artifactId&&this.db.prepare("SELECT 1 FROM sqlite_master WHERE name='project_artifact_graphs'").get()){
-        const known=this.db.prepare('SELECT 1 FROM project_artifact_graphs WHERE project_id=? AND artifact_id=?').get(node.projectId,evidence.artifactId)
-        if(known&&!this.db.prepare('SELECT 1 FROM project_artifact_graphs WHERE project_id=? AND graph_id=? AND artifact_id=?').get(node.projectId,node.graphId??null,evidence.artifactId))throw new HttpError(422,'Cross-Graph artifact reference')
+      if(evidence.runId){const producer=this.stmt('SELECT project_id,graph_id FROM runs WHERE id=?').get(evidence.runId);if(producer&&(producer.project_id!==node.projectId||producer.graph_id!==node.graphId))throw new HttpError(422,'Cross-Graph evidence producer')}
+      if(evidence.artifactId&&this.stmt("SELECT 1 FROM sqlite_master WHERE name='project_artifact_graphs'").get()){
+        const known=this.stmt('SELECT 1 FROM project_artifact_graphs WHERE project_id=? AND artifact_id=?').get(node.projectId,evidence.artifactId)
+        if(known&&!this.stmt('SELECT 1 FROM project_artifact_graphs WHERE project_id=? AND graph_id=? AND artifact_id=?').get(node.projectId,node.graphId??null,evidence.artifactId))throw new HttpError(422,'Cross-Graph artifact reference')
       }
     }
     node.version = prior ? (previous!.version ?? 1) + 1 : 1
-    this.db.prepare('INSERT INTO nodes(project_id,id,kind,data,graph_id) VALUES (?,?,?,?,?) ON CONFLICT(project_id,id) DO UPDATE SET data=excluded.data')
+    this.stmt('INSERT INTO nodes(project_id,id,kind,data,graph_id) VALUES (?,?,?,?,?) ON CONFLICT(project_id,id) DO UPDATE SET data=excluded.data')
       .run(node.projectId, node.id, node.kind, JSON.stringify(node), node.graphId ?? null)
     if (node.kind === 'step' && previous?.kind === 'step' && previous.status !== node.status && (['done','cancelled'].includes(node.status) || node.status === 'blocked' && node.endedAt !== null)) {
       const run = this.latestRun(node.projectId,node.id)
@@ -469,7 +583,7 @@ export class Store {
     if (['run.fingerprint','run.completed','step.completed','task.started','task.completed'].includes(type)) {
       const data=graphEventPayload(payload,true),graphId=node?.graphId??data.graphId??this.graphScope??null
       const revision=typeof graphId==='string'?this.projectGraph(id,graphId).revision:this.project(id).revision
-      this.db.prepare('INSERT INTO events(project_id,revision,type,node_id,data,created_at,graph_id) VALUES (?,?,?,?,?,?,?)').run(id,revision,type,node?.id??null,JSON.stringify(data),now(),graphId as string|null)
+      this.stmt('INSERT INTO events(project_id,revision,type,node_id,data,created_at,graph_id) VALUES (?,?,?,?,?,?,?)').run(id,revision,type,node?.id??null,JSON.stringify(data),now(),graphId as string|null)
       return
     }
     const planning = ['project.created', 'fact.added', 'execute.succeeded', 'execute.failed', 'project.active', 'project.reopened'].includes(type)
@@ -488,9 +602,9 @@ export class Store {
       if(type==='hint.added'||type==='hint.deleted') graph.hintSeq++
       if(type==='execute.succeeded'||type==='execute.failed') graph.endedSeq++
       eventRevision=graph.revision;eventEvidenceSeq=graph.evidenceSeq;eventHintSeq=graph.hintSeq
-      this.db.prepare('UPDATE project_graphs SET data=? WHERE id=?').run(JSON.stringify(graph),graphId)
+      this.stmt('UPDATE project_graphs SET data=? WHERE id=?').run(JSON.stringify(graph),graphId)
     }
-    this.db.prepare('INSERT INTO events(project_id,revision,type,node_id,data,created_at,graph_id) VALUES (?,?,?,?,?,?,?)')
+    this.stmt('INSERT INTO events(project_id,revision,type,node_id,data,created_at,graph_id) VALUES (?,?,?,?,?,?,?)')
       .run(id, eventRevision, type, node?.id ?? null, JSON.stringify(graphEventPayload(node ? { ...graphEventPayload(payload), evidenceSeq: eventEvidenceSeq, hintSeq: eventHintSeq, version: node.version, ...('planVersion' in node ? { planVersion: node.planVersion } : {}) } : payload)), now(), graphId)
     this.pending.add(id)
     if (node?.kind === 'step') this.pendingSteps.add(`step:${id}:${node.id}`)
@@ -536,7 +650,7 @@ export class Store {
       const title = requiredText(input.title, 'title'), origin = requiredText(input.origin, 'origin'), goal = requiredText(input.goal, 'goal')
       const id = this.nextProjectId(), createdAt = now()
       if (input.mode !== undefined && !['standard','benchmark'].includes(input.mode)) throw new HttpError(422,'Invalid Project mode')
-      const p: Project = { id, title, objective:goal, mode:input.mode ?? 'standard', status: 'active', bootstrap: input.bootstrap ?? false, createdAt, revision: 0, planningRevision: 0, decidedRevision: 0, retryAfter: 0,
+      const p: Project = { id, title, objective:goal, mode:input.mode ?? 'standard', status: 'active', bootstrap: input.bootstrap ?? false, createdAt, activeMs: 0, segmentStartedAt: createdAt, revision: 0, planningRevision: 0, decidedRevision: 0, retryAfter: 0,
         factSeq: 0, endedSeq: 0, acknowledgedFactSeq: 0, acknowledgedEndedSeq: 0, evidenceSeq: 0, acknowledgedEvidenceSeq: 0, hintSeq: 0, acknowledgedHintSeq: 0, initialPlanningPending: true, planningRetryPending: false }
       this.db.prepare('INSERT INTO projects VALUES (?,?)').run(id, JSON.stringify(p))
       this.db.prepare('INSERT INTO project_campaigns VALUES (?,?)').run(id,JSON.stringify({projectId:id,sessionId:'command-'+randomUUID(),status:'idle',hasSession:false,state:'',cursors:{}}))
@@ -557,7 +671,7 @@ export class Store {
     return this.transaction(() => {
       if (!['active', 'stopped'].includes(status)) throw new HttpError(422, 'Invalid project status')
       const p = this.writable(id); if (p.status === status) return p
-      p.status = status; this.saveProject(p); this.event(id, `project.${status}`, null, p); return this.project(id)
+      this.transition(p, status); this.saveProject(p); this.event(id, `project.${status}`, null, p); return this.project(id)
     })
   }
   markDeleting(id: string) { return this.transaction(() => { const p = this.project(id); p.status = 'deleting'; this.saveProject(p); this.event(id, 'project.deleting', null, p); return p }) }
@@ -647,7 +761,7 @@ export class Store {
         for (const step of graph.steps.filter(s => !isReportStep(s) && descendants.has(s.goalId) && !['done', 'cancelled'].includes(s.status))) this.updateStep(id, step.id, { status: 'cancelled' }, goal.status==='achieved'?'goal_achieved':'goal_cancelled')
       }
       if (goal.id === 'goal' && goal.status === 'achieved') {
-        const p = this.project(id); p.status = 'completed'; this.saveProject(p); this.event(id, 'project.completed', goal, goal)
+        const p = this.project(id); this.transition(p, 'completed'); this.saveProject(p); this.event(id, 'project.completed', goal, goal)
       }
       return goal
     })
@@ -913,7 +1027,7 @@ export class Store {
     })
   }
   run(id: string): Run {
-    const row = this.db.prepare('SELECT data FROM runs WHERE id=?').get(id) as { data: string } | undefined
+    const row = this.stmt('SELECT data FROM runs WHERE id=?').get(id) as { data: string } | undefined
     if (!row) throw new HttpError(404, 'Run not found')
     const run = JSON.parse(row.data) as Run
     this.project(run.projectId)
@@ -921,7 +1035,7 @@ export class Store {
     return run
   }
   ownedRun(id: string, activity: Activity, worker: string, stepId: string | null = null): Run {
-    const row = this.db.prepare('SELECT data FROM runs WHERE project_id=? AND activity=? AND step_id IS ? AND status=? LIMIT 1').get(id, activity, stepId, 'running') as { data: string } | undefined
+    const row = this.stmt('SELECT data FROM runs WHERE project_id=? AND activity=? AND step_id IS ? AND status=? LIMIT 1').get(id, activity, stepId, 'running') as { data: string } | undefined
     const run = row ? JSON.parse(row.data) as Run : undefined
     if (!run || run.worker !== worker) throw new HttpError(409, 'Activity is not owned by this worker')
     return run
@@ -944,7 +1058,7 @@ export class Store {
   reopen(id: string, description: string, creator: string) {
     return this.transaction(() => {
       const p = this.project(id); if (p.status !== 'completed') throw new HttpError(403, `Project is ${p.status}`)
-      p.status = 'active'; this.saveProject(p); this.updateGoal(id, 'goal', { status: 'open', evidenceIds: [] })
+      this.transition(p, 'active'); this.saveProject(p); this.updateGoal(id, 'goal', { status: 'open', evidenceIds: [] })
       const hint = this.addInput(id, 'hint', description, creator)
       this.event(id, 'project.reopened', null, { description, creator }); return hint
     })
@@ -974,7 +1088,7 @@ export class Store {
     return rows.map(r => JSON.parse(String(r.data)))
   }
   latestRun(projectId: string, stepId: string): Run | undefined {
-    const row = this.db.prepare('SELECT data FROM runs WHERE project_id=? AND step_id=? ORDER BY rowid DESC LIMIT 1').get(projectId, stepId) as { data: string } | undefined
+    const row = this.stmt('SELECT data FROM runs WHERE project_id=? AND step_id=? ORDER BY rowid DESC LIMIT 1').get(projectId, stepId) as { data: string } | undefined
     return row ? JSON.parse(row.data) : undefined
   }
   recordCriticalSignal(projectId: string, key: string, data: Json) {
@@ -992,36 +1106,40 @@ export class Store {
       return true
     })
   }
-  saveRun(run: Run) {
-    this.project(run.projectId)
+  saveRun(run: Run, auditEvents: { [key: string]: Json }[] = []) {
+    const project = this.project(run.projectId)
     run.graphId ??= run.stepId ? this.node(run.projectId,run.stepId,'step').graphId : null
     if(this.graphScope && run.graphId!==this.graphScope) throw new HttpError(422,'Cross-Graph Run')
-    this.db.prepare('INSERT INTO runs(id,project_id,step_id,activity,status,data,graph_id) VALUES (?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,data=excluded.data').run(run.id, run.projectId, run.stepId, run.activity, run.status, JSON.stringify(run),run.graphId??null)
+    this.stmt('INSERT INTO runs(id,project_id,step_id,activity,status,data,graph_id) VALUES (?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,data=excluded.data').run(run.id, run.projectId, run.stepId, run.activity, run.status, JSON.stringify(run),run.graphId??null)
     const step = run.stepId ? this.node<Step>(run.projectId, run.stepId, 'step') : undefined
-    this.audit({ id: run.id, project_id: run.projectId, intent_id: run.stepId, task_type: run.activity === 'plan' ? plannerRole(this.project(run.projectId).mode) : step?.role ?? executorRole(this.project(run.projectId).mode), phase: run.activity,
+    this.audit({ id: run.id, project_id: run.projectId, intent_id: run.stepId, task_type: run.activity === 'plan' ? plannerRole(project.mode) : step?.role ?? executorRole(project.mode), phase: run.activity,
       graph_id:run.graphId??null, worker: run.worker, provider: run.provider ?? run.backend, engine: run.backend, model: run.model ?? null, execution_profile: step?.executionProfile ?? 'direct', session_id: run.id,
       workspace_kind: 'local', workspace_ref: '', workspace_root: run.workspaceRoot ?? '', status: run.status === 'succeeded' ? 'completed' : run.status,
       ...(run.reasoningEffort === undefined ? {} : { reasoningEffort: run.reasoningEffort }), ...(run.thinkingBudget === undefined ? {} : { thinkingBudget: run.thinkingBudget }),
       started_at: run.startedAt, ended_at: run.endedAt, error: run.error, exit_code: run.status === 'succeeded' ? 0 : null, run_status:run.status, failure_code:run.failureCode??null, cancel_reason:run.cancelReason??null, timed_out:run.timedOut??run.failureCode==='TIMEOUT', cancelled: run.status === 'cancelled',
-      input_tokens: run.inputTokens, output_tokens: run.outputTokens, cache_read_tokens: run.cacheReadTokens, cache_write_tokens: run.cacheWriteTokens }, [])
+      input_tokens: run.inputTokens, output_tokens: run.outputTokens, cache_read_tokens: run.cacheReadTokens, cache_write_tokens: run.cacheWriteTokens }, auditEvents)
   }
   audit(metadata: { [key: string]: Json }, events: { [key: string]: Json }[]) {
     return this.transaction(() => {
       const id = requiredText(metadata.id, 'run id'), projectId = requiredText(metadata.project_id, 'project id'), project=this.project(projectId)
-      const row = this.db.prepare('SELECT project_id,data FROM audit_runs WHERE id=?').get(id)
+      const row = this.stmt('SELECT project_id,data FROM audit_runs WHERE id=?').get(id)
       if (row && row.project_id !== projectId) throw new HttpError(409, 'Audit run belongs to another project')
       const saved = row ? JSON.parse(String(row.data)) : null
-      const result:Record<string,Json> = { ...metadata, graph_id:metadata.graph_id??(this.db.prepare('SELECT graph_id FROM runs WHERE id=?').get(id)?.graph_id as string|null|undefined)??null }
+      const result:Record<string,Json> = { ...metadata, graph_id:metadata.graph_id??(this.stmt('SELECT graph_id FROM runs WHERE id=?').get(id)?.graph_id as string|null|undefined)??null }
       if (saved) {
-        if (saved.status !== 'running' && metadata.status === 'running' && !this.db.prepare("SELECT 1 FROM runs WHERE id=? AND status='running' AND (activity='plan' OR ?='paused')").get(id,saved.status)) for (const key of ['status', 'ended_at', 'exit_code', 'timed_out', 'cancelled']) result[key] = saved[key] ?? null
+        if (saved.status !== 'running' && metadata.status === 'running' && !this.stmt("SELECT 1 FROM runs WHERE id=? AND status='running' AND (activity='plan' OR ?='paused')").get(id,saved.status)) for (const key of ['status', 'ended_at', 'exit_code', 'timed_out', 'cancelled']) result[key] = saved[key] ?? null
         for (const key of ['input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens']) result[key] = Math.max(Number(saved[key]) || 0, Number(metadata[key]) || 0)
         result.session_id ??= saved.session_id
       }
       const encoded = JSON.stringify(result)
-      if (row?.data !== encoded) this.db.prepare('INSERT INTO audit_runs VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(id, projectId, encoded)
-      const fingerprintEvent = this.db.prepare("SELECT 1 FROM events WHERE project_id=? AND type='run.fingerprint' AND json_extract(data,'$.runId')=? LIMIT 1").get(projectId,id)
+      if (row?.data !== encoded) this.stmt('INSERT INTO audit_runs VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(id, projectId, encoded)
+      let hasFingerprint = this.fingerprintedRuns.has(id)
+      if (!hasFingerprint && this.stmt("SELECT 1 FROM events WHERE project_id=? AND type='run.fingerprint' AND json_extract(data,'$.runId')=? LIMIT 1").get(projectId, id)) {
+        this.fingerprintedRuns.add(id)
+        hasFingerprint = true
+      }
       const fingerprintReady = result.engine !== 'dsh' || Object.hasOwn(result, 'reasoningEffort') || result.status !== 'running'
-      const fingerprintDue = !fingerprintEvent && fingerprintReady && !this.fingerprinting.has(id)
+      const fingerprintDue = !hasFingerprint && fingerprintReady && !this.fingerprinting.has(id)
       if (!saved || fingerprintDue) {
         if (fingerprintDue) {
         const fingerprint:Record<string,Json>={commit:null,dirty:null,treeHash:null,skillsHash:null,configHash:this.runFingerprint?.configHash??null,profileHash:null}
@@ -1033,66 +1151,25 @@ export class Store {
           void (async()=>{
             // Defer process startup and IO until the creating transaction has returned.
             await Promise.resolve()
-            try{
-              const tree=createHash('sha256'),skills=createHash('sha256')
-              const content=async(file:string)=>(await lstat(file)).isSymbolicLink()?Buffer.from(await readlink(file)):readFile(file)
-              let skillFiles:string[]
-              if((await readdir(sourceRoot)).includes('.git')){
-                const options={cwd:sourceRoot,maxBuffer:Infinity,encoding:'buffer' as const}
-                const [commit,diff,untracked,listed]=await Promise.all([
-                  execFileAsync('git',['rev-parse','HEAD'],options),
-                  execFileAsync('git',['diff','HEAD','--binary','--no-ext-diff','--no-textconv'],options),
-                  execFileAsync('git',['ls-files','--others','--exclude-standard','-z','--','skills/','profiles/'],options),
-                  execFileAsync('git',['ls-files','--cached','--others','--exclude-standard','-z','--','skills/'],options),
-                ])
-                fingerprint.commit=commit.stdout.toString('utf8').trim()
-                const files=untracked.stdout.toString('utf8').split('\0').filter(Boolean).sort()
-                fingerprint.dirty=diff.stdout.length>0||files.length>0
-                tree.update(diff.stdout)
-                for(const file of files)tree.update(await content(path.join(sourceRoot,file)))
-                const included=new Set(listed.stdout.toString('utf8').split('\0').filter(Boolean))
-                const includedDirectories=new Set<string>(),directories=[sourceRoot]
-                for(const file of included)for(let directory=path.posix.dirname(file);directory!=='.';directory=path.posix.dirname(directory))includedDirectories.add(directory)
-                skillFiles=[]
-                for(const directory of directories)for(const entry of await readdir(directory,{withFileTypes:true})){
-                  const file=path.join(directory,entry.name),relative=path.relative(sourceRoot,file).replaceAll('\\','/')
-                  if(entry.isDirectory()&&includedDirectories.has(relative))directories.push(file)
-                  else if((entry.isFile()||entry.isSymbolicLink())&&included.has(relative))skillFiles.push(file)
-                }
-              }else{
-                // Hash source files, excluding installed dependencies and generated runtime state.
-                const excluded=new Set(['.git','node_modules','.redtrace','.redtrace-secrets','.codegraph','.fast','workspaces','datas','logs','output','__pycache__','.venv','venv'])
-                const files:string[]=[],directories=[sourceRoot]
-                for(const directory of directories)for(const entry of await readdir(directory,{withFileTypes:true})){
-                  const file=path.join(directory,entry.name),relative=path.relative(sourceRoot,file).replaceAll('\\','/')
-                  if(excluded.has(entry.name)||entry.name.startsWith('.venv-')||entry.name==='.env'||entry.name.startsWith('.env.')||entry.name.endsWith('.tsbuildinfo')||['redtrace.yaml','redtrace.local.yaml','packages/redtrace-dsh/lib','packages/redtrace-engine/src/native/target','packages/redtrace-engine/src/native/redtrace_native.node','packages/redtrace-engine/src/native/build.sha256'].includes(relative)||/^vendor\/deepseek-harness\/.*\/lib$/.test(relative))continue
-                  if(entry.isDirectory())directories.push(file)
-                  else if(entry.isFile()||entry.isSymbolicLink())files.push(file)
-                }
-                for(const file of files.sort())tree.update(await content(file))
-                skillFiles=files.filter(file=>path.relative(sourceRoot,file).replaceAll('\\','/').startsWith('skills/'))
-              }
-              fingerprint.treeHash=tree.digest('hex')
-              for(const file of skillFiles.sort())skills.update(await content(file))
-              fingerprint.skillsHash=skills.digest('hex')
-              fingerprint.profileHash=createHash('sha256').update(Buffer.concat(await Promise.all(['node.cordis.yml','dsh-packages.json'].map(file=>readFile(path.join(sourceRoot,'profiles/redtrace',file)))))).digest('hex')
-            }catch(error){fingerprint.error=error instanceof Error?error.message:String(error)}
+            const collected = await this.collectSourceFingerprint(sourceRoot)
+            Object.assign(fingerprint, collected)
             // A closed Store or deleted/rolled-back Run no longer has an event owner.
-            if(!this.db.isOpen||!this.db.prepare('SELECT 1 FROM audit_runs WHERE id=? AND project_id=?').get(id,projectId)){this.fingerprinting.delete(id);return}
+            if(!this.db.isOpen||!this.stmt('SELECT 1 FROM audit_runs WHERE id=? AND project_id=?').get(id,projectId)){this.fingerprinting.delete(id);return}
             this.event(projectId,'run.fingerprint',null,{runId:id,graphId,...fingerprint,recordedAt:now()})
+            this.fingerprintedRuns.add(id)
             this.fingerprinting.delete(id)
           })()
-        }else this.event(projectId,'run.fingerprint',null,{runId:id,graphId:result.graph_id,...fingerprint,recordedAt:now()})
+        }else { this.event(projectId,'run.fingerprint',null,{runId:id,graphId:result.graph_id,...fingerprint,recordedAt:now()}); this.fingerprintedRuns.add(id) }
         }
         if(project.mode==='benchmark'&&typeof result.graph_id==='string'){
           const graph=this.projectGraph(projectId,result.graph_id)
-          if(graph.type==='benchmark_task'&&!this.db.prepare("SELECT 1 FROM events WHERE project_id=? AND type='task.started' AND (graph_id=? OR json_extract(data,'$.taskKey')=?) LIMIT 1").get(projectId,graph.id,graph.taskKey))this.event(projectId,'task.started',null,{projectId,graphId:graph.id,taskKey:graph.taskKey,accepted:null,observedAt:now()})
+          if(graph.type==='benchmark_task'&&!this.stmt("SELECT 1 FROM events WHERE project_id=? AND type='task.started' AND (graph_id=? OR json_extract(data,'$.taskKey')=?) LIMIT 1").get(projectId,graph.id,graph.taskKey))this.event(projectId,'task.started',null,{projectId,graphId:graph.id,taskKey:graph.taskKey,accepted:null,observedAt:now()})
         }
       }
       if(saved?.status!==result.status&&['completed','failed','unknown','cancelled'].includes(String(result.status)))this.event(projectId,'run.completed',null,{runId:id,graphId:result.graph_id,status:result.run_status??result.status,failureCode:result.failure_code??null,cancelReason:result.cancel_reason??null,timedOut:result.timed_out===true,endedAt:result.ended_at??now()})
       const task = typeof result.task_type === 'string' ? auditRole(project.mode, result.task_type, result.phase) : null
       const role = task && project.mode === 'standard' ? LEGACY_ROLE_ALIASES[task] ?? task : task === 'reporter' ? 'soldier' : task
-      if(saved&&(saved.task_type!==result.task_type||saved.phase!==result.phase||saved.graph_id!==result.graph_id))this.db.prepare("UPDATE tool_calls SET role=?,graph_id=COALESCE(?,(SELECT json_extract(data,'$.graph_id') FROM audit_events WHERE id=tool_calls.start_id),(SELECT json_extract(data,'$.graph_id') FROM audit_events WHERE id=tool_calls.end_id)) WHERE run_id=?").run(role,result.graph_id as string|null,id)
+      if(saved&&(saved.task_type!==result.task_type||saved.phase!==result.phase||saved.graph_id!==result.graph_id))this.stmt("UPDATE tool_calls SET role=?,graph_id=COALESCE(?,(SELECT json_extract(data,'$.graph_id') FROM audit_events WHERE id=tool_calls.start_id),(SELECT json_extract(data,'$.graph_id') FROM audit_events WHERE id=tool_calls.end_id)) WHERE run_id=?").run(role,result.graph_id as string|null,id)
       // Run rows are the durable state; publish transitions through the existing audit stream.
       if (saved?.status !== result.status && ['running','paused','completed','failed','unknown','cancelled'].includes(String(result.status))) {
         this.pendingAudit.push({ projectId, data: { event_uid: 'run-state-' + randomUUID(), timestamp: now(), kind: result.status === 'running' ? 'run.started' : 'run.completed', run_id: id, project_id: projectId, graph_id:result.graph_id, task_type: result.task_type, worker: result.worker, status: result.status, error: result.error ?? null, exit_code: result.exit_code ?? null, failureCode:result.failure_code??null, cancelReason:result.cancel_reason??null, timedOut:result.timed_out===true, endedAt:result.ended_at??null } })
@@ -1102,21 +1179,21 @@ export class Store {
         let serialized: string | undefined
         if (!['assistant.delta', 'thinking.delta', 'thinking.completed'].includes(String(data.kind))) {
           serialized = JSON.stringify(event)
-          const inserted = this.db.prepare('INSERT OR IGNORE INTO audit_events(event_uid,project_id,run_id,data) VALUES (?,?,?,?)').run(typeof event.event_uid === 'string' ? event.event_uid : null, projectId, id, serialized)
+          const inserted = this.stmt('INSERT OR IGNORE INTO audit_events(event_uid,project_id,run_id,data) VALUES (?,?,?,?)').run(typeof event.event_uid === 'string' ? event.event_uid : null, projectId, id, serialized)
           if (inserted.changes) {
             event.id = Number(inserted.lastInsertRowid)
             if((event.kind==='tool.started'||event.kind==='tool.completed')&&event.call_id!=null&&event.call_id!=='') {
-              const pair=this.db.prepare(`SELECT c.start_id,c.end_id,COALESCE(json_extract(s.data,'$.title'),json_extract(e.data,'$.title')) AS original_name,json_extract(${auditArguments('s')},'$.action') AS action,COALESCE(json_extract(${auditArguments('s')},'$.run_in_background'),json_extract(${auditArguments('e')},'$.run_in_background')) AS background,
+              const pair=this.stmt(`SELECT c.start_id,c.end_id,COALESCE(json_extract(s.data,'$.title'),json_extract(e.data,'$.title')) AS original_name,json_extract(${auditArguments('s')},'$.action') AS action,COALESCE(json_extract(${auditArguments('s')},'$.run_in_background'),json_extract(${auditArguments('e')},'$.run_in_background')) AS background,
                 COALESCE(?,json_extract(s.data,'$.graph_id'),json_extract(e.data,'$.graph_id')) AS graph_id,COALESCE(json_extract(s.data,'$.timestamp'),json_extract(e.data,'$.timestamp')) AS timestamp,
                 CASE WHEN c.end_id IS NULL THEN 'unfinished' WHEN json_extract(e.data,'$.error') THEN 'failed' ELSE 'succeeded' END AS status
                 FROM (SELECT COALESCE(c.start_id,CASE WHEN ?='tool.started' THEN ? END) AS start_id,CASE WHEN ?='tool.completed' THEN ? ELSE c.end_id END AS end_id FROM (SELECT 1) LEFT JOIN tool_calls c ON c.run_id=? AND c.call_id=?) c
                 LEFT JOIN audit_events s ON s.id=c.start_id LEFT JOIN audit_events e ON e.id=c.end_id`).get(result.graph_id as string|null,event.kind,event.id,event.kind,event.id,id,String(event.call_id))!
               const alias=toolAliases.get(String(pair.original_name))
-              this.db.prepare(`INSERT INTO tool_calls(run_id,call_id,project_id,graph_id,name,original_name,action,role,mode,start_id,end_id,status,timestamp) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+              this.stmt(`INSERT INTO tool_calls(run_id,call_id,project_id,graph_id,name,original_name,action,role,mode,start_id,end_id,status,timestamp) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(run_id,call_id) DO UPDATE SET graph_id=excluded.graph_id,name=excluded.name,original_name=excluded.original_name,action=excluded.action,role=excluded.role,mode=excluded.mode,start_id=excluded.start_id,end_id=excluded.end_id,status=excluded.status,timestamp=excluded.timestamp`).run(id,String(event.call_id),projectId,pair.graph_id,alias?.[0]??pair.original_name,pair.original_name,pair.action??alias?.[1]??null,role,project.mode,pair.start_id,pair.end_id,pair.status,pair.timestamp)
               if(event.kind==='tool.completed'&&['bash','pwsh'].includes(String(pair.original_name))) {
                 const outcome=!event.error?commandOutcome(event.content,pair.background):undefined
-                this.db.prepare('UPDATE tool_calls SET command_exit_code=?,command_signal=? WHERE run_id=? AND call_id=?').run(outcome&&'exitCode' in outcome?outcome.exitCode:null,outcome&&'signal' in outcome?outcome.signal:null,id,String(event.call_id))
+                this.stmt('UPDATE tool_calls SET command_exit_code=?,command_signal=? WHERE run_id=? AND call_id=?').run(outcome&&'exitCode' in outcome?outcome.exitCode:null,outcome&&'signal' in outcome?outcome.signal:null,id,String(event.call_id))
               }
             }
           }
@@ -1134,7 +1211,7 @@ export class Store {
   savePlanner(planner: GraphPlanner) {
     const graph = this.projectGraph(planner.projectId, planner.graphId)
     graph.planner = planner
-    this.db.prepare('UPDATE project_graphs SET data=? WHERE project_id=? AND id=?').run(JSON.stringify(graph), graph.projectId, graph.id)
+    this.stmt('UPDATE project_graphs SET data=? WHERE project_id=? AND id=?').run(JSON.stringify(graph), graph.projectId, graph.id)
   }
   assignment(run: Run): TaskAssignment | undefined {
     return run.activity === 'plan' ? this.projectGraph(run.projectId, run.graphId!).planner : run.stepId ? this.node<Step>(run.projectId, run.stepId, 'step') : undefined
@@ -1312,23 +1389,23 @@ export class Store {
       this.run(runId)
       const timestamp = now()
       const safeData = data
-      const inserted = this.db.prepare('INSERT INTO run_events(run_id,type,data,created_at) VALUES (?,?,?,?)').run(runId, type, JSON.stringify(safeData), timestamp)
+      const inserted = this.stmt('INSERT INTO run_events(run_id,type,data,created_at) VALUES (?,?,?,?)').run(runId, type, JSON.stringify(safeData), timestamp)
       const value = safeData && typeof safeData === 'object' && !Array.isArray(safeData) ? safeData as Record<string, Json> : {}
       const event: { [key: string]: Json } = { event_uid: `native-${inserted.lastInsertRowid}`, run_sequence: Number(inserted.lastInsertRowid), timestamp, kind: type, data: safeData }
       if (type === 'tool.started') { event.kind = 'tool.started'; event.title = value.name ?? null; event.call_id = value.id ?? null; event.arguments = value.arguments ?? null }
       if (type === 'tool_execution_end') { event.kind = 'tool.completed'; event.title = value.toolName ?? null; event.call_id = value.toolCallId ?? null; event.error = value.isError ?? false; event.content = JSON.stringify(value.result ?? null) }
       const projected = recordAudit ? conversationAuditEvents(event) : []
       if (projected.length) {
-        const metadata = JSON.parse(String(this.db.prepare('SELECT data FROM audit_runs WHERE id=?').get(runId)!.data))
+        const metadata = JSON.parse(String(this.stmt('SELECT data FROM audit_runs WHERE id=?').get(runId)!.data))
         this.audit(metadata, projected)
       }
     })
   }
   metricStart(runId: string, callId: string, kind: string) {
-    this.db.prepare('INSERT OR IGNORE INTO run_metrics VALUES (?,?,?,?,NULL)').run(runId, callId, kind, Date.now())
+    this.stmt('INSERT OR IGNORE INTO run_metrics VALUES (?,?,?,?,NULL)').run(runId, callId, kind, Date.now())
   }
   metricEnd(runId: string, callId: string) {
-    this.db.prepare('UPDATE run_metrics SET ended=? WHERE run_id=? AND call_id=? AND ended IS NULL').run(Date.now(), runId, callId)
+    this.stmt('UPDATE run_metrics SET ended=? WHERE run_id=? AND call_id=? AND ended IS NULL').run(Date.now(), runId, callId)
   }
   runCosts(runId: string) {
     const run = this.run(runId), end = run.endedAt ? Date.parse(run.endedAt) : Date.now(), start = Date.parse(run.startedAt)

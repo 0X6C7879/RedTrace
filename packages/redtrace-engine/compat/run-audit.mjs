@@ -18,15 +18,14 @@ export function recordRunEvent(store, run, task, event) {
   store.transaction(() => {
     if (starting) store.toolStarted(run.id, String(starting), data, false)
     if (ending) store.toolEnded(run.id, String(ending), data)
+    const events = projected ?? eventProjection(task, event)
     if (usage) {
       accumulateUsage(task, event)
       const current = store.run(run.id)
       Object.assign(current, task.usage)
-      store.saveRun(current)
-    }
-    const events = projected ?? eventProjection(task, event)
-    if (events.length) {
-      const metadata = JSON.parse(store.db.prepare('SELECT data FROM audit_runs WHERE id=?').get(run.id).data)
+      store.saveRun(current, events)
+    } else if (events.length) {
+      const metadata = JSON.parse(store.stmt('SELECT data FROM audit_runs WHERE id=?').get(run.id).data)
       store.audit(metadata, events)
     }
   })

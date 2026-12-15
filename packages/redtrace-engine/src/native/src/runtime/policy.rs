@@ -38,6 +38,7 @@ impl NativePlanGuard {
             "read_graph"
                 | "read_graph_delta"
                 | "evidence_read"
+                | "project_evidence_read"
                 | "sync_step"
                 | "submit_fact"
                 | "submit_finding"

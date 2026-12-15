@@ -72,7 +72,7 @@ export class LegionStore {
 
   budget(at=Date.now(),projectId?:string) {
     const c=this.campaign(projectId), left=c.deadline===undefined?null:Math.max(0,c.deadline-at), total=c.deadline===undefined?null:c.deadline-(c.startedAt??at)
-    return { remainingMs:left,phase:left===null?'open':left===0?'ended':left<=20*60000?'submission':total!==null&&left<=total/4?'endgame':'campaign' }
+    return { remainingMs:left,phase:left===null?'open':left===0?'ended':left<=this.store.tactics().submission*60000?'submission':total!==null&&left<=total/4?'endgame':'campaign' }
   }
   setDeadline(deadline:number,projectId?:string) {
     if(!Number.isFinite(deadline)||deadline<=Date.now())throw new HttpError(422,'Deadline must be a future epoch in milliseconds')
@@ -85,7 +85,7 @@ export class LegionStore {
     return this.store.db.prepare(`SELECT ${fields.map(f=>"data -> '$."+f+"' AS \""+f+'"').join(',')} FROM runs WHERE project_id=? AND (${where})${this.store.graphScope?' AND graph_id=?':''} ORDER BY ${order}`).all(projectId,...params,...(this.store.graphScope?[this.store.graphScope]:[])).map(row=>Object.fromEntries(fields.map(f=>[f,row[f]===null?undefined:JSON.parse(String(row[f]))])) as Pick<Run,K>)
   }
   tactics(projectId:string,at=Date.now(),boardGraphs?:ProjectGraph[]) {
-    const projectGraphs=boardGraphs??this.store.projectGraphs(projectId),projectSteps=this.nodeFields(projectId,'step',['id','graphId','status','factIds','taskKey','goalId'])
+    const projectGraphs=boardGraphs??this.store.projectGraphs(projectId),limit=this.store.tactics(),projectSteps=this.nodeFields(projectId,'step',['id','graphId','status','factIds','taskKey','goalId'])
     const tasks=new Set([...projectGraphs.filter(g=>g.taskKey).map(g=>g.taskKey!),...projectSteps.map(s=>s.taskKey??s.goalId)])
     if(this.store.project(projectId).mode==='standard') return []
     const senior='general'
@@ -113,7 +113,7 @@ export class LegionStore {
       const running=taskRuns.filter(r=>r.status==='running'),stalledMinutes=running.length?executionTime(timedRuns,at,Date.parse(lastEvidenceAt??'1970-01-01'))/60000:0
       const live=steps.filter(s=>['pending','running','paused'].includes(s.status)),general=graph?.planner,hasGeneral=!!general&&['pending','running','paused'].includes(general.status)
       const generalRuns=plannerRuns.get(graph?.id)??[],generalMinutes=executionTime(generalRuns.flatMap(r=>intervals.get(r.id)??[{...r,endedAt:r.endedAt?confirmedEnd(r,r.endedAt):r.endedAt}]),at)/60000
-      const recommendation=task?.recommendation??(!running.length?'dispatch':hasGeneral&&stalledMinutes>=30&&(generalMinutes>=25||stalledMinutes>=45)?'park':hasGeneral?'working':stalledMinutes>=20?'general':stalledMinutes>=10?'second-angle':stalledMinutes>=5?'tactical':'working')
+      const recommendation=task?.recommendation??(!running.length?'dispatch':hasGeneral&&stalledMinutes>=limit.park&&(generalMinutes>=limit.park-5||stalledMinutes>=limit.park+15)?'park':hasGeneral?'working':stalledMinutes>=limit.general?'general':stalledMinutes>=limit.secondAngle?'second-angle':stalledMinutes>=limit.tactical?'tactical':'working')
       return{taskKey,elapsedMs,stalledMinutes,lastEvidenceAt,classification,recommendation:recommendation==='general'?senior:recommendation,stepIds:steps.map(s=>s.id),facts:steps.flatMap(s=>s.factIds),generals:Number(hasGeneral)}
     })
   }
@@ -144,7 +144,7 @@ export class LegionStore {
       projects: projects.map(p => { const graphs=snapshot?.graphs??store.projectGraphs(p.id);return { id:p.id,title:p.title,mode:p.mode,objective:p.objective,status:p.status,revision:p.revision,campaign:this.campaign(p.id),graphs,
         decisions:store.db.prepare("SELECT e.id,e.type,e.node_id,e.graph_id,e.created_at,json_extract(n.data,'$.description') AS description FROM events e LEFT JOIN nodes n ON n.project_id=e.project_id AND n.id=e.node_id WHERE e.project_id=? AND (e.type LIKE 'legion.%' OR e.type IN ('step.added','step.parked','step.reactivated','step.handoff_requested','step.handoff_ready','goal.updated','execute.started')) ORDER BY e.id DESC LIMIT 20").all(p.id).map(e=>({id:Number(e.id),type:String(e.type),nodeId:e.node_id,graphId:e.graph_id,createdAt:String(e.created_at),description:e.description})),
         runs:this.runFields(p.id,['id','graphId','stepId','status','worker','provider','model','contextPressure','inputTokens','outputTokens','cacheReadTokens','cacheWriteTokens','pendingTools'],"status IN ('running','paused','unknown')",[],"CASE status WHEN 'running' THEN 0 WHEN 'paused' THEN 1 ELSE 2 END,rowid").map(r=>({id:r.id,graphId:r.graphId,stepId:r.stepId,status:r.status,worker:r.worker,provider:r.provider,model:r.model,contextPressure:r.contextPressure,inputTokens:r.inputTokens,outputTokens:r.outputTokens,cacheReadTokens:r.cacheReadTokens,cacheWriteTokens:r.cacheWriteTokens,pendingTools:r.pendingTools.length})),
-        tactics:snapshot?[]:this.tactics(p.id,undefined,graphs),instances:p.benchmarkHosts??{},platform:benchmarkPlatformView(store,p.id),scopeId:'origin',
+        tactics:this.tactics(p.id,undefined,graphs),instances:p.benchmarkHosts??{},platform:benchmarkPlatformView(store,p.id),scopeId:'origin',
         goals:(snapshot?.goals??this.nodeFields(p.id,'goal',['id','graphId','description','status','version','evidenceIds'])).map(g=>({id:g.id,graphId:g.graphId,description:g.description,status:g.status,version:g.version,evidenceIds:g.evidenceIds})),
         steps:(snapshot?.steps??this.nodeFields(p.id,'step',['id','graphId','description','taskKey','role','specialist','status','parentStepId','parkReason','resumeCondition','handoffPending','predecessorRunId','goalId','factIds','bootstrap'])).map(s=>({id:s.id,graphId:s.graphId,description:s.description,taskKey:s.taskKey,role:s.role,specialist:s.specialist,status:s.status,parentStepId:s.parentStepId,parkReason:s.parkReason,resumeCondition:s.resumeCondition,handoffPending:s.handoffPending,predecessorRunId:s.predecessorRunId,goalId:s.goalId,factIds:s.factIds,initialMission:s.bootstrap})) } })
     }
@@ -178,7 +178,7 @@ export class LegionStore {
     }))return false
     this.store.transaction(()=>{
       this.checkpointState(projectId,'all-tasks-completed')
-      const p=this.store.project(projectId);p.status='completed';this.store.db.prepare('UPDATE projects SET data=? WHERE id=?').run(JSON.stringify(p),projectId)
+      const p=this.store.project(projectId);this.store.transition(p,'completed');this.store.db.prepare('UPDATE projects SET data=? WHERE id=?').run(JSON.stringify(p),projectId)
       const c=this.campaign(projectId);c.status='stopped';c.endgame='all tasks completed';delete c.nextInspectionAt;this.saveCampaign(c)
       this.store.event(projectId,'project.completed',null,{reason:'all Benchmark tasks completed'})
     })
@@ -235,13 +235,15 @@ export class LegionStore {
       ...runs.map(r=>`run=${r.id} step=${r.stepId} ${r.status}; pendingTools=${r.pendingTools.length}`),
     ].slice(0,100)}
     const goals=this.nodeFields(id,'goal',['id','status']),platform=benchmarkPlatformView(this.store,id),readiness=this.parkReadiness(id,platform)
+    const timing=new Map(runs.some(r=>r.status==='running')?this.tactics(id).map(t=>[t.taskKey,t]):[])
     const tasks=graphs.map(g=>{
       const own=steps.filter(s=>s.graphId===g.id),live=runs.filter(r=>r.graphId===g.id),goal=goals.find(x=>x.id===g.goalId),progress=platform[g.taskKey!],wake=readiness.get(g.taskKey!)!
       const status=progress?.is_completed===true?'platform-completed':goal?.status==='achieved'?'goal-achieved':goal?.status==='cancelled'?'exhausted':g.planner?.status==='parked'||own.some(s=>s.status==='parked')?'parked':live.length?'active':'pending'
       const reason=wake.parkReady||status==='parked'?wake.reason:live.some(r=>r.status==='unknown'||r.pendingTools.length)?'waiting:execution-settlement':status==='pending'?'waiting:dispatch':'waiting:none'
-      return {g,status,wake,progress,reason,priority:wake.parkReady?0:live.some(r=>r.status==='unknown'||r.pendingTools.length)?1:live.length?2:3}
+      const tm=status==='active'&&live.some(r=>r.status==='running')?timing.get(g.taskKey!):undefined,time=tm?` · run:${Math.round(tm.elapsedMs/60000)}m stall:${Math.floor(tm.stalledMinutes)}m${tm.recommendation==='working'?'':' rec:'+tm.recommendation}`:''
+      return {g,status,wake,progress,reason,time,priority:wake.parkReady?0:live.some(r=>r.status==='unknown'||r.pendingTools.length)?1:live.length?2:3}
     }).sort((a,b)=>a.priority-b.priority||(a.g.taskKey??a.g.id).localeCompare(b.g.taskKey??b.g.id))
-    const lines=tasks.slice(0,100).map(t=>`${t.g.taskKey} ${t.status} · ${t.progress?.correct_flag_count??'?'}/${t.progress?.flag_count??'?'} · wake:${t.wake.parkReady?'yes':'no'} · ${t.reason}`)
+    const lines=tasks.slice(0,100).map(t=>`${t.g.taskKey} ${t.status} · ${t.progress?.correct_flag_count??'?'}/${t.progress?.flag_count??'?'} · wake:${t.wake.parkReady?'yes':'no'} · ${t.reason}${t.time}`)
     return{projectId:id,sessionId:campaign.sessionId,cursors:campaign.cursors,budget,lines,
       ...(detail?{
         platformRecords:this.store.db.prepare('SELECT task_key,data FROM legion_tasks WHERE project_id=?'+(taskKey?' AND task_key=?':'')).all(id,...(taskKey?[taskKey]:[])).map(r=>({taskKey:String(r.task_key),...JSON.parse(String(r.data))})),

@@ -20,6 +20,7 @@ const descriptions:Record<string,string>={
  c2_payload:'oneliner 命令；build Go beacon；external adapter Payload。仅用分配且授权的 listener/目标。',
  fgs_query:'overview 分页摘要/单节点（detail=doc 展开证据）；changes 增量元数据，读取≠确认处理。',
  fgs_publish:'fact 增量确证，含实测否定；finding 本目标已验证且有 Fact ID 支撑的漏洞。API/工具故障不是攻击 Fact。',
+ evidence_query:'run 读 Run 大结果(ev-*)；project/legion 分页读 Project hash 校验证据(artifact-*)。',
  legion_inspect:'仅用所列调度/FGS action；Run 先摘要/搜索/分页，按需原文。读取不确认处理。',
  legion_task:'spawn 派任务；adjust 调整/取消；reassign 结清后换模型；park/reactivate 停止/结清后恢复。',
  legion_plan:'step/steps 单个/原子批量排队；update_step 修订/取消；goal/update_goal 阶段；accept 凭证验收；done 存 STATE/确认已处理事件；stop 止损；report 按需交付；hint 未验证输入。Max Step 仅限 claim 的执行。',
@@ -33,7 +34,7 @@ const descriptions:Record<string,string>={
  remote_files:'经已建立授权通道操作远程文件；源/目的范围及风险检查不变。',
  pivot_manage:'socks 创建；validate 验路径；paths 列表；close 停止。复用授权会话，能力检查不变。'
 }
-type Tool = {name:string;description:string;parameters:any;execute:(...args:any[])=>any}
+type Tool = {name:string;description:string;parameters:any;timeoutMs?:number;isConcurrencySafe?:(args:any)=>boolean;execute:(...args:any[])=>any}
 /** Validate only the selected action; unrelated union branches are not repair instructions. */
 export function actionParameters(parameters: any, input: any): any {
   const branch = parameters.anyOf?.find((schema: any) => schema.properties?.action?.const === input?.action || schema.properties?.action?.enum?.includes(input?.action))
@@ -62,17 +63,27 @@ export function domainTools<T extends Tool>(tools:T[], allowed:(name:string)=>bo
     for(const {action,tool} of members){const fields=Object.fromEntries(Object.entries(tool.parameters.properties??{}).map(([k,v])=>[k,conflicts.has(k)?v:{}])),required=(tool.parameters.required??[]).filter((key:string)=>!common.includes(key)),key=JSON.stringify([fields,required]);const branch=branches.get(key);if(branch)branch.actions.push(action);else branches.set(key,{actions:[action],properties:fields,required})}
     const anyOf=[...branches.values()].map(branch=>({type:'object',additionalProperties:false,properties:{action:branch.actions.length===1?{const:branch.actions[0]}:{enum:branch.actions},...branch.properties},...(branch.required.length?{required:branch.required}:{})}))
     const parameters={type:'object',properties,required:['action',...common],additionalProperties:false,...(branches.size>1||conflicts.size?{anyOf}:{})}
-    result.push({...members[0].tool,name,label:name,parameters,
+    const timeouts=members.map(m=>m.tool.timeoutMs).filter((ms):ms is number=>typeof ms==='number')
+    const timeoutMs=timeouts.length?Math.max(...timeouts):undefined
+    result.push({...members[0].tool,name,label:name,parameters,...(timeoutMs!==undefined?{timeoutMs}:{}),
       // List only branch-specific fields; fields hoisted into the common
       // top-level required are already enforced by the schema, so restating
       // them (e.g. step(description)) is redundant prompt text.
-      description: (descriptions[name] ?? '') + members.map(({action,tool}) => {
+      description: (descriptions[name] ?? '') + (members.length > 1 ? members.map(({action,tool}) => {
         const required = new Set(tool.parameters.required ?? [])
         const fields = Object.keys(tool.parameters.properties ?? {}).filter(key => !common.includes(key)).map(key => key + (required.has(key) ? '' : '?')).join(',')
         return fields ? '\n' + action + '(' + fields + ')' : ''
-      }).join(''),
+      }).join('') : ''),
+      isConcurrencySafe(input: unknown) {
+        if (!input || typeof input !== 'object' || Array.isArray(input)) return false
+        const { action, ...values } = input as Record<string, unknown>
+        const member = members.find(m => m.action === action)
+        return Boolean(member && allowed(member.tool.name) && member.tool.isConcurrencySafe?.(values))
+      },
       execute(...args:any[]){
-        const input=typeof args[0]==='string'?args[1]:args[0],{action,...values}=input
+        const input=typeof args[0]==='string'?args[1]:args[0]
+        if(!input||typeof input!=='object'||Array.isArray(input))throw new Error('Invalid tool arguments for '+name+'; required: action; allowed: '+Object.keys(properties).join(','))
+        const {action,...values}=input
         const member=members.find(m=>m.action===action)
         if(!member||!allowed(member.tool.name))throw new Error('Tool action is disabled or unavailable: '+name+'.'+action)
         if(Object.keys(values).some(k=>!Object.hasOwn(member.tool.parameters.properties??{},k))||(member.tool.parameters.required??[]).some((k:string)=>values[k]===undefined))throw new Error('Invalid arguments for '+name+'.'+action+'; required: '+(member.tool.parameters.required??[]).join(',')+'; allowed: '+Object.keys(member.tool.parameters.properties??{}).join(','))

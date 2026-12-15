@@ -176,3 +176,97 @@ test('delivery and scheduler share one deliverable-event filter: audit bookkeepi
   assert.ok(after.events.length>0&&after.cursor>before,'a real deliverable change advances the delivery cursor')
  }finally{store.close()}
 })
+
+test('read-only RedTrace tools declare isConcurrencySafe, domainTools forwards it by action, and verb/chat tools report field-level validation errors',async()=>{
+ const {graphTools}=await import('../src/runner.ts'),{verbTools,resourceTools}=await import('../src/capability-verbs.ts'),{chatTools}=await import('../src/chat.ts'),{Operations}=await import('../src/operations.ts')
+ const store=new Store(':memory:'),ops=new Operations(store,os.tmpdir())
+ try{
+  const p=store.createProject({mode:'benchmark',title:'concurrency',origin:'local',goal:'verify'}).project
+  const g=store.createGraph(p.id,{taskKey:'A',title:'A',origin:'local',goal:'verify'}),scoped=store.forGraph(p.id,g.id)
+  const step=scoped.addStep(p.id,{role:'soldier',taskKey:'A',description:'work',sourceIds:[g.originId]}),run=scoped.claim(p.id,'execute',worker,step.id)
+  const ctx={store,run,worker:{...worker,roles:['soldier' as const]},config,signal:new AbortController().signal},runtime={operations:ops}
+  const all=[...graphTools(ctx,()=>{}),...resourceTools(ctx,runtime),...verbTools(ctx,runtime)]
+  const domains=domainTools(all)
+  const find=(name:string)=>domains.find(t=>t.name===name)!
+  assert.equal(find('fgs_query').isConcurrencySafe?.({action:'overview'}),true)
+  assert.equal(find('fgs_query').isConcurrencySafe?.({action:'changes'}),true)
+  assert.equal(find('fgs_publish').isConcurrencySafe?.({action:'fact',title:'t',description:'d',evidence:[{description:'e'}]}),false)
+  assert.equal(find('knowledge_query').isConcurrencySafe?.({action:'search',query:'nginx'}),true)
+  assert.equal(find('resource_manage').isConcurrencySafe?.({action:'list'}),true)
+  assert.equal(find('resource_manage').isConcurrencySafe?.({action:'get',resource_id:'r1'}),true)
+  assert.equal(find('resource_manage').isConcurrencySafe?.({action:'register',kind:'file',name:'n'}),false)
+  assert.equal(find('pivot_manage').isConcurrencySafe?.({action:'paths',target:'10.0.0.1'}),true)
+  assert.equal(find('pivot_manage').isConcurrencySafe?.({action:'close',via:'p1'}),false)
+  assert.equal(find('legion_messages').isConcurrencySafe?.({action:'read'}),false)
+  assert.equal(find('legion_state').isConcurrencySafe?.({}),true)
+  assert.equal(find('legion_state').isConcurrencySafe?.({summary:'save state'}),false)
+  assert.equal(find('evidence_query').isConcurrencySafe?.({action:'run',id:'ev-'+'0'.repeat(64)}),true)
+  assert.equal(find('evidence_query').isConcurrencySafe?.({action:'project',artifact_id:'artifact-'+'0'.repeat(64)}),true)
+  assert.equal(find('read_execution').isConcurrencySafe?.({}),true)
+  const chats=chatTools(store)
+  assert.equal(chats.find(t=>t.name==='projects')!.isConcurrencySafe?.({}),true)
+  assert.equal(chats.find(t=>t.name==='project_query')!.isConcurrencySafe?.({projectId:p.id,kind:'graphs'}),true)
+  assert.equal(chats.find(t=>t.name==='project_hint')!.isConcurrencySafe,undefined)
+  assert.equal(chats.find(t=>t.name==='commander_message')!.isConcurrencySafe,undefined)
+  // Field-level validation errors on verb/resource and chat tools.
+  await assert.rejects(resourceTools(ctx,runtime).find(t=>t.name==='resource_get')!.execute('c',{resource_id:''}),error=>{assert.match(String(error),/resource_get.*required: resource_id.*allowed: resource_id.*"path":"\/resource_id"/);return true})
+  await assert.rejects(chats.find(t=>t.name==='project_query')!.execute('c',{projectId:p.id,kind:'invalid' as any}),error=>{assert.match(String(error),/project_query.*required: projectId,kind.*allowed:.*"path":"\/kind"/);return true})
+ }finally{store.close()}
+})
+
+test('evidence_query aggregates run/project/legion reads, PlanGuard allows project reads, single-action domains omit tail signature, and livePlan localizes graph revision',async()=>{
+ const {graphTools,livePlan}=await import('../src/runner.ts'),{legionTools}=await import('../src/legion-tools.ts'),{ProjectEvidence}=await import('../src/project-evidence.ts'),{createPlanGuard}=await import('../src/plan-guard.ts')
+ const {createHash}=await import('node:crypto'),{mkdirSync,writeFileSync}=await import('node:fs')
+ const root=mkdtempSync(path.join(os.tmpdir(),'redtrace-batch2-opt-')),store=new Store(path.join(root,'engine.db'))
+ try{
+  const p=store.createProject({mode:'benchmark',title:'batch2',origin:'local',goal:'verify'}).project
+  const gA=store.createGraph(p.id,{taskKey:'A',title:'A',origin:'local',goal:'verify'}),gB=store.createGraph(p.id,{taskKey:'B',title:'B',origin:'local',goal:'verify'})
+  const scopedA=store.forGraph(p.id,gA.id),scopedB=store.forGraph(p.id,gB.id)
+  const stepA1=scopedA.addStep(p.id,{role:'soldier',taskKey:'A',description:'step A1',sourceIds:[gA.originId]})
+  const stepA2=scopedA.addStep(p.id,{role:'soldier',taskKey:'A',description:'step A2',sourceIds:[gA.originId]})
+  const runA=scopedA.claim(p.id,'execute',worker,stepA1.id)
+  const ws=path.join(root,p.id);mkdirSync(path.join(ws,'.redtrace-output','evidence',runA.id),{recursive:true})
+  const evBytes=Buffer.from('run-evidence-payload\nline-2\n'),evId='ev-'+createHash('sha256').update(evBytes).digest('hex')
+  writeFileSync(path.join(ws,'.redtrace-output','evidence',runA.id,`${evId}.json`),evBytes)
+  const artifact=new ProjectEvidence(scopedA,root).publish(p.id,Buffer.from('project-evidence-payload'),{description:'proof',runId:runA.id})
+
+  const tools=domainTools(graphTools({store:scopedA,run:runA,worker:{...worker,roles:['soldier']},config:{...config,workspaceRoot:root},signal:new AbortController().signal},()=>{}))
+  const eq=tools.find(t=>t.name==='evidence_query')!
+  assert.ok(eq,'evidence_query domain exposed')
+  assert.equal(tools.some(t=>['evidence_read','project_evidence_read'].includes(t.name)),false)
+  assert.deepEqual((eq.parameters as any).properties.action.enum,['run','project'])
+  assert.match(eq.description,/\nrun\(/)
+  assert.match(eq.description,/\nproject\(/)
+
+  const runRead=await eq.execute('ev1',{action:'run',id:evId}) as any
+  assert.match(runRead.content[0].text,/run-evidence-payload/)
+  const projRead=await eq.execute('ev2',{action:'project',artifact_id:artifact.id}) as any
+  assert.equal(projRead.details.content,'project-evidence-payload')
+
+  // Single-action domain (Standard Commander evidence_query=legion only) omits redundant tail signature.
+  const std=store.createProject({mode:'standard',title:'std',origin:'local',goal:'verify'}).project
+  new LegionStore(store,std.id).claimCommand()
+  const cmdDomains=domainTools(legionTools(store,'commander',std.id,null,()=>{},{...config,workspaceRoot:root}))
+  const cmdEq=cmdDomains.find(t=>t.name==='evidence_query')!
+  assert.deepEqual((cmdEq.parameters as any).properties.action.enum,['legion'])
+  assert.doesNotMatch(cmdEq.description,/\nlegion\(/)
+
+  // PlanGuard allows evidence_query(action=project) after planVersion advances, while blocking mutating tools.
+  const guard=createPlanGuard(scopedA,runA.id)
+  const curStep=scopedA.node<Step>(p.id,stepA1.id,'step')
+  scopedA.updateStep(p.id,stepA1.id,{description:'amended step A1',expectedVersion:curStep.version,mode:'amend'})
+  assert.equal(guard.check({name:'evidence_query',rootCallId:'r1',arguments:{action:'project',artifact_id:artifact.id}}),undefined)
+  assert.equal(guard.check({name:'evidence_query',rootCallId:'r1',arguments:{action:'run',id:evId}}),undefined)
+  assert.match(guard.check({name:'bash',rootCallId:'r1'})!,/Plan changed/)
+
+  // livePlan: sibling status transitions & foreign-graph mutations do not churn the snapshot.
+  const snap1=livePlan(store,runA.id)
+  const parsed1=JSON.parse(snap1.split('：')[1]!)
+  assert.deepEqual(parsed1.parallelSteps,[{id:stepA2.id,scope:'step A2'}])
+  assert.equal('status' in parsed1.parallelSteps[0],false)
+  scopedB.addFact(p.id,'unrelated graph B fact')
+  assert.equal(livePlan(store,runA.id),snap1,'foreign graph event keeps cache hit')
+  scopedA.claim(p.id,'execute',worker,stepA2.id) // pending -> running
+  assert.equal(livePlan(store,runA.id),snap1,'sibling status transition does not churn livePlan text')
+ }finally{store.close();rmSync(root,{recursive:true,force:true})}
+})
