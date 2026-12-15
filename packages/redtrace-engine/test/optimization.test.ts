@@ -17,8 +17,8 @@ const worker={name:'fixture',backend:'mock' as const,provider:'mock',model:'mock
 const settle=async()=>{for(let i=0;i<30;i++)await new Promise(r=>setImmediate(r))}
 const config={workers:[worker],providers:{},maxSteps:3,maxProjectWorkers:100,maxRunningProjects:10,maxBenchmarkTasks:10,workspaceRoot:os.tmpdir()} as EngineConfig
 
-test('ten Benchmark Graphs each claim three of ten queued Steps; General has identical per-Graph semantics',async()=>{
- for(const mode of ['benchmark','general'] as const){const store=new Store(':memory:'),p=store.createProject({mode,title:mode,origin:'local',goal:'verify'}).project
+test('ten Benchmark Graphs each claim three of ten queued Steps; Standard has identical per-Graph semantics',async()=>{
+ for(const mode of ['benchmark','standard'] as const){const store=new Store(':memory:'),p=store.createProject({mode,title:mode,origin:'local',goal:'verify'}).project
  const graphs=mode==='benchmark'?Array.from({length:10},(_,i)=>store.createGraph(p.id,{taskKey:String(i),title:String(i),origin:'local',goal:'verify'})):store.projectGraphs(p.id)
  for(const graph of graphs)for(let i=0;i<10;i++)store.forGraph(p.id,graph.id).addStep(p.id,{description:'queued '+i,sourceIds:[graph.originId],priority:i,role:mode==='benchmark'?'soldier':'worker',taskKey:graph.taskKey??graph.id})
  const scheduler=new Scheduler(store,config,async({signal})=>new Promise<void>(r=>signal.addEventListener('abort',()=>r(),{once:true})))

@@ -5,6 +5,7 @@ import path from 'node:path'
 import os from 'node:os'
 import vm from 'node:vm'
 import {serveEngine} from '../src/index.ts'
+import {MODE_ROLES} from '../../redtrace-dsh/src/roles.ts'
 const {load,mount}=await import(new URL('../../redtrace-dsh/lib/loader.js',import.meta.url).href)
 const {mountToolSettings}=await import(new URL('../compat/console.mjs',import.meta.url).href)
 
@@ -19,7 +20,8 @@ test('tool settings persist global and Worker bindings, including Commander; res
   const save=async(revision:string,enabled:boolean,workers:string[])=>fetch(api+'/console/tools/fixture/settings',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({expected_revision:revision,enabled,roles:workers})})
   let data=await get();const revision=data.revision
   for(const name of ['unregistered-cli'])assert.equal((await fetch(api+'/console/tools/'+name+'/settings',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({expected_revision:revision,enabled:false,roles:[]})})).status,400)
-  assert.deepEqual(data.roleGroups.benchmark,['commander','general','soldier']);assert.deepEqual(data.tools[0].parameters,schema)
+  assert.deepEqual(data.roleGroups,{benchmark:['commander','general','soldier'],standard:['main','planner','worker']})
+  assert.deepEqual(data.tools[0].parameters,schema)
   assert.equal((await save(revision,false,['commander'])).status,200)
   data=await get();assert.equal(data.tools[0].enabled,false);assert.deepEqual(data.tools[0].roleBindings,['commander'])
   assert.equal((await save(revision,true,['commander'])).status,409)
@@ -107,8 +109,17 @@ test('tool table switches persist on/off while disabled Schemas remain in the li
 
 test('tool filters use actual registry roles and enabled state, not CLI inventory',()=>{
  const ctx=vm.createContext({window:{}});vm.runInContext(readFileSync(path.resolve(import.meta.dirname,'../../../static/console.js'),'utf8'),ctx)
- const page=ctx.window.toolsPage();page.data={roleGroups:{benchmark:['commander','general','soldier'],general:['general','soldier']},tools:[{name:'submit_fact',description:'fact',source:'RedTrace',enabled:true,roles:['soldier']},{name:'legion_board',description:'board',source:'RedTrace',enabled:false,roles:['commander']}],calls:[],stats:{}}
- assert.deepEqual(Array.from(page.roles),['commander','general','soldier'])
+ const page=ctx.window.toolsPage();page.data={roleGroups:MODE_ROLES,tools:[
+  {name:'submit_fact',description:'fact',source:'RedTrace',enabled:true,roles:['soldier']},
+  {name:'legion_board',description:'board',source:'RedTrace',enabled:false,roles:['commander']},
+  {name:'checklist',description:'checklist',source:'RedTrace',enabled:true,roles:['general','planner'],schemas:[
+   {roles:['general'],description:'task checklist'}, {roles:['planner'],description:'project checklist'},
+  ]},
+ ],calls:[],stats:{}}
+ assert.deepEqual(Array.from(page.roles),['commander','general','soldier','main','planner','worker'])
+ page.mode='standard';assert.deepEqual(Array.from(page.filtered,(t:any)=>t.name),['checklist'])
+ page.role='planner';assert.deepEqual(Array.from(page.filtered,(t:any)=>t.description),['project checklist'])
+ page.mode='benchmark';page.role='general';assert.deepEqual(Array.from(page.filtered,(t:any)=>t.description),['task checklist'])
  page.role='soldier';assert.deepEqual(Array.from(page.filtered,(t:any)=>t.name),['submit_fact'])
  page.role='';page.status='disabled';assert.deepEqual(Array.from(page.filtered,(t:any)=>t.name),['legion_board'])
  page.source='DSH';assert.equal(page.filtered.length,0)

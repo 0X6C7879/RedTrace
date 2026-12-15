@@ -43,6 +43,16 @@ test('idle tool page lists real role/native Schemas, including disabled tools, w
     assert.equal(find('read').manageable, true)
     assert.deepEqual(find('read').roles, ['soldier'])
     assert.deepEqual(find('read').roleBindings, ['soldier'])
+    const query = find('project_query')
+    assert.deepEqual(query.roleBindings, [])
+    assert.deepEqual(query.contexts, ['assistant'])
+    assert.equal(query.schemas.length, 2)
+    for (const schema of query.schemas) {
+      const hasPlan = schema.parameters.properties.kind.anyOf.some((k: any) => k.const === 'plan')
+      assert.deepEqual(schema.assistants, [hasPlan ? 'global' : 'chief'])
+      assert.deepEqual(schema.roles, [])
+    }
+    assert.deepEqual(find('projects').schemas.map((s: any) => s.assistants), [['chief', 'global']])
     assert(!Object.values(first.roleGroups).flat().includes('scout'))
     for (const tool of first.tools) {
       assert.notEqual(tool.role, 'scout', tool.name)

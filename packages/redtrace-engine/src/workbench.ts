@@ -67,7 +67,7 @@ export function projectWorkbench(store:Store,legion:LegionStore,id:string,summar
     const titles = new Map(graphs.map(g => [g.id, g.title]))
     const goals=store.nodes<Goal>(id,['goal']),steps=store.nodes<Step>(id,['step'])
     const findings=store.nodes<Finding>(id,['finding'])
-    return {project,graphs,workers,...(summary?{workerNextBefore:nextBefore}:{}),usage:tokenUsage(store,id),pendingAgents:steps.filter(s=>s.status==='pending'&&!activeSteps.has(s.id)).map(s=>({stepId:s.id,graphId:s.graphId,role:s.role,specialist:s.specialist,title:s.specialist?.name??s.role??'Soldier',taskTitle:titles.get(s.graphId!),waitingReason:store.stepReady(s)?'等待执行额度':'等待前置证据',mission:s.description})),goals,steps,findings,todos:project.mode==='general'?legion.planningTodos(id).list(graphs[0].id):[],
+    return {project,graphs,workers,...(summary?{workerNextBefore:nextBefore}:{}),usage:tokenUsage(store,id),pendingAgents:steps.filter(s=>s.status==='pending'&&!activeSteps.has(s.id)).map(s=>({stepId:s.id,graphId:s.graphId,role:s.role,specialist:s.specialist,title:s.specialist?.name??s.role??'Soldier',taskTitle:titles.get(s.graphId!),waitingReason:store.stepReady(s)?'等待执行额度':'等待前置证据',mission:s.description})),goals,steps,findings,todos:project.mode==='standard'?legion.planningTodos(id).list(graphs[0].id):[],
       conversations:project.mode==='benchmark'?graphs.filter(g=>g.type==='benchmark_task').map(g=>({id:g.id,title:g.title,graphId:g.id,running:activeGraphs.has(g.id),updatedAt:g.updatedAt})):workers.map(w=>({id:w.id,title:w.label,runId:w.id,graphId:w.graphId,running:w.status==='running',updatedAt:w.endedAt??w.startedAt}))}
 }
 export function workbenchRoutes(router:Router,store:Store,legion:LegionStore) {
@@ -77,7 +77,7 @@ export function workbenchRoutes(router:Router,store:Store,legion:LegionStore) {
     return readWorkerInstances(graph?store.forGraph(id,graph):store,id,{before:queryNumber(c.url,'before',Number.MAX_SAFE_INTEGER),limit:queryNumber(c.url,'limit',100,1,500)})
   })
   router.add('GET','/v2/projects/:project/conversation',c=>{
-    const id=c.params.project,general=store.project(id).mode==='general'
+    const id=c.params.project,standard=store.project(id).mode==='standard'
     const graph=c.url.searchParams.get('graphId'),runId=c.url.searchParams.get('runId'),activity=c.url.searchParams.get('activity')
     if(activity!==null&&!['plan','execute'].includes(activity))throw new HttpError(422,'Invalid conversation activity')
     if(graph)store.projectGraph(id,graph)
@@ -89,12 +89,12 @@ export function workbenchRoutes(router:Router,store:Store,legion:LegionStore) {
     const filter=runFilter?' AND run_id IN (SELECT id FROM runs WHERE project_id=?'+runFilter+')':''
     const params=[id,...(runFilter?runParams:[]),cursor,limit]
     const rows=store.db.prepare('SELECT id,data FROM audit_events WHERE project_id=?'+filter+' AND id'+(before?'<':'>')+'? ORDER BY id '+(before?'DESC':'ASC')+' LIMIT ?').all(...params)
-    const events=rows.flatMap(row=>{const event={...JSON.parse(String(row.data)),id:Number(row.id)},projected=conversationAuditEvents(event);return general&&!projected.length?[event]:projected}).filter(e=>general||!['assistant.delta','thinking.delta'].includes(String(e.kind)))
+    const events=rows.flatMap(row=>{const event={...JSON.parse(String(row.data)),id:Number(row.id)},projected=conversationAuditEvents(event);return standard&&!projected.length?[event]:projected}).filter(e=>standard||!['assistant.delta','thinking.delta'].includes(String(e.kind)))
     const ids=new Set(store.db.prepare("SELECT id FROM runs WHERE project_id=? AND (step_id IS NOT NULL OR activity='plan')"+runFilter).all(...runParams).map(row=>String(row.id)))
-    let messages=(general?store.db.prepare("SELECT data FROM legion_messages WHERE project_id=? AND (json_extract(data,'$.sender') IN (SELECT value FROM json_each(?)) OR json_extract(data,'$.receiver') IN (SELECT value FROM json_each(?))) ORDER BY created_at").all(id,JSON.stringify([...ids]),JSON.stringify([...ids])):store.db.prepare('SELECT data FROM legion_messages WHERE project_id=? ORDER BY created_at DESC LIMIT 500').all(id)).map(r=>JSON.parse(String(r.data))).filter(m=>ids.has(m.sender)||ids.has(m.receiver))
-    if(general&&messages.length){
+    let messages=(standard?store.db.prepare("SELECT data FROM legion_messages WHERE project_id=? AND (json_extract(data,'$.sender') IN (SELECT value FROM json_each(?)) OR json_extract(data,'$.receiver') IN (SELECT value FROM json_each(?))) ORDER BY created_at").all(id,JSON.stringify([...ids]),JSON.stringify([...ids])):store.db.prepare('SELECT data FROM legion_messages WHERE project_id=? ORDER BY created_at DESC LIMIT 500').all(id)).map(r=>JSON.parse(String(r.data))).filter(m=>ids.has(m.sender)||ids.has(m.receiver))
+    if(standard&&messages.length){
       const senders=new Map<string,{senderRole:Step['role']|GraphPlanner['role']|'main';senderLabel:string}>(readWorkerIndex(store,id).map(w=>[w.id,{senderRole:w.step.role,senderLabel:w.label}]))
-      senders.set('commander',{senderRole:'main',senderLabel:'参谋长'})
+      senders.set('commander',{senderRole:'main',senderLabel:'Main'})
       messages=messages.map(message=>({...message,...senders.get(message.sender)!}))
     }
     const view=graph?store.forGraph(id,graph):store

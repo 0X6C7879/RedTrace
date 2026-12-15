@@ -2,8 +2,15 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Check } from 'typebox/value'
 import type { Static, TSchema } from 'typebox'
 import { HttpError } from './types.ts'
+import type { ProjectMode } from '../../redtrace-dsh/src/roles.ts'
 
 export interface RequestContext { req: IncomingMessage; res: ServerResponse; url: URL; params: Record<string, string>; signal: AbortSignal }
+/** Only mode inputs from older clients use this alias. The role `general` remains unchanged. */
+export function projectMode(value: string): ProjectMode {
+  if (value === 'general') return 'standard'
+  if (value === 'standard' || value === 'benchmark') return value
+  throw new HttpError(422, 'Invalid Project mode')
+}
 type Route = { method: string; pattern: RegExp; keys: string[]; handle: (context: RequestContext) => unknown | Promise<unknown> }
 export function send(res: ServerResponse, value: unknown, status = 200) {
   if (res.writableEnded || res.destroyed) return

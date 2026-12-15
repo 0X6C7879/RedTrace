@@ -4,7 +4,7 @@ import { projectTopology } from '../src/topology.ts'
 import type { Fact, Graph, Observation, Project } from '../src/types.ts'
 
 const project = (): Project => ({
-  id: 'p', title: 't', mode: 'general', objective: 'o', status: 'active', bootstrap: false, createdAt: '2026-01-01',
+  id: 'p', title: 't', mode: 'standard', objective: 'o', status: 'active', bootstrap: false, createdAt: '2026-01-01',
   revision: 0, planningRevision: 0, decidedRevision: 0, retryAfter: 0, factSeq: 0, endedSeq: 0,
   acknowledgedFactSeq: 0, acknowledgedEndedSeq: 0, initialPlanningPending: false, planningRetryPending: false,
 })

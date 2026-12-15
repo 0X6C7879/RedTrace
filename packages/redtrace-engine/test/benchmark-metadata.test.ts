@@ -107,10 +107,10 @@ test('TPCTF completed observations retain task identity and do not repeat unchan
   assert.deepEqual(completions[0].payload, { projectId: p.id, graphId: graph.id, taskKey: 'task', accepted: true, observedAt: (completions[0].payload as any).observedAt })
   assert.equal(completions[0].graphId, graph.id)
   assert(Date.parse(observedAt) >= Date.parse(String((completions[0].payload as any).observedAt)))
-  const general = store.createProject({ mode: 'general', title: 'General', origin: 'TPCTF fixture', goal: 'Verify' }).project
-  await discoverBenchmarkTasks(store, config, general.id)
-  recordBenchmarkSubmission(store, general.id, 'submission', { correct: true, total_flag_count: 1, correct_flag_count: 1 })
-  assert.equal(store.events(general.id).filter(event => event.type === 'task.completed').length, 0, 'platform metadata in General mode does not manufacture Benchmark task events')
+  const standard = store.createProject({ mode: 'standard', title: 'Standard', origin: 'TPCTF fixture', goal: 'Verify' }).project
+  await discoverBenchmarkTasks(store, config, standard.id)
+  recordBenchmarkSubmission(store, standard.id, 'submission', { correct: true, total_flag_count: 1, correct_flag_count: 1 })
+  assert.equal(store.events(standard.id).filter(event => event.type === 'task.completed').length, 0, 'platform metadata in Standard mode does not manufacture Benchmark task events')
 })
 
 test('confirmed platform start observes each Benchmark task once before its first Run', async t => {

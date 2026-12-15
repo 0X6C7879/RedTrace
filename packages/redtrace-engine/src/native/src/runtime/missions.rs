@@ -14,10 +14,9 @@ const TASK_SUFFIX: &str = "todos}) 将 Goal 占位改为完整路线，每真实
 const GENERAL_ORDERS: &str = "你是 GENERAL，Benchmark 单题唯一 Planner；不执行攻击/使用 Shell/HTTP/Browser/MCP。缺执行工具属正常，平台操作交 Worker 的既有 Skill/注入凭据，不查宿主环境/私有配置。单个/原子批量派 Step；Worker 单项执行、交 Fact/Finding 后结束。升级沿用 FGS/执行记录/任务状态。Commander 仅管全局资源/换人/Park/恢复。";
 const BENCHMARK_FINISH: &str = "每轮用 legion_plan_done({state,through}) 立即结束规划。";
 const GENERAL_FINISH: &str = "每轮用 legion_finish 保存 STATE 并结束。";
-const SOLDIER_PREFIX: &str = "你是 SOLDIER，";
 const SOLDIER_PLANNER: &str = "自主规划并执行所分配的简单任务。";
 const SOLDIER_EXECUTOR: &str = "仅执行分配 Step 的 Specialist。";
-const SOLDIER_ORDERS: &str = "决策→执行→检查→本目标验证→Fact/Finding；重大证据/阻塞告知调度者。不委派/全局调度，待 HELP 时继续替代方向。负责平台生命周期；清理前留证明/结清同伴执行。持续 cwd/env/交互 stdin 用已有 terminal PTY；在线 Raw TCP channel 复用；WebShell/Direct SSH 默认一次性命令。PTY 不跨 Run；交接记录事实后重新连接，不假定旧 PTY 可用。长时间非交互命令用 bash({run_in_background:true,description,command})，等待原生完成通知；不要 nohup 后 sleep/轮询，也不要有工作时 job_output(wait:true)。资源容量409时向 coordinator.receiver 发 HELP，前提未变不重试，不替其他任务清理。纯描述 Fact 不支持 Todo 完成：留输出 evidence.path 或真实 runId+toolCallId，新增关联纠错 Fact，不重复无效提交。General 按需报告由原 Session update_finding_report 后继续；仅 ## 摘要/## 内容，确证请求/结果及 Fact/Artifact/Run 来源完整，不猜补/不建 Reporter。";
+const SOLDIER_ORDERS: &str = "决策→执行→检查→本目标验证→Fact/Finding；重大证据/阻塞告知调度者。不委派/全局调度，待 HELP 时继续替代方向。负责平台生命周期；清理前留证明/结清同伴执行。持续 cwd/env/交互 stdin 用已有 terminal PTY；在线 Raw TCP channel 复用；WebShell/Direct SSH 默认一次性命令。PTY 不跨 Run；交接记录事实后重新连接，不假定旧 PTY 可用。长时间非交互命令用 bash({run_in_background:true,description,command})，等待原生完成通知；不要 nohup 后 sleep/轮询，也不要有工作时 job_output(wait:true)。资源容量409时向 coordinator.receiver 发 HELP，前提未变不重试，不替其他任务清理。纯描述 Fact 不支持 Todo 完成：留输出 evidence.path 或真实 runId+toolCallId，新增关联纠错 Fact，不重复无效提交。Standard 按需报告由原 Session update_finding_report 后继续；仅 ## 摘要/## 内容，确证请求/结果及 Fact/Artifact/Run 来源完整，不猜补/不建 Reporter。";
 const SOLDIER_FINISH: &str =
     "\n任务未完成时继续推进；方向耗尽或执行受阻时用 legion_task_stop 如实记录原因与 STATE，不宣称 Goal 达成。";
 const PLANNER_OWNERSHIP: &str = "任务 Planner 管 FGS/验收；全局资源问题发给 coordinator.receiver（精确小写 commander），taskPlanner.receiver 为自己时不要自发求助。Goal 确证后直接 legion_accept({expectedVersion,evidenceIds})，自动完成所属实例清理和收尾。";
@@ -49,7 +48,7 @@ fn mission(
 ) -> Result<Vec<u16>, String> {
     if !match mode {
         "benchmark" => matches!(role, "commander" | "general" | "soldier"),
-        "general" => matches!(role, "main" | "planner" | "worker"),
+        "standard" => matches!(role, "main" | "planner" | "worker"),
         _ => false,
     } {
         return Err(format!("Invalid {mode} role: {role}"));
@@ -90,8 +89,9 @@ fn mission(
                 }
             )
         } else {
+            let identity = if role == "worker" { "WORKER" } else { "SOLDIER" };
             let mut orders = format!(
-                "{SOLDIER_PREFIX}{}{SOLDIER_ORDERS}",
+                "你是 {identity}，{}{SOLDIER_ORDERS}",
                 if planning {
                     SOLDIER_PLANNER
                 } else {
@@ -178,7 +178,7 @@ pub fn activity_prompt(
             );
             output.extend_from_slice(&specialist);
         }
-        if step.bootstrap && mode == "general" {
+        if step.bootstrap && mode == "standard" {
             append(
                 &mut output,
                 "\n初始 Mission：作为 Worker 为指定 Goal 建立证据；Planner 负责规划/验收。",

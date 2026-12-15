@@ -14,10 +14,10 @@ test('native Step creation and atomic conclude survive reopening the database', 
     return { status: response.status, data: response.status === 204 ? null : await response.json() as any }
   }
   try {
-    assert.equal((await request('/projects', 'POST', {mode:'general', title: 'Retired creation', origin: 'Input', goal: 'Verified result' })).status, 405)
+    assert.equal((await request('/projects', 'POST', {mode:'standard', title: 'Retired creation', origin: 'Input', goal: 'Verified result' })).status, 405)
     assert.equal((await request('/v2/projects')).status, 405)
-    assert.equal((await request('/v2/projects', 'POST', {mode:'general', title: '' })).status, 422)
-    const created = await request('/v2/projects', 'POST', {mode:'general', title: 'Test', origin: 'Input', goal: 'Verified result' })
+    assert.equal((await request('/v2/projects', 'POST', {mode:'standard', title: '' })).status, 422)
+    const created = await request('/v2/projects', 'POST', {mode:'standard', title: 'Test', origin: 'Input', goal: 'Verified result' })
     assert.equal(created.status, 201); const id = created.data.project.id, base = `/projects/${id}`
     assert.equal((await request(base)).status, 405)
     assert.equal((await request(`${base}/title`, 'PUT', { title: 'Retired title' })).status, 404)
@@ -61,7 +61,7 @@ test('native Step creation and atomic conclude survive reopening the database', 
     engine.store.runEvent(runs[0].id, 'assistant.message', { content: 'Traceable execution' })
     const logs = (await request(`/v2${base}/runs/${runs[0].id}/events`)).data
     assert.ok(logs.some((event: any) => JSON.stringify(event).includes('Traceable execution')))
-    const other = (await request('/v2/projects', 'POST', { mode:'general', title: 'Other', origin: 'Other scope', goal: 'Other goal' })).data.project.id
+    const other = (await request('/v2/projects', 'POST', { mode:'standard', title: 'Other', origin: 'Other scope', goal: 'Other goal' })).data.project.id
     assert.equal((await request(`/v2/projects/${other}/runs/${runs[0].id}/events`)).status, 404)
     await engine.close(); engine = await serveEngine({ root, port: 0, autoStart: false })
     assert.deepEqual((await request(`/v2${base}/graph`)).data, graph)

@@ -16,12 +16,12 @@ export function reporterTools(context: TaskContext, finish: () => void): AgentTo
         const limit = args.limit ?? 100, before = args.before ?? Number.MAX_SAFE_INTEGER
         let value: unknown
         if (!args.run_id) {
-          const rows = store.db.prepare("SELECT rowid,data FROM audit_runs WHERE project_id=? AND (? IS NULL OR json_extract(data,'$.graph_id')=?) AND (?=0 OR json_extract(data,'$.task_type')NOT IN ('planner','general')) AND rowid<? ORDER BY rowid DESC LIMIT ?").all(run.projectId, run.graphId ?? null, run.graphId ?? null, store.project(run.projectId).mode==='general'?1:0, before, limit)
+          const rows = store.db.prepare("SELECT rowid,data FROM audit_runs WHERE project_id=? AND (? IS NULL OR json_extract(data,'$.graph_id')=?) AND (?=0 OR json_extract(data,'$.task_type')NOT IN ('planner','general')) AND rowid<? ORDER BY rowid DESC LIMIT ?").all(run.projectId, run.graphId ?? null, run.graphId ?? null, store.project(run.projectId).mode==='standard'?1:0, before, limit)
           value = { runs: rows.map(row => ({ ...JSON.parse(String(row.data)), cursor: Number(row.rowid) })), nextBefore: rows.length === limit ? Number(rows.at(-1)!.rowid) : null }
         } else {
           const producer = store.db.prepare('SELECT data FROM audit_runs WHERE project_id=? AND id=?').get(run.projectId, args.run_id)
           const metadata = producer && JSON.parse(String(producer.data))
-          if (!producer || metadata.graph_id !== run.graphId || store.project(run.projectId).mode==='general' && ['planner','general'].includes(metadata.task_type)) throw new HttpError(404, 'Producer Run not in this Graph')
+          if (!producer || metadata.graph_id !== run.graphId || store.project(run.projectId).mode==='standard' && ['planner','general'].includes(metadata.task_type)) throw new HttpError(404, 'Producer Run not in this Graph')
           value = readRunTrace(store,run.projectId,args.run_id,{before,limit:args.limit??30,query:args.query,eventId:args.event_id},run.graphId??undefined)
         }
         const text=JSON.stringify(value)
@@ -30,7 +30,7 @@ export function reporterTools(context: TaskContext, finish: () => void): AgentTo
     { name: 'update_finding_report', label: 'update_finding_report', description: "保存 hash 寻址 Markdown Artifact 并关联本 Finding；expectedVersion 用实际读取版本。普通 Worker 保存后继续，report-only Step 保存后结束；不造证据。", parameters: Type.Object({ finding_id: Type.String(), expectedVersion: Type.Integer({ minimum: 1 }), report: Type.String({ minLength: 1 }) }), executionMode: 'sequential',
       async execute(_id, args: { finding_id: string; expectedVersion: number; report: string }) {
         const step = store.node<Step>(run.projectId, run.stepId!, 'step')
-        if (!(step.reportFindingId===args.finding_id || step.sourceIds.includes(args.finding_id) || store.project(run.projectId).mode==='general'&&store.node<Finding>(run.projectId,args.finding_id,'finding').stepId===step.id)) throw new HttpError(403, 'Worker cannot update another Finding')
+        if (!(step.reportFindingId===args.finding_id || step.sourceIds.includes(args.finding_id) || store.project(run.projectId).mode==='standard'&&store.node<Finding>(run.projectId,args.finding_id,'finding').stepId===step.id)) throw new HttpError(403, 'Worker cannot update another Finding')
         const finding = store.node<Finding>(run.projectId, args.finding_id, 'finding')
         const storage = new ProjectEvidence(store, config.workspaceRoot)
         const artifact = storage.publish(run.projectId, Buffer.from(requiredText(args.report, 'report')), { description: finding.title+' — report.md', runId: run.id })

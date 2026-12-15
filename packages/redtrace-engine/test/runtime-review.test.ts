@@ -28,6 +28,45 @@ test('coordinator campaign usage replaces its duplicate audit subtotal; task rol
  assert.equal(global.total,335);assert.equal(global.breakdown.commander.total,112);assert.equal(task.total,223);assert.equal(task.breakdown.soldier.cacheRead,200);assert.equal(task.breakdown.commander.total,0)
 })
 
+test('usage separates historical Standard-mode roles from identically named Benchmark roles',t=>{
+ const store=new Store(':memory:');t.after(()=>store.close())
+ const project=store.createProject({mode:'standard',title:'documents',origin:'local',goal:'proofread'}).project
+ const graph=store.projectGraphs(project.id)[0],ledger=new LegionStore(store,project.id)
+ const audit={project_id:project.id,graph_id:graph.id}
+ store.audit({...audit,id:'old-a',task_type:'general',phase:'decide',input_tokens:7,cache_read_tokens:30},[])
+ store.audit({...audit,id:'old-b',task_type:'general',phase:'decide',input_tokens:3,cache_write_tokens:4,output_tokens:1},[])
+ store.audit({...audit,id:'old-c',task_type:'soldier',phase:'execute',input_tokens:5},[])
+ store.audit({...audit,id:'current-plan',task_type:'planner',phase:'plan',input_tokens:11},[])
+ const benchmark=store.createProject({mode:'benchmark',title:'review',origin:'local',goal:'grade'}).project
+ store.audit({id:'b1',project_id:benchmark.id,task_type:'general',phase:'plan',input_tokens:13},[])
+ store.audit({id:'b2',project_id:benchmark.id,task_type:'soldier',phase:'execute',input_tokens:17},[])
+ const original=store.db.prepare('SELECT data FROM audit_runs ORDER BY id').all()
+ assert.equal(tokenUsage(store,project.id).total,61)
+ ledger.saveCampaign({...ledger.campaign(),usage:{inputTokens:12,outputTokens:1,cacheReadTokens:30,cacheWriteTokens:4}})
+ const usage=tokenUsage(store)
+ assert.equal(usage.total,93)
+ assert.deepEqual(usage.breakdown.main,{input:12,output:1,cacheRead:30,cacheWrite:4,total:47})
+ assert.deepEqual([usage.breakdown.general.total,usage.breakdown.soldier.total,usage.breakdown.planner.total,usage.breakdown.worker.total],[13,17,11,5])
+ assert.equal(tokenUsage(store,project.id).total,63)
+ assert.equal(tokenUsage(store,project.id,graph.id).total,61)
+ assert.equal(tokenUsage(store,project.id,graph.id,'old-a').breakdown.main.total,37)
+ assert.deepEqual(store.db.prepare('SELECT data FROM audit_runs ORDER BY id').all(),original)
+})
+
+test('usage respects a scoped store and includes unlabelled audit records',t=>{
+ const store=new Store(':memory:');t.after(()=>store.close())
+ const first=store.createProject({mode:'standard',title:'one',origin:'local',goal:'proofread'}).project
+ const second=store.createProject({mode:'standard',title:'two',origin:'local',goal:'translate'}).project
+ const graph=store.projectGraphs(first.id)[0],ledger=new LegionStore(store,second.id)
+ ledger.saveCampaign({...ledger.campaign(),usage:{inputTokens:211,outputTokens:0,cacheReadTokens:0,cacheWriteTokens:0}})
+ store.audit({id:'unlabelled',project_id:first.id,graph_id:graph.id,input_tokens:7},[])
+ store.audit({id:'project-only',project_id:first.id,task_type:'main',input_tokens:11},[])
+ assert.equal(tokenUsage(store).total,229)
+ assert.equal(tokenUsage(store.forProject(first.id)).total,18)
+ assert.equal(tokenUsage(store.forProject(first.id),second.id).total,0)
+ assert.equal(tokenUsage(store.forGraph(first.id,graph.id)).total,7)
+})
+
 test('FGS planner owns Todos without gating tools; Step revisions and stopped activities still block execution',t=>{
  const f=fixture(t),guard=createPlanGuard(f.store,f.run.id);guard.beginTurn()
  for(const name of ['skill','bash'])assert.equal(guard.check({name,rootCallId:'placeholder-'+name}),undefined)
@@ -74,16 +113,16 @@ test('conversation token rows reflect selected task roles and cannot leak Comman
  const c=vm.createContext({window:{}});vm.runInContext(readFileSync(new URL('../../../static/workbench.js',import.meta.url),'utf8'),c)
  const app=c.window.redtraceWorkbench;app.workbench={project:{mode:'benchmark'},usage:{breakdown:{commander:{total:99,input:1,output:2,cacheRead:96,cacheWrite:0}}}};app.conversationId='commander';assert.equal(app.conversationTokenRows()[0].total,99)
  app.conversationId='A';app.conversationUsage={breakdown:{commander:{total:99},soldier:{total:5},general:{total:3}}};assert.deepEqual(Array.from(app.conversationTokenRows(),(r:any)=>r.role),['general','soldier'])
- // General mode: the Planner conversation reports its own 'planner' bucket (not 'general'), and 'chief' reports the 'main' coordinator.
- app.workbench={project:{mode:'general'},usage:{breakdown:{main:{total:46},planner:{total:14},worker:{total:13}}}}
+ // Standard mode: the Planner conversation reports its own 'planner' bucket (not 'general'), and 'chief' reports the 'main' coordinator.
+ app.workbench={project:{mode:'standard'},usage:{breakdown:{main:{total:46},planner:{total:14},worker:{total:13}}}}
  // Each conversation's badge reports only its own role's usage: the Planner conversation shows 'planner', the chief shows 'main'.
  app.conversationId='commander';assert.deepEqual(Array.from(app.conversationTokenRows(),(r:any)=>r.role),['planner'])
  app.conversationId='chief';assert.deepEqual(Array.from(app.conversationTokenRows(),(r:any)=>r.role),['main'])
 })
 
-test('General Planner shows planning audit while Main ingress and Benchmark Commander keep their own histories',()=>{
+test('Standard Planner shows planning audit while Main ingress and Benchmark Commander keep their own histories',()=>{
  const c=vm.createContext({window:{}});vm.runInContext(readFileSync(new URL('../../../static/workbench.js',import.meta.url),'utf8'),c)
- const app=c.window.redtraceWorkbench;app.conversationId='commander';app.workbench={project:{mode:'general'},workers:[{id:'planner-run',activity:'plan',role:'planner',label:'Planner'}]}
+ const app=c.window.redtraceWorkbench;app.conversationId='commander';app.workbench={project:{mode:'standard'},workers:[{id:'planner-run',activity:'plan',role:'planner',label:'Planner'}]}
  app.conversationEvents=[{event_uid:'planner-audit',run_id:'planner-run',kind:'assistant.message',task_type:'planner',content:'planning',timestamp:'2026-01-01T00:00:00Z'}]
  app.commanderHistory=[{event_uid:'main-session',kind:'assistant.message',content:'Main coordination',timestamp:'2026-01-01T00:00:00Z'}]
  app.legion={messages:[{id:'m1',receiver:'commander',sender:'you',content:'go',createdAt:'2026-01-01T00:00:01Z'}]}

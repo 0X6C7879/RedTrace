@@ -25,7 +25,7 @@ test('historical classification is an observation, never a task admission gate',
  assert.equal(l.tactics(p.id)[0].classification.difficulty,'hard')
 })
 
-for(const mode of ['general','benchmark'] as const)test(`${mode} permits new Missions with ten minutes left and rejects them after the deadline`,t=>{
+for(const mode of ['standard','benchmark'] as const)test(`${mode} permits new Missions with ten minutes left and rejects them after the deadline`,t=>{
  const{store}=fixture(t),project=store.createProject({mode,title:'budget',origin:'fixture',goal:'verify'}).project,legion=new LegionStore(store,project.id)
  if(mode==='benchmark')store.createGraph(project.id,{taskKey:'a',title:'a',origin:'fixture',goal:'verify'})
  legion.setDeadline(Date.now()+10*60000);assert.equal(legion.budget().phase,'submission')

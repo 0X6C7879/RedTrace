@@ -7,7 +7,7 @@ import type {EngineConfig,Fact} from '../src/types.ts'
 
 test('executors keep dependencies, references and messaging, not roster, experience or scheduling capacity',async()=>{
  const store=new Store(':memory:'),worker={name:'fixture',backend:'mock' as const,provider:'mock',model:'mock',enabled:true,maxRunning:4,priority:0},config={workspaceRoot:'/tmp/role-context-fixture',maxSteps:4} as EngineConfig
- try{for(const mode of ['general','benchmark'] as const){
+ try{for(const mode of ['standard','benchmark'] as const){
  const p=store.createProject({mode,title:'fixture',origin:'scope constraint',goal:'goal constraint',bootstrap:false}).project
  const g=mode==='benchmark'?store.createGraph(p.id,{taskKey:'task',title:'task',origin:'task scope',goal:'task goal'}):store.projectGraphs(p.id)[0],s=store.forGraph(p.id,g.id)
  if(mode==='benchmark')store.addPlanner(p.id,g.id,{description:'general',sourceIds:[g.originId]})

@@ -33,7 +33,7 @@ const model = createServer(async (req, res) => {
     let name, args
     if(reporting&&graph.findings[0].report){name='finish_step';args={summary:'Verified issue and optional report saved in this Worker Session'}}
     else if (!reporting) {
-      assert.match(system, /你是 SOLDIER/)
+      assert.match(system, /你是 WORKER/)
       const facts = graph.facts.filter(f => f.id !== 'origin')
       if (!calls.some(c => c.function.name === 'bash')) {
         name = 'bash'; args = { command: `curl -sS -i '${target}/private' > baseline.http; curl -sS -i '${target}/private?debug=1' > proof.http; cat baseline.http proof.http`, description: 'Verify authorized loopback-only fixture baseline and proof' }
@@ -44,7 +44,7 @@ const model = createServer(async (req, res) => {
         name = 'submit_finding'; args = { title: 'Local fixture debug authentication bypass', type: 'CWE-287', severity: 'low', description: 'Verified only in the intentionally vulnerable local fixture: debug query exposes a dummy marker without login', assetIds: [target+'/private'], factIds: facts.map(f => f.id) }
       } else { name = 'finish_step'; args = { summary: 'Verified fixture; report can be requested in the retained Worker Session' } }
     } else {
-      assert.match(system,/你是 SOLDIER/);assert.ok(names.includes('update_finding_report'))
+      assert.match(system,/你是 WORKER/);assert.ok(names.includes('update_finding_report'))
       assert(!system.includes('你是 REPORTER'))
       findingId = graph.findings[0].id
       const detail = toolOutputs.find(o => o.call?.function.name === 'read_graph'&&JSON.parse(o.call.function.arguments).id===findingId)?.value
@@ -86,7 +86,7 @@ try {
   const until = async (fn, ready) => { const deadline = Date.now()+45000; while (Date.now()<deadline) { if (ended || modelErrors.length) throw Error(logs+'\n'+modelErrors.join('\n')); const value = await fn(); if (ready(value)) return value; await delay(40) }; throw Error('Fixture timed out\n'+logs) }
   await until(async () => { try { return (await fetch(api+'/health')).ok } catch { return false } }, Boolean)
   const call = async (route, body) => { const response = await fetch(api+route, body ? { method: 'POST', headers: { 'Content-Type':'application/json' }, body: JSON.stringify(body) } : {}); const value = await response.json(); assert.ok(response.ok, JSON.stringify(value)); return value }
-  const created = await call('/v2/projects', { mode: 'general', title: 'Fact / Finding / Reporter native fixture', origin: 'Authorized intentionally vulnerable loopback fixture only: '+target, goal: 'Verify retained baseline, proof and report', bootstrap: false }); projectId = created.project.id
+  const created = await call('/v2/projects', { mode: 'standard', title: 'Fact / Finding / Reporter native fixture', origin: 'Authorized intentionally vulnerable loopback fixture only: '+target, goal: 'Verify retained baseline, proof and report', bootstrap: false }); projectId = created.project.id
   await call('/v2/projects/'+projectId+'/steps', { role: 'worker', taskKey: 'fixture', description: 'Verify local fixture auth baseline and debug bypass, register supporting Facts and Finding, then deliver the requested ARTEX report in the same Session', sourceIds: ['origin'] })
   if(resumeReport){const verified=await until(()=>call('/v2/projects/'+projectId),g=>g.findings.length&&g.steps.every(s=>s.status==='done'));reportRequested=true;await call('/v2/projects/'+projectId+'/findings/'+verified.findings[0].id+'/report',{})}
   const graph = await until(() => call('/v2/projects/'+projectId), g => g.findings[0]?.report && g.steps.every(s => s.status === 'done'))

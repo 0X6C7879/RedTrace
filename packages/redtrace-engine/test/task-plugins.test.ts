@@ -51,7 +51,7 @@ test('Step HTTP contracts ignore retired declarations and validate active fields
     const r = await fetch(`http://127.0.0.1:${port}${url}`, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) })
     return { status: r.status, data: await r.json() as Step & { project: { id: string } } }
   }
-  const project = await request('/v2/projects', 'POST', { mode:'general', title: 'Task', origin: 'Scope', goal: 'Analyze', bootstrap: false })
+  const project = await request('/v2/projects', 'POST', { mode:'standard', title: 'Task', origin: 'Scope', goal: 'Analyze', bootstrap: false })
   const base = `/v2/projects/${project.data.project.id}/steps`
   const step = await request(base, 'POST', input)
   assert.equal(step.status, 201); assert.equal(Object.hasOwn(step.data, 'plugins'), false)

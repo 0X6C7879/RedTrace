@@ -1,4 +1,4 @@
-import type { FixedRole } from '../../redtrace-dsh/src/roles.ts'
+import type { FixedRole, ProjectMode } from '../../redtrace-dsh/src/roles.ts'
 import type { ReasoningPolicy } from '../../redtrace-dsh/src/types.ts'
 export type Activity = 'decide' | 'execute' | 'plan'
 export type ProjectStatus = 'active' | 'stopped' | 'completed' | 'deleting'
@@ -7,7 +7,7 @@ export type RunStatus = 'running' | 'paused' | 'succeeded' | 'failed' | 'unknown
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 
 export interface Project {
-  id: string; title: string; mode: 'benchmark' | 'general'; objective?:string; status: ProjectStatus; bootstrap: boolean; createdAt: string
+  id: string; title: string; mode: ProjectMode; objective?:string; status: ProjectStatus; bootstrap: boolean; createdAt: string
   revision: number; planningRevision: number; decidedRevision: number; retryAfter: number
   factSeq: number; endedSeq: number; acknowledgedFactSeq: number; acknowledgedEndedSeq: number
   evidenceSeq?: number; acknowledgedEvidenceSeq?: number

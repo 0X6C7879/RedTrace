@@ -14,8 +14,8 @@ import type {Step,Goal,Fact,EngineConfig,Worker} from '../src/types.ts'
 
 const worker:Worker={name:'pool',roles:['worker'],provider:'mock',model:'mock',backend:'mock',enabled:true,maxRunning:3,priority:0}
 
-test('General Frontier gates dependencies at atomic claim; independent Steps still run concurrently',async()=>{
- const store=new Store(':memory:'),root=mkdtempSync(path.join(os.tmpdir(),'general-frontier-'))
+test('Standard Frontier gates dependencies at atomic claim; independent Steps still run concurrently',async()=>{
+ const store=new Store(':memory:'),root=mkdtempSync(path.join(os.tmpdir(),'standard-frontier-'))
  let release!:()=>void;const held=new Promise<void>(r=>release=r)
  const config={workers:[worker],workspaceRoot:root,maxProjectWorkers:3,maxRunningProjects:1,maxSteps:null} as EngineConfig
  const scheduler=new Scheduler(store,config,async()=>held)
@@ -37,7 +37,7 @@ test('General Frontier gates dependencies at atomic claim; independent Steps sti
 })
 
 test('Planner TodoList survives Store reopen without FGS writes; Worker cannot read or maintain the plan',async()=>{
- const root=mkdtempSync(path.join(os.tmpdir(),'general-plan-')),file=path.join(root,'engine.db');let store=new Store(file)
+ const root=mkdtempSync(path.join(os.tmpdir(),'standard-plan-')),file=path.join(root,'engine.db');let store=new Store(file)
  try{
   const p=store.createProject({title:'plan',origin:'fixture',goal:'verify'}).project,g=store.projectGraphs(p.id)[0],s2=store.forGraph(p.id,g.id)
   const planRun=s2.claim(p.id,'plan',worker)
@@ -63,7 +63,7 @@ test('Planner TodoList survives Store reopen without FGS writes; Worker cannot r
 })
 
 test('v2 qualifications/tool bindings collapse Leader/Operator once and preserve Benchmark routes',()=>{
- const root=mkdtempSync(path.join(os.tmpdir(),'general-v3-'))
+ const root=mkdtempSync(path.join(os.tmpdir(),'standard-v3-'))
  try{
   mkdirSync(path.join(root,'.redtrace'));writeFileSync(path.join(root,'.redtrace/redtrace.yaml'),'role_version: 2\nworkers:\n - {name: shared, provider: mock, roles: [commander, general, soldier, planner, leader, operator]}\ntasks:\n operator: {timeout: 77, conclude_timeout: 9}\ntool_settings:\n fixture: {enabled: true, roles: [soldier, leader, operator]}\n')
   const c=new Configuration(root),first=c.read()
@@ -74,7 +74,7 @@ test('v2 qualifications/tool bindings collapse Leader/Operator once and preserve
  }finally{rmSync(root,{recursive:true,force:true})}
 })
 
-test('General Findings trigger planning without automatically creating report Steps',()=>{
+test('Standard Findings trigger planning without automatically creating report Steps',()=>{
  const store=new Store(':memory:')
  try{
   const p=store.createProject({title:'finding',origin:'fixture',goal:'verify'}).project,fact=store.addFact(p.id,'verified',{evidence:[{description:'fixture'}]})
@@ -91,8 +91,8 @@ test('native Main stays idle through FGS/Worker/Finding bursts and wakes only on
  console.log(stdout.trim())
 })
 
-test('stored v2 General Steps migrate to Worker, preserving custom definitions and audit evidence',()=>{
- const root=mkdtempSync(path.join(os.tmpdir(),'general-step-v3-')),file=path.join(root,'engine.db');let store=new Store(file)
+test('stored v2 Standard Steps migrate to Worker, preserving custom definitions and audit evidence',()=>{
+ const root=mkdtempSync(path.join(os.tmpdir(),'standard-step-v3-')),file=path.join(root,'engine.db');let store=new Store(file)
  try{
   const p=store.createProject({title:'migration',origin:'fixture',goal:'verify'}).project
   const step=store.addStep(p.id,{description:'original Mission',sourceIds:['origin']})
@@ -109,7 +109,7 @@ test('stored v2 General Steps migrate to Worker, preserving custom definitions a
 })
 
 
-test('General stops exhausted work without accepting Goal; negative Facts survive and unfinished work blocks stop',async()=>{
+test('Standard stops exhausted work without accepting Goal; negative Facts survive and unfinished work blocks stop',async()=>{
  const store=new Store(':memory:')
  try{
   const p=store.createProject({title:'negative',origin:'local fixture',goal:'verify'}).project,l=new LegionStore(store,p.id)

@@ -13,7 +13,7 @@ test('single-use deletion removes only project data and keeps durable shared res
     return { status: response.status, data: response.status === 204 ? null : await response.json() as any }
   }
   try {
-    const { project } = engine.store.createProject({ mode:'general',title: 'Delete', origin: 'input', goal: 'goal' }), workspace = path.join(engine.configuration.workspaceRoot, project.id)
+    const { project } = engine.store.createProject({ mode:'standard',title: 'Delete', origin: 'input', goal: 'goal' }), workspace = path.join(engine.configuration.workspaceRoot, project.id)
     mkdirSync(workspace, { recursive: true }); writeFileSync(path.join(workspace, 'evidence.txt'), 'private')
     const session = 'run_delete_fixture', sessionDir = path.join(root, '.redtrace/sessions/project-fixture', session)
     mkdirSync(sessionDir, { recursive: true }); writeFileSync(path.join(sessionDir, 'session.jsonl'), '{}')
@@ -81,7 +81,7 @@ test('project ids reuse the smallest free number and deletion leaves no counter 
   }
   const counterRows = (scope: string) => Number((engine.store.db.prepare('SELECT count(*) c FROM counters WHERE scope=?').get(scope) as { c: number }).c)
   const counterTotal = () => Number((engine.store.db.prepare('SELECT count(*) c FROM counters').get() as { c: number }).c)
-  const create = async () => (await call('/v2/projects', 'POST', { mode:'general', title: 'T', origin: 'o', goal: 'g' })).data.project.id as string
+  const create = async () => (await call('/v2/projects', 'POST', { mode:'standard', title: 'T', origin: 'o', goal: 'g' })).data.project.id as string
   const remove = async (id: string) => {
     const token = (await call(`/projects/${id}/deletion/confirmation`, 'POST')).data.confirmationToken
     assert.equal((await call(`/projects/${id}`, 'DELETE', { confirmation_token: token, actor: 'human-ui' })).status, 202)

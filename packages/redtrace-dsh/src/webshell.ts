@@ -17,7 +17,7 @@ export const inject = ['tools']
 
 export function apply(ctx: ToolContext, config: { types?: TaskType[]; toolEnabled?: (name: string) => boolean } = {}): void {
   const definitions: Parameters<typeof registerDomain>[1] = []
-  const types: TaskType[] = config.types ?? [executorRole('benchmark'), executorRole('general')]
+  const types: TaskType[] = config.types ?? [executorRole('benchmark'), executorRole('standard')]
   definitions.push({
     name: 'webshell_register',
     description: "注册已建立的 WebShell 供 remote.command/remote.file.* 复用。target 为 URL，password/parameters 匹配实际连接；先 webshell_test 验证。仅注册有配置/凭据证据的端点，不猜端点/批量密码。注册≠连通；复用匹配资源，改名/重注册不能修复认证或协议失败。",

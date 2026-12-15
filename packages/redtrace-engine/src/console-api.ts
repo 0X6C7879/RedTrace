@@ -11,7 +11,7 @@ import type { Store } from './store.ts'
 import type { Finding } from './types.ts'
 
 export interface RuntimeCatalog {
-  tools: { name: string; description?: string; parameters?: Record<string, any>; source: string; scope: string; status: string; role?: string; enabled?: boolean; mode?: string; visible?: boolean }[]
+  tools: { name: string; description?: string; parameters?: Record<string, any>; source: string; scope: string; status: string; role?: string; assistant?: 'chief' | 'global'; enabled?: boolean; mode?: string; visible?: boolean }[]
   runs?: {runId:string;visibleSchemas:number}[]
   mcp: { name: string; state: string; toolCount?: number; lastError?: string }[]
 }
@@ -57,17 +57,24 @@ export function consoleRoutes(router: Router, store: Store, configuration: Confi
   router.add('GET', '/console/tools', async () => {
     const live = await runtime()
     const {raw, revision} = configuration.resolvedSnapshot()
-    const registrations = live.tools
-    const groups = new Map<string, typeof registrations>()
-    for (const tool of registrations) { const key = JSON.stringify([tool.source, tool.name]); groups.set(key, [...(groups.get(key) ?? []), tool]) }
+    const groups = Map.groupBy(live.tools, tool => JSON.stringify([tool.source, tool.name]))
     const tools = [...groups].map(([key, group]) => {
-      const tool = [...group].sort((a,b)=>JSON.stringify(b.parameters).length-JSON.stringify(a.parameters).length)[0]
-      const variants=new Map<string,typeof group>();for(const row of group){const schema=JSON.stringify(row.parameters);variants.set(schema,[...(variants.get(schema)??[]),row])}
-      const schemas=[...variants.values()].map(rows=>{const t=rows[0],wire=JSON.stringify({name:t.name,description:t.description,parameters:t.parameters});return{roles:[...new Set(rows.map(r=>r.role).filter(Boolean))],description:t.description,parameters:t.parameters,bytes:Buffer.byteLength(wire),estimatedTokens:Math.ceil(wire.length/4)}})
+      // Two roles can share parameters but describe different uses of the same tool.
+      const variants = Map.groupBy(group, ({name, description, parameters}) => JSON.stringify({name, description, parameters}))
+      const versions = Array.from(variants, ([wire, rows]) => {
+        const { description, parameters } = rows[0]
+        const roles = [...new Set(rows.map(t => t.role).filter(Boolean))]
+        const assistants = [...new Set(rows.map(t => t.assistant).filter(Boolean))]
+        const schema = { roles, assistants, description, parameters, bytes: Buffer.byteLength(wire), estimatedTokens: Math.ceil(wire.length / 4) }
+        return { tool: rows[0], schema, length: JSON.stringify(parameters)?.length ?? 0 }
+      })
+      // Preserve the catalog summary's largest-parameters rule, including first-on-tie.
+      const { tool: { assistant, ...tool }, schema } = versions.reduce((a, b) => b.length > a.length ? b : a)
+      const schemas = versions.map(v => v.schema)
       const setting = raw.tool_settings?.[tool.name]
       const roles = [...new Set(group.map(t=>t.role).filter((role):role is FixedRole=>FIXED_ROLES.includes(role as FixedRole)))].sort((a,b)=>FIXED_ROLES.indexOf(a)-FIXED_ROLES.indexOf(b))
       const bindings = setting?.roles ?? roles
-      return { ...tool, schemas, contexts:[...new Set(group.map(t=>t.scope==='assistant'?'assistant':t.role?'task':'runtime'))],actions:[...new Set(group.flatMap(t=>t.parameters?.properties?.action?.enum??[]))], actionSettings:setting?.actions??{}, schemaBytes:Buffer.byteLength(JSON.stringify({name:tool.name,description:tool.description,parameters:tool.parameters})), schemaEstimatedTokens:Math.ceil(JSON.stringify({name:tool.name,description:tool.description,parameters:tool.parameters}).length/4), id: createHash('sha256').update(key).digest('hex'), enabled: setting?.enabled !== false && group.some(t => t.enabled !== false),
+      return { ...tool, schemas, contexts:[...new Set(group.map(t=>t.assistant||t.scope==='assistant'?'assistant':t.role?'task':'runtime'))],actions:[...new Set(group.flatMap(t=>t.parameters?.properties?.action?.enum??[]))], actionSettings:setting?.actions??{}, schemaBytes:schema.bytes, schemaEstimatedTokens:schema.estimatedTokens, id: createHash('sha256').update(key).digest('hex'), enabled: setting?.enabled !== false && group.some(t => t.enabled !== false),
         visibleScopes: [...new Set(group.filter(t => t.status === 'registered' && t.visible).map(t => t.scope))], roles,
         roleBindings: bindings.filter(r=>roles.includes(r)), manageable: roles.length>0,
         scopes: [...new Set(group.filter(t => t.status === 'registered').map(t => t.scope))] }

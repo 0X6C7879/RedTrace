@@ -65,7 +65,7 @@ export interface GoalFrontier {
 }
 
 export interface FrontierView {
-  mode: 'benchmark' | 'general'
+  mode: Graph['project']['mode']
   goals: GoalFrontier[]
   counts: Record<AtomState, number>
   total: number
@@ -73,7 +73,7 @@ export interface FrontierView {
   convergence: number
   activeSteps: number
   claims: number
-  /** General ∃: at least one claimed/verified positive. Benchmark ∀: no non-terminal atom left. */
+  /** Standard ∃: at least one claimed/verified positive. Benchmark ∀: no non-terminal atom left. */
   hit: boolean
   converged: boolean
   /** The authoritative termination that already exists: the root Goal was accepted. */

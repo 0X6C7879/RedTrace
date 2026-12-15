@@ -1,7 +1,8 @@
 # 题目级 ARTEX Planner 迁移
 
-> 当前契约覆盖下文历史记录：Scout 已退役，不可调度。Benchmark 题目没有既有证据分类时保持未分配；Commander 仅管理全局状态/资源、只读平台清单，不启停实例、不提交 flag、不读取原始攻击证据。LeanREA 使用按需 Skill 与原生 Shell（0 新增 Schema）。工具目录每工具一行，保留角色 Schema 变体。详见 `OPTIMIZATION-REPORT.md` 和 `docs/leanrea-integration.md`。
+> 当前契约覆盖下文历史记录：Scout 已退役，不可调度。Benchmark 题目没有既有证据分类时保持未分配；Commander 仅管理全局状态/资源、只读平台清单，不启停实例、不提交 flag、不读取原始攻击证据。LeanREA 使用按需 Skill 与原生 Shell（0 新增 Schema）。工具目录每工具一行，保留角色 Schema 变体。集成细节见[部署说明](leanrea-integration.md)。
 
+下文记录的是迁移时的命名。「General 项目」对应现行的 Standard（通用模式）。Benchmark 角色 General 的名称保持不变，详见[模式角色表](role-tool-system.md#身份与执行)。
 
 ## 参考与适配
 

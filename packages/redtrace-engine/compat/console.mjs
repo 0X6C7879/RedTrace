@@ -82,7 +82,7 @@ export async function runtimeCatalog(ctx, engine, catalog = [], namesOnly = fals
       const visible = new Set(selectedSchemas.map(tool => tool.name))
       if(agent){const wire=JSON.stringify(selectedSchemas);runs.push({runId:scope,role,mode,visibleSchemas:visible.size,schemaBytes:Buffer.byteLength(wire),schemaEstimatedTokens:Math.ceil(wire.length/4),schemaTokenMethod:'ceil(serialized chars/4), not billing'})}
       return definitions(agent).flatMap(tool => (tool.name.startsWith('mcp__')&&!agent?['soldier']:[role]).map(binding=>({ name: tool.name, description: tool.description, parameters: tool.parameters,
-        scope, role:binding, mode, status: 'registered',
+        scope, role:binding, mode, assistant: chat && (chat.projectId ? 'chief' : 'global'), status: 'registered',
         enabled: toolAllowed(settings, tool.name, binding), visible: visible.has(tool.name),
         source: source(tool) })))
     }))).flat()],

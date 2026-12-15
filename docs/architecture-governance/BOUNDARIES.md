@@ -220,7 +220,7 @@ UI and HTTP fixtures create Projects through the single `POST /v2/projects` regi
 
 ## Project detail reads (Batch67)
 
-`GET /v2/projects/:project` is the sole Project detail route and returns the Store-native Graph or Benchmark Project/Graph overview. General defaults to its main Graph; Benchmark absence of `graphId` returns its overview, while a present `graphId` selects through the existing Store view (including the distinct empty-string behavior). The legacy detail GET and `legacyProject()` import in `graph-api.ts` are deleted. `legacyProject()` remains owned by `legacy.ts` for the actual YAML/Timeline export caller in `audit-api.ts`; Project listing, DELETE, and other legacy mutation contracts remain separately owned.
+`GET /v2/projects/:project` is the sole Project detail route and returns the Store-native Graph or Benchmark Project/Graph overview. Standard defaults to its main Graph; Benchmark absence of `graphId` returns its overview, while a present `graphId` selects through the existing Store view (including the distinct empty-string behavior). The legacy detail GET and `legacyProject()` import in `graph-api.ts` are deleted. `legacyProject()` remains owned by `legacy.ts` for the actual YAML/Timeline export caller in `audit-api.ts`; Project listing, DELETE, and other legacy mutation contracts remain separately owned.
 
 ## Export projection inputs (Batch68)
 
@@ -228,7 +228,7 @@ The existing `legacyProject(Graph, Run[])` is a pure projection. `audit-api.ts` 
 
 ## Project metadata and Hint writers (Batch70)
 
-`PUT /v2/projects/:project/{title,status}` and `POST /v2/projects/:project/hints` are the sole registrations for these writes. The bundled UI and completed-Project Hint fixture use them directly; old registrations and metadata response projection branches are deleted. Title/status return Store's Project and keep `view(c)` evaluation before body parsing. Hints keep body parsing before `commanderInput()`, including General's default Graph, Benchmark selected/overview behavior and the explicit empty-Graph-ID Commander-only branch. Existing UI selected-Graph injection, selection-change behavior, form effects and parallel stop-all remain owned by their current methods. Listing and conclude/complete/reopen have distinct consumed contracts; reopen still uses `legacyProjectInfo()`.
+`PUT /v2/projects/:project/{title,status}` and `POST /v2/projects/:project/hints` are the sole registrations for these writes. The bundled UI and completed-Project Hint fixture use them directly; old registrations and metadata response projection branches are deleted. Title/status return Store's Project and keep `view(c)` evaluation before body parsing. Hints keep body parsing before `commanderInput()`, including Standard's default Graph, Benchmark selected/overview behavior and the explicit empty-Graph-ID Commander-only branch. Existing UI selected-Graph injection, selection-change behavior, form effects and parallel stop-all remain owned by their current methods. Listing and conclude/complete/reopen have distinct consumed contracts; reopen still uses `legacyProjectInfo()`.
 
 ## Project list (Batch71)
 
@@ -240,7 +240,7 @@ The direct Workbench route and Commander composition share `projectWorkbench()`.
 
 ## Bounded tool roster (Batch73)
 
-`readWorkerInstances()` is the shared Worker history reader for Workbench, history paging and Benchmark rich rosters; the unbounded forwarding export is deleted. Rich rosters use its existing 100-item page without active-Run expansion. Complete scoped position indexing still owns numbering and assignment validation before detail paging, so old active Runs do not displace recent rows and page-external missing assignments still fail. Production `graphTools()` supplies the task General's Graph Store; Commander retains its Project Store. Five old fixtures now use the same known Graph context. General-mode Commander's active-only roster remains a separate consumed contract, not a compatibility implementation.
+`readWorkerInstances()` is the shared Worker history reader for Workbench, history paging and Benchmark rich rosters; the unbounded forwarding export is deleted. Rich rosters use its existing 100-item page without active-Run expansion. Complete scoped position indexing still owns numbering and assignment validation before detail paging, so old active Runs do not displace recent rows and page-external missing assignments still fail. Production `graphTools()` supplies the task General's Graph Store; Commander retains its Project Store. Five old fixtures now use the same known Graph context. The Standard project coordinator's active-only roster remains a separate consumed contract, not a compatibility implementation.
 
 
 ## Audit task-list statistics (Batch74)

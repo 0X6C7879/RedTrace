@@ -671,27 +671,6 @@ body main select:focus {
   box-shadow: 0 0 12px rgba(216, 139, 131, 0.52);
 }
 
-#graphLayout .reason-panel-running {
-  border-color: rgba(147, 183, 211, 0.45) !important;
-  background: var(--rt-surface) !important;
-  box-shadow: 0 0 36px rgba(147, 183, 211, 0.08) !important;
-}
-
-#graphLayout .reason-beacon {
-  background: var(--rt-cyan);
-  box-shadow: 0 0 0 4px rgba(147, 183, 211, 0.13);
-}
-
-#graphLayout .reason-graph-scan::before {
-  box-shadow:
-    inset 0 0 0 1px rgba(147, 183, 211, 0.18),
-    inset 0 0 42px rgba(147, 183, 211, 0.025);
-}
-
-#graphLayout .reason-graph-scanline::before {
-  background: linear-gradient(90deg, transparent, rgba(147, 183, 211, 0.72), transparent);
-}
-
 #graphLayout .absolute.top-3 button {
   border-color: var(--rt-border) !important;
   background: var(--rt-surface) !important;
@@ -2004,8 +1983,6 @@ button, a, input, textarea, select { touch-action: manipulation; }
 button:active:not(:disabled), a:active { transition-duration: 0ms; }
 input, textarea, select { font-family: inherit; }
 h1, h2, h3 { letter-spacing: -.02em; text-wrap: balance; }
-.reason-chip-running, .intent-chip-running { animation: none; }
-.reason-panel-running::before, .reason-beacon::after, .reason-graph-scan, .reason-graph-ambient { display: none; }
 .title-action-button { opacity: 1; transform: none; pointer-events: auto; }
 @media (max-width: 980px) {
   .app-nav nav button[aria-controls="c2-subnav"] { display: flex; width: 20px; min-width: 20px; }

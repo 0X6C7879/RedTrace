@@ -1,6 +1,6 @@
 import { Type } from 'typebox'
 import type { Todo } from './legion-todos.ts'
-import { Router, body, queryNumber, send } from './http.ts'
+import { Router, body, projectMode, queryNumber, send } from './http.ts'
 import type { RequestContext } from './http.ts'
 import { Store } from './store.ts'
 import { legacyIntent, legacyProjectInfo, legacySummary } from './legacy.ts'
@@ -24,7 +24,7 @@ export function graphRoutes(router: Router, store: Store, planningTodos?: (proje
     if(!c.params.project)return store
     const id=c.params.project, graphId=c.url.searchParams.get('graphId')
     if(graphId)return store.forGraph(id,graphId)
-    if(store.project(id).mode==='general')return store.forGraph(id,store.projectGraphs(id)[0].id)
+    if(store.project(id).mode==='standard')return store.forGraph(id,store.projectGraphs(id)[0].id)
     if(/\/(?:graph|nodes|facts|goals|steps|findings|observations|intents|evidence)(?:\/|$)/.test(c.url.pathname))throw new HttpError(422,'Select graphId in a Benchmark Project')
     return store.forProject(id)
   }
@@ -39,10 +39,10 @@ export function graphRoutes(router: Router, store: Store, planningTodos?: (proje
     if (claim && step.status === 'pending') return store.claim(id, 'execute', { name: worker, backend: 'dsh' }, sid)
     return store.ownedRun(id, 'execute', worker, sid)
   }
-  const createSchema = Type.Object({ mode:Type.Union([Type.Literal('benchmark'),Type.Literal('general')]), title: text, origin: text, goal: text, bootstrap: Type.Optional(Type.Boolean()), hints: Type.Optional(Type.Union([Type.Null(), Type.Array(Type.Object({ content: text, creator: text }))])) })
+  const createSchema = Type.Object({ mode: text, title: text, origin: text, goal: text, bootstrap: Type.Optional(Type.Boolean()), hints: Type.Optional(Type.Union([Type.Null(), Type.Array(Type.Object({ content: text, creator: text }))])) })
   router.add('POST', '/v2/projects', async c => {
     const input = await body(c.req, createSchema)
-    send(c.res, store.createProject({ ...input, hints: input.hints ?? [] }), 201)
+    send(c.res, store.createProject({ ...input, mode: projectMode(input.mode), hints: input.hints ?? [] }), 201)
   })
   router.add('GET', '/v2/projects/:project', c => store.project(p(c)).mode==='benchmark'&&!c.url.searchParams.has('graphId') ? {project:store.project(p(c)),graphs:store.projectGraphs(p(c))} : view(c).graph(p(c)))
   router.add('GET', '/projects', c => view(c).projects().map(project => legacySummary(view(c), project)))

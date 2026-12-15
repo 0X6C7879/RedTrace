@@ -11,7 +11,7 @@ window.redtraceWorkbench = {
   changeComposerModel(target){this.reasoningSelections[this.composerChatId(target)]=''},
   resizeComposer(el){el.style.height='auto';el.style.height=Math.min(el.scrollHeight,160)+'px'},
   submitComposer(event){if(event.shiftKey||event.isComposing||event.keyCode===229)return;event.preventDefault();const form=event.target.form,submit=form.querySelector('button[type=submit]');if(submit&&!submit.disabled)form.requestSubmit()},
-  conversationRole(row){if(row.actor==='Planner')return 'planner';if(row.actor==='Commander')return 'commander';if(['参谋长','全局助手'].includes(row.actor))return 'chief';if(row.actor==='你')return 'user';const match=w=>w.id===row.run_id||w.label===row.actor;const worker=this.workbench?.workers.find(match)||(this.workerHistoryProject===this.legionProjectId?this.workerHistory.find(match):null);return worker?.role||(['commander','general','soldier','main','planner','worker','reporter'].includes(row.task_type)?row.task_type:'system')},
+  conversationRole(row){if(row.actor==='Main')return 'main';if(row.actor==='Planner')return 'planner';if(row.actor==='Commander')return 'commander';if(['参谋长','全局助手'].includes(row.actor))return 'chief';if(row.actor==='你')return 'user';const match=w=>w.id===row.run_id||w.label===row.actor;const worker=this.workbench?.workers.find(match)||(this.workerHistoryProject===this.legionProjectId?this.workerHistory.find(match):null);return worker?.role||(['commander','general','soldier','main','planner','worker','reporter'].includes(row.task_type)?row.task_type:'system')},
 
 
   graphLogEvents:[],graphLogHasMore:false,graphLogError:'',
@@ -29,7 +29,7 @@ window.redtraceWorkbench = {
   sendingWorkbench(){return !!this.chatSendingIds[this.composerChatId('workbench')]},
   canComposeWorkbench(){return this.conversationId==='chief'||this.conversationId==='commander'&&this.workbench?.project?.mode==='benchmark'},
   conversationUsage:null,conversationPlanner:null,
-  conversationTokenRows(){const pinned=this.conversationId==='commander'||this.conversationId==='chief';const usage=pinned?this.workbench?.usage:this.conversationUsage;const selected=this.conversationId==='chief'?['main']:this.conversationId==='commander'?[this.workbench?.project?.mode==='general'?'planner':'commander']:['general','soldier','reporter','worker'];return selected.filter(role=>usage?.breakdown?.[role]?.total).map(role=>({role,...usage.breakdown[role]}))},
+  conversationTokenRows(){const pinned=this.conversationId==='commander'||this.conversationId==='chief';const usage=pinned?this.workbench?.usage:this.conversationUsage;const selected=this.conversationId==='chief'?['main']:this.conversationId==='commander'?[this.workbench?.project?.mode==='standard'?'planner':'commander']:['general','soldier','reporter','worker'];return selected.filter(role=>usage?.breakdown?.[role]?.total).map(role=>({role,...usage.breakdown[role]}))},
   tokenDetail(row){return '输入 '+this.formatTokens(row.input)+' · 输出 '+this.formatTokens(row.output)+' · 缓存读取 '+this.formatTokens(row.cacheRead)+' · 缓存写入 '+this.formatTokens(row.cacheWrite)+'；Token 非费用'},
   taskGraphStatus(p,g,taskKey=g?.taskKey){
     const completed=p.platform?.[taskKey]?.is_completed;
@@ -57,19 +57,36 @@ window.redtraceWorkbench = {
   benchmarkMetadataText(meta){return 'Flag（正确 / 总数） '+(meta?.correct_flag_count??'未知')+' / '+(meta?.flag_count??'未知')+' · 难度 '+(meta?.difficulty??'未知')+' · 总分 '+(meta?.total_score??'未知')},
   benchmarkPlatformStatus(meta){return meta?.is_completed===true?'平台已完成':meta?.is_completed===false?'平台未完成':'平台状态未知'},
   conversationBenchmarkMetadata(){const task=this.workbench?.graphs?.find(g=>g.id===this.conversationGraphId());if(!task?.taskKey)return null;return this.legion?.projects?.find(p=>p.id===this.legionProjectId)?.platform?.[task.taskKey]??{}},
-  conversationTaskState(){const graph=this.conversationGraphId();if(!graph)return null;if(this.conversationBenchmarkMetadata()?.is_completed===true)return{label:'平台已完成',reason:'平台已确认；内部 Goal 与证据验收单独保留。'};const steps=(this.workbench?.steps||[]).filter(s=>s.graphId===graph),parked=steps.find(s=>s.status==='parked'&&s.parkReason);if(parked)return{label:'Commander 已暂停该题',reason:parked.parkReason,resume:parked.resumeCondition};if(this.workbench?.project.status==='stopped')return{label:'项目已停止 · 进度保留'};const goal=this.workbench?.goals?.find(g=>g.graphId===graph&&!g.parentId);if(goal?.status==='achieved')return{label:'目标已验收'};if(goal?.status==='cancelled')return{label:'已结束 · 未宣称目标达成'};if(this.conversationWorkers().some(w=>w.status==='running'))return{label:'执行中'};return{label:'等待题目规划者继续',reason:steps.find(s=>s.failure)?.failure||'任务 Goal 尚未达成；Step 结束不代表题目完成。'}},
+  conversationTaskState(){
+    const graph=this.conversationGraphId();if(!graph)return null;
+    const standard=this.workbench?.project.mode==='standard';
+    if(this.conversationBenchmarkMetadata()?.is_completed===true)return{label:'平台已完成',reason:'平台已确认；内部 Goal 与证据验收单独保留。'};
+    const steps=(this.workbench?.steps||[]).filter(s=>s.graphId===graph),parked=steps.find(s=>s.status==='parked'&&s.parkReason);
+    if(parked)return{label:standard?'任务已暂停':'Commander 已暂停该题',reason:parked.parkReason,resume:parked.resumeCondition};
+    if(this.workbench?.project.status==='stopped')return{label:'项目已停止 · 进度保留'};
+    const goal=this.workbench?.goals?.find(g=>g.graphId===graph&&!g.parentId);
+    if(goal?.status==='achieved')return{label:'目标已验收'};
+    if(goal?.status==='cancelled')return{label:'已结束 · 未宣称目标达成'};
+    if(this.conversationWorkers().some(w=>w.status==='running'))return{label:'执行中'};
+    return{label:standard?'等待 Planner 继续':'等待题目规划者继续',reason:steps.find(s=>s.failure)?.failure||'任务 Goal 尚未达成，Step 结束后仍需验收。'};
+  },
   pendingForConversation(id){return(this.workbench?.pendingAgents||[]).filter(a=>a.graphId===id)},
   todoPlaceholder(){const list=this.conversationTodos()||[];const goal=this.workbench?.goals?.find(g=>g.graphId===this.conversationGraphId()&&!g.parentId);return list.length===1&&list[0].content===goal?.description&&!list[0].acceptance},
-  todoOwnerLabel(){return this.conversationPlanner?.role==='general'?'General Planner':'自主 Soldier Planner'},
+  todoHeading(mode,role){
+    if(mode==='standard')return 'Planner · 项目计划';
+    if(role==='general')return 'General · 题目计划';
+    if(role==='soldier')return 'Soldier · 题目计划';
+    return '题目计划';
+  },
   conversationPlanningTodos:[],
   conversationTodos(){
-    if(this.workbench?.project?.mode==='general')return this.conversationId==='commander'?this.workbench.todos:null;
+    if(this.workbench?.project?.mode==='standard')return this.conversationId==='commander'?this.workbench.todos:null;
     return this.workbench?.conversations.some(c=>c.id===this.conversationId&&c.graphId)?this.conversationPlanningTodos:null;
   },
   workbench:null,conversationId:'commander',conversationEvents:[],conversationMessages:[],conversationGraphEvents:[],conversationCursor:0,conversationBefore:null,conversationHasMore:false,conversationEventCursor:0,
   commanderLogSession:'',
   commanderError(){return this.workbench?.project?.status!=='stopped'&&this.legion?.campaign?.status==='stopped'?this.legion.campaign.error||'':''},
-  commanderSessions(){return this.workbench?.project?.mode==='general'?[]:[...new Set([...(this.legion?.campaign?.sessionHistory||[]),this.legion?.campaign?.previousSessionId,this.legion?.campaign?.sessionId].filter(Boolean))]},
+  commanderSessions(){return this.workbench?.project?.mode==='standard'?[]:[...new Set([...(this.legion?.campaign?.sessionHistory||[]),this.legion?.campaign?.previousSessionId,this.legion?.campaign?.sessionId].filter(Boolean))]},
   async selectCommanderHistory(){this.commanderHistory=[];this.commanderOffset=0;this.commanderSession='';await this.loadConversation();},
   commanderOffset:0,commanderHistory:[],commanderSession:'',commanderHasMore:false,conversationLoading:false,conversationError:'',conversationQuery:'',workbenchCommand:'',workbenchSending:false,
   chats:[],chatId:'',chat:null,chatQuery:'',chatDrafts:{},chatEvents:[],chatOffset:0,chatHasMore:false,chatLoadSequence:0,chatLoading:false,chatSendingIds:{},chatStoppingIds:{},chatError:'',newChatTitle:'',
@@ -89,18 +106,18 @@ window.redtraceWorkbench = {
     }catch(e){if(project===this.legionProjectId)this.conversationError=e.message;}finally{this.workerHistoryLoading=false;}
   },
   conversationChoices(){
-    if(this.workbench?.project.mode!=='general')return this.workbench?.conversations||[];
+    if(this.workbench?.project.mode!=='standard')return this.workbench?.conversations||[];
     return this.displayedWorkers().filter(w=>w.activity!=='plan').map(w=>({id:w.id,title:w.label,runId:w.id,graphId:w.graphId,running:w.status==='running',updatedAt:w.endedAt??w.startedAt}));
   },
   workbenchConversations(){return this.conversationChoices().filter(c=>!this.conversationQuery||c.title.toLowerCase().includes(this.conversationQuery.toLowerCase())).sort((a,b)=>Number(b.running)-Number(a.running)||b.updatedAt.localeCompare(a.updatedAt)||a.id.localeCompare(b.id));},
   async selectConversation(id){this.conversationId=id;this.conversationUsage=null;this.conversationPlanner=null;this.conversationPlanningTodos=[];this.conversationEvents=[];this.conversationMessages=[];this.conversationGraphEvents=[];this.conversationCursor=0;this.conversationBefore=null;this.conversationEventCursor=0;this.conversationHasMore=false;this.conversationError='';localStorage.setItem('redtrace-conversation-'+this.legionProjectId,id);await this.loadConversation();},
-  conversationTitle(){return this.conversationId==='chief'?'会话':this.conversationId==='commander'?(this.workbench?.project?.mode==='general'?'Planner':'Commander'):this.activeConversation()?.title||'Worker';},
-  isPlannerConversation(){return this.conversationId==='commander'&&this.workbench?.project?.mode==='general'},
+  conversationTitle(){return this.conversationId==='chief'?'会话':this.conversationId==='commander'?(this.workbench?.project?.mode==='standard'?'Planner':'Commander'):this.activeConversation()?.title||'Worker';},
+  isPlannerConversation(){return this.conversationId==='commander'&&this.workbench?.project?.mode==='standard'},
   activeConversation(){return this.conversationChoices().find(c=>c.id===this.conversationId)},
   conversationUrl(){const base='/v2/projects/'+encodeURIComponent(this.legionProjectId)+'/conversation?';if(this.isPlannerConversation())return base+'activity=plan';const c=this.activeConversation();if(!c)return '';return base+(c.runId?'runId='+encodeURIComponent(c.runId):'graphId='+encodeURIComponent(c.graphId));},
   async loadConversation(older=false){
     this.syncComposerModel('workbench');if(this.conversationModels===null||this.conversationModelsMode!==(this.workbench?.project?.mode??null))void this.loadConversationModels('workbench');
-    const projectId=this.legionProjectId,id=this.conversationId,session=this.commanderLogSession,general=this.workbench?.project?.mode==='general',native=id==='commander'&&!this.isPlannerConversation();
+    const projectId=this.legionProjectId,id=this.conversationId,session=this.commanderLogSession,isStandard=this.workbench?.project?.mode==='standard',native=id==='commander'&&!this.isPlannerConversation();
     const requestKey=JSON.stringify([projectId,id,native?session:'']);
     if(this.conversationRequest?.key===requestKey)return;
     const nonce=(this.conversationRequestNonce||0)+1;
@@ -117,7 +134,7 @@ window.redtraceWorkbench = {
           const page=await this.api('GET','/v2/chats/'+chat.id+'/events?offset='+this.chiefOffset+'&limit=100');
           if(!current())return;
           this.chiefEvents.push(...page.events);if(!this.chatSendingIds[chat.id]&&!page.hasMore)delete this.liveChatEvents[chat.id];this.chiefOffset=page.nextOffset;this.chiefHasMore=page.hasMore;
-        }while(general&&this.chiefHasMore);
+        }while(isStandard&&this.chiefHasMore);
       }else if(native){
         const url='/v2/legion/session/events?projectId='+encodeURIComponent(projectId)+'&limit=100'+(session?'&sessionId='+encodeURIComponent(session):'');
         const offset=this.commanderOffset;
@@ -141,7 +158,7 @@ window.redtraceWorkbench = {
           if(history){before=page.before;hasMore=page.hasMore;}
           eventCursor=page.eventCursor;
           cursor=history?page.before:page.cursor;first=false;
-        }while(general&&page.hasMore);
+        }while(isStandard&&page.hasMore);
         this.conversationEvents=[...new Map([...this.conversationEvents,...events].map(e=>[e.event_uid||e.id,e])).values()];
         this.conversationGraphEvents=[...new Map([...this.conversationGraphEvents,...graphEvents].map(e=>[e.id,e])).values()];
         this.conversationCursor=latest;this.conversationBefore=before;this.conversationHasMore=hasMore;this.conversationEventCursor=eventCursor;
@@ -181,10 +198,10 @@ window.redtraceWorkbench = {
     return rows;
   },
   conversationRows(){
-    if(this.conversationId==='chief'){const general=this.workbench?.project?.mode==='general';return this.chatRows(this.chiefEvents,this.workbench?.chief?.id,general).map(e=>({...e,key:e.event_uid,kind:general&&e.kind==='user.message'&&e.source?.kind&&e.source.kind!=='user'?'session.context':e.kind,actor:e.kind==='user.message'&&(!e.source?.kind||e.source.kind==='user')?'你':'助手',task_type:general?'main':'commander'}));}
+    if(this.conversationId==='chief'){const isStandard=this.workbench?.project?.mode==='standard';return this.chatRows(this.chiefEvents,this.workbench?.chief?.id,isStandard).map(e=>({...e,key:e.event_uid,kind:isStandard&&e.kind==='user.message'&&e.source?.kind&&e.source.kind!=='user'?'session.context':e.kind,actor:e.kind==='user.message'&&(!e.source?.kind||e.source.kind==='user')?'你':isStandard?'参谋长':'助手',task_type:isStandard?'main':'commander'}));}
     if(this.conversationId==='commander'&&!this.isPlannerConversation())return [...this.commanderHistory.map(e=>({...e,key:e.event_uid,kind:e.kind==='user.message'?'session.context':e.kind,actor:'Commander',task_type:'commander'})),...(this.legion?.messages||[]).filter(m=>m.receiver==='commander'&&!this.workbench?.workers.some(w=>w.id===m.sender)).map(m=>({key:m.id,kind:'user.message',content:this.messageText(m.content),attachments:m.attachments,timestamp:m.createdAt,actor:m.sender==='global-assistant'?'全局助手':m.sender==='chief'?'助手':'你',task_type:'commander',status:m.status}))].sort((a,b)=>String(a.timestamp).localeCompare(String(b.timestamp)));
     return [...this.conversationEvents.map(e=>({...e,kind:e.kind==='user.message'?'session.context':e.kind,key:'audit-'+(e.event_uid||e.id),actor:this.isPlannerConversation()?'Planner':this.workerLabel(e.run_id),task_type:this.conversationRole(e)})),
-      ...this.conversationMessages.map(m=>({key:m.id,kind:m.type==='MESSAGE'?'user.message':'assistant.message',content:this.messageText(m.content),timestamp:m.createdAt,actor:m.senderLabel||(m.sender==='commander'?(this.workbench?.project?.mode==='general'?'参谋长':'Commander'):this.workerLabel(m.sender)),task_type:m.senderRole||(m.sender==='commander'?(this.workbench?.project?.mode==='general'?'main':'commander'):this.conversationRole({run_id:m.sender})),status:m.status}))].sort((a,b)=>String(a.timestamp).localeCompare(String(b.timestamp))||String(a.key).localeCompare(String(b.key)));
+      ...this.conversationMessages.map(m=>({key:m.id,kind:m.type==='MESSAGE'?'user.message':'assistant.message',content:this.messageText(m.content),timestamp:m.createdAt,actor:m.senderLabel||(m.sender==='commander'?(this.workbench?.project?.mode==='standard'?'Main':'Commander'):this.workerLabel(m.sender)),task_type:m.senderRole||(m.sender==='commander'?(this.workbench?.project?.mode==='standard'?'main':'commander'):this.conversationRole({run_id:m.sender})),status:m.status}))].sort((a,b)=>String(a.timestamp).localeCompare(String(b.timestamp))||String(a.key).localeCompare(String(b.key)));
   },
   async sendWorkbenchCommand(){const id=this.workbench?.input?.id,files=this.pendingFiles('workbench');if(!this.canComposeWorkbench()||!this.workbenchCommand.trim()&&!files.length||this.chatSendingIds[id]||this.uploadingIds[id])return;this.inputErrors[id]='';this.chatSendingIds[id]=true;const project=this.legionProjectId;try{const payload={content:this.workbenchCommand,worker:this.modelSelections[id]||null,reasoning:this.reasoningSelections[id]||null,attachmentIds:files.map(u=>u.id)};if(this.conversationId==='chief')await this.streamChat(id,payload);else await this.api('POST','/v2/legion/message',{...payload,projectId:project,receiver:'commander',type:'MESSAGE'});this.pendingUploads[id]=[];if(project===this.legionProjectId){this.workbenchCommand='';await this.loadLegion()}}catch(e){this.inputErrors[id]=e.message}finally{delete this.chatSendingIds[id];if(project===this.legionProjectId&&this.conversationId==='chief')await this.loadConversation()}},
   currentStage(){return this.workbench?.todos.find(t=>t.status==='in_progress')?.content||this.workbench?.todos.find(t=>t.status==='pending')?.content||'等待规划';},
