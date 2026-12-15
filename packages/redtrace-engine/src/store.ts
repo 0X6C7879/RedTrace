@@ -1,5 +1,5 @@
 import { recoverableModelFailure, modelRecoveryDelay } from './model-recovery.ts'
-import { executorRole, plannerRole, isReportStep, isGraphPlannerRole, LEGACY_GENERAL_ROLES } from '../../redtrace-dsh/src/roles.ts'
+import { executorRole, plannerRole, isReportStep, isGraphPlannerRole, LEGACY_ROLE_ALIASES } from '../../redtrace-dsh/src/roles.ts'
 import { TOOL_DOMAINS } from '../../redtrace-dsh/src/tool-domains.ts'
 import { parseExitStatus } from '../../../vendor/deepseek-harness/packages/shell/shell/src/render.ts'
 import { DatabaseSync } from 'node:sqlite'
@@ -14,7 +14,7 @@ import { promisify } from 'node:util'
 import { CONTEXT_FACT_SQL, factTitle, nodeContent } from './graph-content.ts'
 import { activeEvidence, HttpError, integer, now, requiredText, isScopeId } from './types.ts'
 import type { Activity, Evidence, Fact, Finding, Goal, Graph, GraphEvent, GraphNode, Input, Json, LegionAssignment, Project, ProjectGraph, Run, Step, Worker, GraphPlanner, TaskAssignment, EngineConfig } from './types.ts'
-import { conversationAuditEvents } from './audit-projection.ts'
+import { auditRole, conversationAuditEvents, HISTORICAL_STANDARD_ROLES } from './audit-projection.ts'
 
 export const ACTIVE_NODE_SQL = "COALESCE(json_extract(data,'$.deleted'),0)=0"
 export const STATE_EVENT_SQL = "type NOT IN ('run.fingerprint','run.completed','step.completed','task.started','task.completed')"
@@ -78,7 +78,7 @@ export class Store {
   private originId(projectId: string) { return this.graphScope ? this.projectGraph(projectId, this.graphScope).originId : 'origin' }
   createGraph(projectId: string, input: {taskKey: string; title: string; origin: string; goal: string; competitionId?: string}): ProjectGraph {
     return this.transaction(() => {
-      if (this.writable(projectId).mode !== 'benchmark') throw new HttpError(409, 'General has exactly one main Graph')
+      if (this.writable(projectId).mode !== 'benchmark') throw new HttpError(409, 'Standard has exactly one main Graph')
       requiredText(input.taskKey, 'taskKey')
       if (this.projectGraphs(projectId).some(g => g.taskKey === input.taskKey)) throw new HttpError(409, 'taskKey already has a Graph')
       const id = 'graph-' + randomUUID(), createdAt = now()
@@ -166,7 +166,7 @@ export class Store {
       CREATE INDEX IF NOT EXISTS events_execution_run ON events(project_id,json_extract(data,'$.runId'),id)
         WHERE type IN ('execute.started','execute.paused','execute.succeeded','execute.failed','execute.unknown','execute.cancelled','planner.started','planner.paused','planner.succeeded','planner.failed','planner.unknown','planner.cancelled');`)
     this.migrateFactTitles()
-    this.migrateGeneralRoles()
+    this.migrateLegacyStepRoles()
     this.migrateTodoAcceptance()
     this.migrateGraphPlanners()
     this.migrateToolCalls()
@@ -190,12 +190,13 @@ export class Store {
     this.db.exec(`CREATE TABLE IF NOT EXISTS tool_calls(run_id TEXT NOT NULL REFERENCES audit_runs(id) ON DELETE CASCADE,call_id TEXT NOT NULL,project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,graph_id TEXT,name TEXT,original_name TEXT,action TEXT,role TEXT,mode TEXT,start_id INTEGER,end_id INTEGER,status TEXT,timestamp TEXT,PRIMARY KEY(run_id,call_id));
       CREATE INDEX IF NOT EXISTS tool_calls_project_name_timestamp ON tool_calls(project_id,name,timestamp);
       CREATE INDEX IF NOT EXISTS tool_calls_name_timestamp ON tool_calls(name,timestamp);`)
-    if(this.db.prepare("SELECT 1 FROM metadata WHERE key='tool_calls_backfilled'").get())return
+    const version = this.db.prepare("SELECT value FROM metadata WHERE key='tool_calls_backfilled'").get()?.value
+    if (version === '2') return
     this.transaction(()=>{
-      this.db.prepare(`WITH aliases AS (
+      if (!version) this.db.prepare(`WITH aliases AS (
         SELECT key AS original,json_extract(value,'$[0]') AS name,json_extract(value,'$[1]') AS action FROM json_each(?)
       ), roles AS (
-        SELECT 1 AS general,key AS task_type,value AS role FROM json_each(?) UNION ALL SELECT 0,'reporter','soldier'
+        SELECT 1 AS is_standard,key AS task_type,value AS role FROM json_each(?) UNION ALL SELECT 0,'reporter','soldier'
       ), calls AS (
         SELECT run_id,json_extract(data,'$.call_id') AS call_id,MIN(CASE WHEN kind='tool.started' THEN id END) AS start_id,MAX(CASE WHEN kind='tool.completed' THEN id END) AS end_id
         FROM audit_events WHERE kind IN ('tool.started','tool.completed') AND COALESCE(json_extract(data,'$.call_id'),'')<>'' GROUP BY run_id,call_id
@@ -206,8 +207,13 @@ export class Store {
         CASE WHEN c.end_id IS NULL THEN 'unfinished' WHEN json_extract(e.data,'$.error') THEN 'failed' ELSE 'succeeded' END,COALESCE(json_extract(s.data,'$.timestamp'),json_extract(e.data,'$.timestamp'))
       FROM calls c LEFT JOIN audit_events s ON s.id=c.start_id LEFT JOIN audit_events e ON e.id=c.end_id JOIN audit_runs r ON r.id=c.run_id JOIN projects p ON p.id=r.project_id
         LEFT JOIN aliases a ON a.original=COALESCE(json_extract(s.data,'$.title'),json_extract(e.data,'$.title'))
-        LEFT JOIN roles l ON l.general=(json_extract(p.data,'$.mode') IS 'general') AND l.task_type=json_extract(r.data,'$.task_type')`).run(JSON.stringify(Object.fromEntries(toolAliases)),JSON.stringify(LEGACY_GENERAL_ROLES))
-      this.db.prepare("INSERT INTO metadata VALUES ('tool_calls_backfilled','1')").run()
+        LEFT JOIN roles l ON l.is_standard=(json_extract(p.data,'$.mode') IS 'standard') AND l.task_type=json_extract(r.data,'$.task_type')`).run(JSON.stringify(Object.fromEntries(toolAliases)),JSON.stringify(LEGACY_ROLE_ALIASES))
+      // Repair the derived index on upgrade and on a fresh backfill, never the source audit.
+      const rename = this.db.prepare(`UPDATE tool_calls AS c SET role=? FROM audit_runs AS r
+        WHERE c.mode='standard' AND c.role=? AND c.run_id=r.id
+          AND json_extract(r.data,'$.task_type')=c.role AND json_extract(r.data,'$.phase')=?`)
+      for (const { previous, phase, current } of HISTORICAL_STANDARD_ROLES) rename.run(current, previous, phase)
+      this.db.exec("INSERT INTO metadata VALUES ('tool_calls_backfilled','2') ON CONFLICT(key) DO UPDATE SET value=excluded.value")
     })
   }
   private migrateTodoAcceptance() {
@@ -224,14 +230,14 @@ export class Store {
       this.db.prepare('INSERT INTO metadata VALUES (?,?)').run('todo-fact-acceptance','1')
     })
   }
-  private migrateGeneralRoles() {
+  private migrateLegacyStepRoles() {
     this.transaction(()=>{
-      for(const row of this.db.prepare("SELECT n.data FROM nodes n JOIN projects p ON p.id=n.project_id WHERE n.kind='step' AND (n.role='reporter' OR json_extract(p.data,'$.mode')='general' AND (n.role IN ('general','soldier','leader','operator') OR n.role IS NULL))").all()) {
+      for(const row of this.db.prepare("SELECT n.data FROM nodes n JOIN projects p ON p.id=n.project_id WHERE n.kind='step' AND (n.role='reporter' OR json_extract(p.data,'$.mode')='standard' AND (n.role IN ('general','soldier','leader','operator') OR n.role IS NULL))").all()) {
         const step=JSON.parse(String(row.data)) as Step
         if(step.role==='reporter') { step.reportFindingId=step.sourceIds[0]; if(this.project(step.projectId).mode==='benchmark'&&step.status==='pending'&&!step.attempts&&step.creator==='report_finding')step.status='cancelled' }
         step.role=executorRole(this.project(step.projectId).mode)
         delete step.parentStepId; this.saveNode(step)
-        this.event(step.projectId,'legion.role_migrated',step,{reason:'General Planner / Soldier Executor; native history preserved'})
+        this.event(step.projectId,'legion.role_migrated',step,{reason:'Legacy step role migrated to project executor, native history preserved'})
       }
     })
   }
@@ -254,6 +260,11 @@ export class Store {
       }
       this.db.exec('CREATE TABLE IF NOT EXISTS legion_messages(id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,sender TEXT NOT NULL,receiver TEXT NOT NULL,data TEXT NOT NULL,created_at TEXT NOT NULL)')
       this.db.exec('CREATE TABLE IF NOT EXISTS project_campaigns(project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, data TEXT NOT NULL)')
+      // Migrate just the mode and its derived index, never role names or historical payloads.
+      const renamed = this.db.prepare("UPDATE projects SET data=json_set(data,'$.mode','standard') WHERE json_extract(data,'$.mode')='general'").run()
+      if (renamed.changes && this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tool_calls'").get()) {
+        this.db.exec("UPDATE tool_calls SET mode='standard' WHERE mode='general'")
+      }
       if (this.db.prepare('SELECT 1 FROM metadata WHERE key=?').get('project-graphs')) return
       const legacyCampaign = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign'").get() ? this.db.prepare('SELECT data FROM campaign WHERE id=1').get() : undefined
       if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign'").get()) this.db.exec('ALTER TABLE campaign RENAME TO campaign_archive')
@@ -267,7 +278,7 @@ export class Store {
         const id = 'main-' + project.id, createdAt = project.createdAt
         const graph: ProjectGraph = {id, projectId:project.id, type:'main', taskKey:null, title:project.title, status:project.status==='completed'?'completed':'active', originId:'origin', goalId:'goal', createdAt, updatedAt:now(), revision:project.revision, factSeq:project.factSeq, evidenceSeq:project.evidenceSeq??project.factSeq, hintSeq:project.hintSeq??0, endedSeq:project.endedSeq}
         this.db.prepare('INSERT INTO project_graphs VALUES (?,?,?)').run(id,project.id,JSON.stringify(graph))
-        project.mode='general'; this.saveProject(project)
+        project.mode='standard'; this.saveProject(project)
         for (const table of ['nodes','runs']) this.db.prepare('UPDATE '+table+" SET graph_id=?,data=json_set(data,'$.graphId',?) WHERE project_id=?").run(id,id,project.id)
         this.db.prepare('UPDATE events SET graph_id=? WHERE project_id=?').run(id,project.id)
       }
@@ -524,20 +535,20 @@ export class Store {
     return this.transaction(() => {
       const title = requiredText(input.title, 'title'), origin = requiredText(input.origin, 'origin'), goal = requiredText(input.goal, 'goal')
       const id = this.nextProjectId(), createdAt = now()
-      if (input.mode !== undefined && !['general','benchmark'].includes(input.mode)) throw new HttpError(422,'Invalid Project mode')
-      const p: Project = { id, title, objective:goal, mode:input.mode ?? 'general', status: 'active', bootstrap: input.bootstrap ?? false, createdAt, revision: 0, planningRevision: 0, decidedRevision: 0, retryAfter: 0,
+      if (input.mode !== undefined && !['standard','benchmark'].includes(input.mode)) throw new HttpError(422,'Invalid Project mode')
+      const p: Project = { id, title, objective:goal, mode:input.mode ?? 'standard', status: 'active', bootstrap: input.bootstrap ?? false, createdAt, revision: 0, planningRevision: 0, decidedRevision: 0, retryAfter: 0,
         factSeq: 0, endedSeq: 0, acknowledgedFactSeq: 0, acknowledgedEndedSeq: 0, evidenceSeq: 0, acknowledgedEvidenceSeq: 0, hintSeq: 0, acknowledgedHintSeq: 0, initialPlanningPending: true, planningRetryPending: false }
       this.db.prepare('INSERT INTO projects VALUES (?,?)').run(id, JSON.stringify(p))
       this.db.prepare('INSERT INTO project_campaigns VALUES (?,?)').run(id,JSON.stringify({projectId:id,sessionId:'command-'+randomUUID(),status:'idle',hasSession:false,state:'',cursors:{}}))
-      if (p.mode==='general') {
+      if (p.mode==='standard') {
         const graph: ProjectGraph = {id:'main-'+id, projectId:id, type:'main', taskKey:null, title, status:'active', originId:'origin', goalId:'goal', createdAt, updatedAt:createdAt, revision:0, factSeq:0, evidenceSeq:0, hintSeq:0, endedSeq:0}
         this.db.prepare('INSERT INTO project_graphs VALUES (?,?,?)').run(graph.id,id,JSON.stringify(graph))
       }
       this.saveNode({ id: 'origin', projectId: id, kind: 'fact', title: factTitle(origin), description: origin, creator: 'human', createdAt, stepId: null, evidence: [] })
-      if(p.mode==='general') { this.saveNode({ id: 'goal', projectId: id, kind: 'goal', description: goal, creator: 'human', createdAt, parentId: null, status: 'open', evidenceIds: [] })
+      if(p.mode==='standard') { this.saveNode({ id: 'goal', projectId: id, kind: 'goal', description: goal, creator: 'human', createdAt, parentId: null, status: 'open', evidenceIds: [] })
         this.addPlanner(id, 'main-'+id, { description: goal, sourceIds: ['origin'] }) }
       this.event(id, 'project.created', null, {})
-      for (const hint of input.hints ?? []) this.commanderInput(id,hint.content,hint.creator,p.mode==='general'?'main-'+id:undefined)
+      for (const hint of input.hints ?? []) this.commanderInput(id,hint.content,hint.creator,p.mode==='standard'?'main-'+id:undefined)
       return this.graph(id)
     })
   }
@@ -553,7 +564,7 @@ export class Store {
   commanderInput(projectId:string,content:string,creator:string,graphId?:string,attachments:Json[]=[]) {
     return this.transaction(()=>{
       this.hintWritable(projectId)
-      graphId ??= this.project(projectId).mode==='general'?this.projectGraphs(projectId)[0].id:undefined
+      graphId ??= this.project(projectId).mode==='standard'?this.projectGraphs(projectId)[0].id:undefined
       const hint=graphId?this.forGraph(projectId,graphId).addInput(projectId,'hint',content,creator):null
       const message={id:'msg-'+randomUUID(),projectId,graphId:graphId??null,sender:creator,receiver:'commander',type:'MESSAGE',attachments,content:JSON.stringify({source:'user',creator,graphId:graphId??null,hintId:hint?.id??null,content:requiredText(content,'content')}),status:'pending',createdAt:now()}
       this.event(projectId,'legion.instruction',null,{messageId:message.id})
@@ -643,7 +654,7 @@ export class Store {
   }
   planningCapacity(id: string, maxSteps: number | null = this.stepLimit(), graphId = this.graphScope) {
     const project=this.project(id)
-    graphId??=project.mode==='general'?this.projectGraphs(id)[0]?.id:undefined
+    graphId??=project.mode==='standard'?this.projectGraphs(id)[0]?.id:undefined
     const activeSteps = Number(this.db.prepare("SELECT COUNT(DISTINCT step_id) AS n FROM runs WHERE project_id=? AND (? IS NULL OR graph_id=?) AND activity='execute' AND status IN ('running','paused','unknown')").get(id, graphId ?? null, graphId ?? null)!.n)
     return { maxSteps, activeSteps, graphId:graphId??null, remainingSteps: maxSteps === null || !graphId ? null : Math.max(0, maxSteps - activeSteps) }
   }
@@ -660,7 +671,7 @@ export class Store {
       const profile = input.executionProfile ?? 'direct'; if (!['direct', 'isolated'].includes(profile)) throw new HttpError(422, 'Invalid execution profile')
       const mode = this.project(id).mode
       if (input.role === 'scout') throw new HttpError(422, `Invalid ${mode} role`)
-      if (mode === 'general' && input.parentStepId) throw new HttpError(422, 'General mode has no executor squads')
+      if (mode === 'standard' && input.parentStepId) throw new HttpError(422, 'Standard mode has no executor squads')
       if (input.role !== undefined && input.role !== executorRole(mode)) throw new HttpError(422, `Invalid ${mode} role`)
       if (input.specialist) input = {...input,role:executorRole(mode)}
       if (input.role !== undefined || input.taskKey !== undefined || input.parentStepId !== undefined) requiredText(input.taskKey, 'taskKey')
@@ -675,7 +686,7 @@ export class Store {
         return dependency.id
       })
       const step: Step = { ...(dependencies.length ? {dependsOn:dependencies} : {}), id: this.next(id, 'step', 'i'), projectId: id, kind: 'step', description: requiredText(input.description, 'description'),
-        sourceIds: this.evidenceIds(id, input.sourceIds.map(ref => ref==='origin'?this.originId(id):ref), true), goalId, creator: input.creator ?? (mode==='general'?'planner':'commander'), priority: integer(input.priority ?? 0, 'priority', -2147483648),
+        sourceIds: this.evidenceIds(id, input.sourceIds.map(ref => ref==='origin'?this.originId(id):ref), true), goalId, creator: input.creator ?? (mode==='standard'?'planner':'commander'), priority: integer(input.priority ?? 0, 'priority', -2147483648),
         status: 'pending', factIds: [], worker: null, executionProfile: profile, attempts: 0,
         endedAt: null, failure: null, createdAt: now(), bootstrap: input.bootstrap ?? false, planVersion: 1,
         ...(input.specialist ? { specialist: { name: requiredText(input.specialist.name, 'specialist.name'), responsibilities: requiredText(input.specialist.responsibilities, 'specialist.responsibilities'), capabilities: input.specialist.capabilities.map(c => requiredText(c, 'capability')), scope: requiredText(input.specialist.scope, 'specialist.scope') } } : {}),
@@ -873,7 +884,7 @@ export class Store {
       const scoped = this.forGraph(projectId, finding.graphId!)
       const producer = finding.stepId ? scoped.node<Step>(projectId, finding.stepId, 'step') : undefined
       const prior = finding.producerRunId ? this.run(finding.producerRunId) : undefined
-      if(!independent&&this.project(projectId).mode==='general'&&producer&&prior&&prior.stepId===producer.id){
+      if(!independent&&this.project(projectId).mode==='standard'&&producer&&prior&&prior.stepId===producer.id){
         if(['running','paused'].includes(prior.status)&&['running','paused'].includes(producer.status)){
           scoped.addInput(projectId,'hint','报告请求 Finding '+finding.id+'：在本 Session 用 update_finding_report 保存已验证 ARTEX Markdown，再继续原任务。','planner',producer.id)
           return producer
@@ -895,7 +906,7 @@ export class Store {
     return this.transaction(() => {
       const finding = this.node<Finding>(projectId, findingId, 'finding'), run = this.run(runId)
       const step = run.stepId ? this.node<Step>(projectId, run.stepId, 'step') : undefined
-      if (run.projectId !== projectId || run.graphId !== finding.graphId || run.status !== 'running' || !step || step.status !== 'running' || !(step.reportFindingId===findingId || step.sourceIds.includes(findingId) || this.project(projectId).mode==='general'&&finding.stepId===step.id)) throw new HttpError(409, 'Worker is not assigned to this Finding')
+      if (run.projectId !== projectId || run.graphId !== finding.graphId || run.status !== 'running' || !step || step.status !== 'running' || !(step.reportFindingId===findingId || step.sourceIds.includes(findingId) || this.project(projectId).mode==='standard'&&finding.stepId===step.id)) throw new HttpError(409, 'Worker is not assigned to this Finding')
       this.checkVersion(finding, expectedVersion)
       finding.report = report; this.saveNode(finding); this.event(projectId, 'finding.report_updated', finding, { runId })
       return finding
@@ -1079,8 +1090,9 @@ export class Store {
         }
       }
       if(saved?.status!==result.status&&['completed','failed','unknown','cancelled'].includes(String(result.status)))this.event(projectId,'run.completed',null,{runId:id,graphId:result.graph_id,status:result.run_status??result.status,failureCode:result.failure_code??null,cancelReason:result.cancel_reason??null,timedOut:result.timed_out===true,endedAt:result.ended_at??now()})
-      const role=project.mode==='general'?(LEGACY_GENERAL_ROLES[String(result.task_type)]??result.task_type??null):result.task_type==='reporter'?'soldier':result.task_type??null
-      if(saved&&(saved.task_type!==result.task_type||saved.graph_id!==result.graph_id))this.db.prepare("UPDATE tool_calls SET role=?,graph_id=COALESCE(?,(SELECT json_extract(data,'$.graph_id') FROM audit_events WHERE id=tool_calls.start_id),(SELECT json_extract(data,'$.graph_id') FROM audit_events WHERE id=tool_calls.end_id)) WHERE run_id=?").run(role as string|null,result.graph_id as string|null,id)
+      const task = typeof result.task_type === 'string' ? auditRole(project.mode, result.task_type, result.phase) : null
+      const role = task && project.mode === 'standard' ? LEGACY_ROLE_ALIASES[task] ?? task : task === 'reporter' ? 'soldier' : task
+      if(saved&&(saved.task_type!==result.task_type||saved.phase!==result.phase||saved.graph_id!==result.graph_id))this.db.prepare("UPDATE tool_calls SET role=?,graph_id=COALESCE(?,(SELECT json_extract(data,'$.graph_id') FROM audit_events WHERE id=tool_calls.start_id),(SELECT json_extract(data,'$.graph_id') FROM audit_events WHERE id=tool_calls.end_id)) WHERE run_id=?").run(role,result.graph_id as string|null,id)
       // Run rows are the durable state; publish transitions through the existing audit stream.
       if (saved?.status !== result.status && ['running','paused','completed','failed','unknown','cancelled'].includes(String(result.status))) {
         this.pendingAudit.push({ projectId, data: { event_uid: 'run-state-' + randomUUID(), timestamp: now(), kind: result.status === 'running' ? 'run.started' : 'run.completed', run_id: id, project_id: projectId, graph_id:result.graph_id, task_type: result.task_type, worker: result.worker, status: result.status, error: result.error ?? null, exit_code: result.exit_code ?? null, failureCode:result.failure_code??null, cancelReason:result.cancel_reason??null, timedOut:result.timed_out===true, endedAt:result.ended_at??null } })
@@ -1101,7 +1113,7 @@ export class Store {
                 LEFT JOIN audit_events s ON s.id=c.start_id LEFT JOIN audit_events e ON e.id=c.end_id`).get(result.graph_id as string|null,event.kind,event.id,event.kind,event.id,id,String(event.call_id))!
               const alias=toolAliases.get(String(pair.original_name))
               this.db.prepare(`INSERT INTO tool_calls(run_id,call_id,project_id,graph_id,name,original_name,action,role,mode,start_id,end_id,status,timestamp) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
-                ON CONFLICT(run_id,call_id) DO UPDATE SET graph_id=excluded.graph_id,name=excluded.name,original_name=excluded.original_name,action=excluded.action,role=excluded.role,mode=excluded.mode,start_id=excluded.start_id,end_id=excluded.end_id,status=excluded.status,timestamp=excluded.timestamp`).run(id,String(event.call_id),projectId,pair.graph_id,alias?.[0]??pair.original_name,pair.original_name,pair.action??alias?.[1]??null,role as string|null,project.mode,pair.start_id,pair.end_id,pair.status,pair.timestamp)
+                ON CONFLICT(run_id,call_id) DO UPDATE SET graph_id=excluded.graph_id,name=excluded.name,original_name=excluded.original_name,action=excluded.action,role=excluded.role,mode=excluded.mode,start_id=excluded.start_id,end_id=excluded.end_id,status=excluded.status,timestamp=excluded.timestamp`).run(id,String(event.call_id),projectId,pair.graph_id,alias?.[0]??pair.original_name,pair.original_name,pair.action??alias?.[1]??null,role,project.mode,pair.start_id,pair.end_id,pair.status,pair.timestamp)
               if(event.kind==='tool.completed'&&['bash','pwsh'].includes(String(pair.original_name))) {
                 const outcome=!event.error?commandOutcome(event.content,pair.background):undefined
                 this.db.prepare('UPDATE tool_calls SET command_exit_code=?,command_signal=? WHERE run_id=? AND call_id=?').run(outcome&&'exitCode' in outcome?outcome.exitCode:null,outcome&&'signal' in outcome?outcome.signal:null,id,String(event.call_id))
@@ -1132,7 +1144,7 @@ export class Store {
       const graph = this.projectGraph(projectId, graphId)
       this.writable(projectId)
       if (graph.planner) {
-        if(graph.planner.status!=='cancelled'||this.runs(projectId).some(r=>r.activity==='plan'&&r.graphId===graphId&&['running','paused','unknown'].includes(r.status)))throw new HttpError(409,'General Planner already owns this task')
+        if(graph.planner.status!=='cancelled'||this.runs(projectId).some(r=>r.activity==='plan'&&r.graphId===graphId&&['running','paused','unknown'].includes(r.status)))throw new HttpError(409,'A planner already owns this task')
         graph.planner.status='pending';graph.planner.description=requiredText(input.description,'description');this.savePlanner(graph.planner);this.forGraph(projectId,graphId).event(projectId,'hint.added',null,{reason:'Planner reactivated'});return graph.planner
       }
       const planner: GraphPlanner = {id:'planner-'+graphId, projectId, graphId, role:plannerRole(this.project(projectId).mode), taskKey:graph.taskKey??graph.id, description:requiredText(input.description,'description'), goalId:graph.goalId,
@@ -1268,7 +1280,7 @@ export class Store {
         const finding=isReportStep(step)?this.node<Finding>(run.projectId,step.reportFindingId??step.sourceIds[0],'finding'):undefined
         if (finding ? finding.report?.runId!==run.id||(finding.version??1)<=(step.reportFindingVersion??0) : !step.factIds.length) {
           status = 'failed'
-          error = isReportStep(step) ? 'Worker must save the requested report Artifact before completing the Step' : step.bootstrap ? 'Initial Soldier Mission must return at least one Fact' : 'Legion Worker must return at least one Fact before completing the Step'
+          error = isReportStep(step) ? 'Worker must save the requested report Artifact before completing the Step' : step.bootstrap ? 'Initial Mission must return at least one Fact' : 'Legion Worker must return at least one Fact before completing the Step'
         }
       }
       run.status = status; run.error = error; run.endedAt = status === 'paused' ? null : now(); this.saveRun(run)

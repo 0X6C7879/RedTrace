@@ -5,7 +5,7 @@ import type {Project,Worker,Goal} from '../src/types.ts'
 import {Store} from '../src/store.ts'
 import {LegionStore} from '../src/legion-store.ts'
 import {legionTools} from '../src/legion-tools.ts'
-const create=(s:Store,title:string,mode:Project['mode']='general')=>s.createProject({title,origin:'Authorized local fixture',goal:'Verify fixture',mode}).project
+const create=(s:Store,title:string,mode:Project['mode']='standard')=>s.createProject({title,origin:'Authorized local fixture',goal:'Verify fixture',mode}).project
 const worker:Pick<Worker,'name'|'backend'>={name:'fixture',backend:'mock'}
 test('Project Commanders have separate identity, STATE and delivered event boundaries',()=>{
  const s=new Store(':memory:');try{const a=create(s,'A'),b=create(s,'B'),la=new LegionStore(s,a.id),lb=new LegionStore(s,b.id)
@@ -32,8 +32,8 @@ test('three Benchmark Graphs isolate nodes, references, Run, events and completi
  assert.throws(()=>s.createGraph(p.id,{taskKey:'A',title:'duplicate',origin:'o',goal:'g'}))
  }finally{s.close()}
 })
-test('General Planner funds a Worker directly without Scout classification; scoped store rejects foreign Project',async()=>{
- const s=new Store(':memory:');try{const p=create(s,'General'),other=create(s,'other')
+test('Standard Planner funds a Worker directly without Scout classification; scoped store rejects foreign Project',async()=>{
+ const s=new Store(':memory:');try{const p=create(s,'Standard'),other=create(s,'other')
  assert.equal(s.projectGraphs(p.id).length,1);assert.throws(()=>s.createGraph(p.id,{taskKey:'x',title:'x',origin:'o',goal:'g'}))
  const g=s.projectGraphs(p.id)[0],planRun=s.forGraph(p.id,g.id).claim(p.id,'plan',worker)
  const tools=legionTools(s.forGraph(p.id,g.id),planRun.id,p.id,null,()=>{}),spawn=tools.find(t=>t.name==='legion_step')!

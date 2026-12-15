@@ -12,7 +12,7 @@ import {load} from '../../redtrace-dsh/lib/loader.js'
 import {createCommanderController} from '../compat/legion.mjs'
 const work=mkdtempSync(path.join(os.tmpdir(),'redtrace-project-commanders-')),configuration=new Configuration(work);configuration.initialize()
 const store=new Store(work+'/engine.db'),legion=new LegionStore(store)
-const projects=['A','B'].map(title=>store.createProject({mode:'general',title,origin:'authorized local protocol fixture',goal:'save own state'}).project)
+const projects=['A','B'].map(title=>store.createProject({mode:'standard',title,origin:'authorized local protocol fixture',goal:'save own state'}).project)
 const requests=new Map(),first=new Set(),responses=new Set();let release;const both=new Promise(r=>release=r);let overlap=false,ctx,controller
 const model=createServer(async(req,res)=>{
  responses.add(res);res.on('close',()=>responses.delete(res))

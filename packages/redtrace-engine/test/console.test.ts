@@ -40,13 +40,13 @@ test('plugin page updates the list and non-preset totals after confirmed uninsta
   assert.equal(page.message, '已卸载 fixture')
 })
 
-test('console reads General and Benchmark Findings from the original graph and preserves evidence', async () => {
+test('console reads Standard and Benchmark Findings from the original graph and preserves evidence', async () => {
   const root=mkdtempSync(path.join(os.tmpdir(),'console-api-'))
   const engine=await serveEngine({root,autoStart:false,port:0})
   const url='http://127.0.0.1:'+(engine.server.address() as {port:number}).port
   const get=async(p:string)=>{const r=await fetch(url+p);return {status:r.status,data:await r.json() as any}}
   try {
-    const p=engine.store.createProject({title:'General',origin:'local fixture',goal:'verify'}).project
+    const p=engine.store.createProject({title:'Standard',origin:'local fixture',goal:'verify'}).project
     const b=engine.store.createProject({mode:'benchmark',title:'Benchmark',origin:'local fixture',goal:'verify'}).project
     const graph=engine.store.createGraph(b.id,{taskKey:'alpha',title:'Alpha',origin:'local fixture',goal:'verify'})
     for(const [project,store] of [[p,engine.store.forProject(p.id)],[b,engine.store.forGraph(b.id,graph.id)]] as const){
@@ -139,14 +139,24 @@ test('creating a Skill after previewing a helper file opens the editable SKILL.m
 
 test('same-name role schemas keep their real parameters and descriptions instead of borrowing the first role',async()=>{
  const root=mkdtempSync(path.join(os.tmpdir(),'role-schema-ui-'))
- const registry=[{name:'TodoWrite',description:'Commander planning',parameters:{type:'object',properties:{projectId:{type:'string'}}},source:'RedTrace',scope:'commander',role:'general',status:'registered'},{name:'TodoWrite',description:'Task planning',parameters:{type:'object',properties:{todos:{type:'array'}}},source:'RedTrace',scope:'general-A',role:'general',status:'registered'},{name:'TodoWrite',description:'Task planning',parameters:{type:'object',properties:{todos:{type:'array'}}},source:'RedTrace',scope:'general-B',role:'general',status:'registered'}]
+ const task={name:'checklist',description:'查看项目清单',parameters:{type:'object',properties:{todos:{type:'array'}}},source:'RedTrace',role:'general',status:'registered'}
+ const registry=[
+  {...task,scope:'commander',description:'Commander planning',parameters:{type:'object',properties:{projectId:{type:'string'}}}},
+  {...task,scope:'general-A'}, {...task,scope:'general-B'},
+  {...task,scope:'planner',role:'planner'},
+  {...task,scope:'worker',role:'worker',description:'查看我的清单'},
+ ]
  const engine=await serveEngine({root,autoStart:false,port:0,runtimeCatalog:()=>({tools:registry,mcp:[]})})
  try{
   const data=await(await fetch('http://127.0.0.1:'+(engine.server.address() as {port:number}).port+'/console/tools')).json() as any
  assert.equal(data.tools.length,1)
- const tool=data.tools[0];assert.deepEqual(tool.roles,['general']);assert.equal(tool.schemas.length,2)
+ const tool=data.tools[0];assert.deepEqual(tool.roles,['general','planner','worker']);assert.equal(tool.schemas.length,3)
  assert(tool.schemas.some((s:any)=>s.roles.includes('general')&&s.parameters.properties.projectId&&s.description==='Commander planning'))
- assert(tool.schemas.some((s:any)=>s.roles.includes('general')&&s.parameters.properties.todos&&s.description==='Task planning'))
- assert.deepEqual(tool.scopes,['commander','general-A','general-B'])
+ const planner=tool.schemas.find((s:any)=>s.description===task.description)
+ const worker=tool.schemas.find((s:any)=>s.description==='查看我的清单')
+ assert.deepEqual(planner.roles,['general','planner']);assert.deepEqual(worker.roles,['worker'])
+ assert.deepEqual(planner.parameters,task.parameters);assert.deepEqual(worker.parameters,task.parameters)
+ assert.equal(worker.bytes,Buffer.byteLength(JSON.stringify({name:task.name,description:'查看我的清单',parameters:task.parameters})))
+ assert.deepEqual(tool.scopes,['commander','general-A','general-B','planner','worker'])
  }finally{await engine.close();rmSync(root,{recursive:true,force:true})}
 })

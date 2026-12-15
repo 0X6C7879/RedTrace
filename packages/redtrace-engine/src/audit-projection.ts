@@ -1,8 +1,20 @@
 import { createRequire } from 'node:module'
 import { randomUUID } from 'node:crypto'
+import { coordinatorRole, executorRole, type ProjectMode } from '../../redtrace-dsh/src/roles.ts'
 import type { Json } from './types.ts'
 
 const require = createRequire(import.meta.url)
+
+// Only these two historical Standard combinations have unambiguous successors.
+export const HISTORICAL_STANDARD_ROLES = [
+  { previous: 'general', phase: 'decide', current: coordinatorRole('standard') },
+  { previous: 'soldier', phase: 'execute', current: executorRole('standard') },
+] as const
+
+export function auditRole(mode: ProjectMode, role: string, phase: unknown) {
+  if (mode !== 'standard') return role
+  return HISTORICAL_STANDARD_ROLES.find(r => r.previous === role && r.phase === phase)?.current ?? role
+}
 
 /** SQLite buffers stay outside the JS heap; only the bounded index is decoded. */
 export function auditSummaries(rows: Record<string, unknown>[]) {

@@ -11,7 +11,7 @@ test('fixed role schemas preserve planning ownership and specialists inherit Sol
  const store=new Store(':memory:')
  try {
   const worker={name:'fixture',backend:'mock' as const,provider:'mock',model:'mock',enabled:true,maxRunning:4,priority:0},config={workspaceRoot:'/tmp/redtrace-role-fixture',workers:[]} as unknown as EngineConfig
-  for(const mode of ['general','benchmark'] as const){
+  for(const mode of ['standard','benchmark'] as const){
    const p=store.createProject({mode,title:mode,origin:'local fixture',goal:'verify',bootstrap:false}).project
    const commander=legionTools(store,'commander',p.id,null,()=>{},config,new CommanderTodos(store,p.id)).map(t=>t.name)
    assert(!commander.includes('TodoWrite'))

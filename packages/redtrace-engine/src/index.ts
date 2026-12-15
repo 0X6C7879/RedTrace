@@ -67,7 +67,7 @@ export async function createEngine(options: { root: string; database?: string; c
   router.add('GET','/v2/projects/:project/commander',c=>{
     const id=c.params.project, summary=c.url.searchParams.get('summary')==='1'
     const workbench=projectWorkbench(store,legion,id,summary,c.url.searchParams.get('selectedRun')??undefined)
-    return {...new LegionStore(store,id).board(summary?workbench:undefined),workbench:{...workbench,input:chats.entry(id),...(workbench.project.mode==='general'?{chief:chats.chief(id)}:{})},transfers:experience.transfers(id)}
+    return {...new LegionStore(store,id).board(summary?workbench:undefined),workbench:{...workbench,input:chats.entry(id),...(workbench.project.mode==='standard'?{chief:chats.chief(id)}:{})},transfers:experience.transfers(id)}
   })
   router.add('GET','/v2/legion/session/events',c=>{const id=c.url.searchParams.get('projectId')??undefined,campaign=legion.campaign(id);if(options.commanderEvents)return options.commanderEvents(queryNumber(c.url,'offset',0),queryNumber(c.url,'limit',100,1,500),c.signal,id,c.url.searchParams.get('sessionId')??undefined);if(campaign.hasSession)throw new HttpError(503,'Commander history requires the DSH host');return {sessionId:campaign.sessionId,available:false,events:[],nextOffset:0,hasMore:false}})
   workbenchRoutes(router,store,legion)
@@ -78,7 +78,7 @@ export async function createEngine(options: { root: string; database?: string; c
     const uploads=chats.owned(chats.entry(b.projectId).id,b.attachmentIds??[])
     if(!b.content.trim()&&!uploads.length)throw new HttpError(422,'Message or attachment required')
     const config=configuration.resolvedSnapshot().config
-    if(b.worker&&!conversationWorker(config,b.worker,store.project(b.projectId).mode))throw new HttpError(422,'Select an enabled DSH Commander model route')
+    if(b.worker&&!conversationWorker(config,b.worker,store.project(b.projectId).mode))throw new HttpError(422,'Select an enabled DSH conversation model route')
     if(b.reasoning){const route=b.worker??legion.campaign(b.projectId).nextWorker,choices=chats.models?await chats.models(store.project(b.projectId).mode):configuredConversationModels(config,store.project(b.projectId).mode);if(!route||!choices.find(w=>w.name===route)?.reasoningEfforts.includes(b.reasoning))throw new HttpError(422,'Selected model does not support this reasoning effort')}
     return store.transaction(()=>{
       if(b.worker!==undefined||b.reasoning!==undefined){const campaign=legion.campaign(b.projectId);if(b.worker!==undefined)campaign.nextWorker=b.worker??undefined;if(b.reasoning!==undefined)campaign.reasoning=b.reasoning??undefined;legion.saveCampaign(campaign)}

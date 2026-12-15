@@ -35,7 +35,7 @@ function terminal(event:GraphEvent) {
   return value
 }
 
-for(const mode of ['general','benchmark'] as const)test(`${mode} Mock execution persists fingerprints and complete lifecycle metadata`,async()=>{
+for(const mode of ['standard','benchmark'] as const)test(`${mode} Mock execution persists fingerprints and complete lifecycle metadata`,async()=>{
   const root=mkdtempSync(path.join(os.tmpdir(),'redtrace-instrumentation-')),configuration=new Configuration(root)
   configuration.initialize();configuration.commit(configuration.read().revision,raw=>{raw.workers=[{name:'mock',provider:'mock',roles:['soldier','worker'],max_running:1}]})
   const store=new Store(path.join(root,'engine.db')),config=configuration.resolvedSnapshot().config,scheduler=new Scheduler(store,config,runMock)

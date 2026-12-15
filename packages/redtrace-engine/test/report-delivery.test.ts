@@ -10,7 +10,7 @@ import {legionTools} from '../src/legion-tools.ts'
 import type {EngineConfig,Finding} from '../src/types.ts'
 import {executorRole} from '../../redtrace-dsh/src/roles.ts'
 const worker={name:'fixture',backend:'mock' as const,provider:'mock',model:'mock',enabled:true,priority:0,maxRunning:2}
-function fixture(t:any,mode:'general'|'benchmark'='general'){
+function fixture(t:any,mode:'standard'|'benchmark'='standard'){
  const root=mkdtempSync(path.join(os.tmpdir(),'report-delivery-')),store=new Store(root+'/engine.db'),project=store.createProject({mode,title:'reports',origin:'local fixture',goal:'verify',bootstrap:false}).project
  const graph=mode==='benchmark'?store.createGraph(project.id,{taskKey:'T',title:'T',origin:'local',goal:'verify'}):store.projectGraphs(project.id)[0],scoped=store.forGraph(project.id,graph.id)
  mkdirSync(root+'/'+project.id,{recursive:true});t.after(()=>{store.close();rmSync(root,{recursive:true,force:true})})
@@ -18,14 +18,14 @@ function fixture(t:any,mode:'general'|'benchmark'='general'){
  const config={workspaceRoot:root,maxSteps:null} as EngineConfig
  return{root,store,scoped,project,graph,step,run,finding,config}
 }
-for(const mode of ['benchmark','general'] as const)test(mode+' Finding creates no automatic report Step or Session',t=>{
+for(const mode of ['benchmark','standard'] as const)test(mode+' Finding creates no automatic report Step or Session',t=>{
  const f=fixture(t,mode);assert.equal(f.scoped.nodeCount(f.project.id,'step'),1);assert.equal(f.store.runs(f.project.id).length,1)
  assert.equal(f.finding.report,undefined)
  assert.throws(()=>f.scoped.addStep(f.project.id,{role:'reporter',taskKey:'T',description:'retired fixed role',sourceIds:[f.finding.id]}),/Invalid.*role/)
  const names=graphTools({store:f.scoped,run:f.run,worker,config:f.config,signal:new AbortController().signal},()=>{}).map(t=>t.name)
- assert.equal(names.includes('update_finding_report'),mode==='general')
+ assert.equal(names.includes('update_finding_report'),mode==='standard')
 })
-test('General Planner requests report in active producer Session; saving does not end other work',async t=>{
+test('Standard Planner requests report in active producer Session; saving does not end other work',async t=>{
  const f=fixture(t);let finished=false
  const planRun=f.scoped.claim(f.project.id,'plan',worker)
  const planner=legionTools(f.store,planRun.id,f.project.id,null,()=>{},f.config).find(t=>t.name==='legion_report')!

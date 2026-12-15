@@ -1,26 +1,35 @@
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
+import {Readable} from 'node:stream'
 import {mkdtempSync,rmSync,existsSync} from 'node:fs'
 import os from 'node:os'
 import {deflateSync} from 'node:zlib'
 import {Store} from '../src/store.ts'
 import {LegionStore} from '../src/legion-store.ts'
-import {ChatStore,chatRoutes} from '../src/chat.ts'
+import {ChatStore,chatRoutes,chatSlots} from '../src/chat.ts'
 import {Router} from '../src/http.ts'
 import {Configuration} from '../src/config.ts'
 import {providerProfiles} from '../src/models.ts'
 import {load} from '../../redtrace-dsh/lib/loader.js'
 import {mountGlobalChat} from '../compat/chat.mjs'
 const work=mkdtempSync(os.tmpdir()+'/global-chat-native-'),store=new Store(work+'/engine.db'),legion=new LegionStore(store),chats=new ChatStore(store),configuration=new Configuration(work);configuration.initialize()
-const p=store.createProject({mode:'general',title:'query fixture',origin:'local fixture',goal:'verify conversation isolation'}).project,graph=store.projectGraphs(p.id)[0]
+let p,graph
+const notebooks=[],projectTools=['commander_message','project_hint','project_query','projects']
 let ctx,closeChat,http,requests=0,fileUpload,imageUpload,stoppedProvider;const outputs=new Set()
 const model=createServer(async(req,res)=>{
  outputs.add(res);res.on('close',()=>outputs.delete(res))
- try{let raw='';for await(const b of req)raw+=b;const input=JSON.parse(raw),messages=JSON.stringify(input.messages),a=messages.includes('CHAT_A'),b=messages.includes('CHAT_B'),chief=messages.includes('CHIEF_TASK');assert.equal(Number(a)+Number(b)+Number(chief),1,'independent histories cannot mix');assert(!messages.includes('Assigned Project='),'no Commander context');requests++
+ try{let raw='';for await(const b of req)raw+=b;const input=JSON.parse(raw),messages=JSON.stringify(input.messages)
+ if(messages.includes('NOTEBOOK_TURN')&&!messages.includes('CHIEF_TASK')){
+  notebooks.push({tools:(input.tools??[]).map(t=>t.function.name).sort(),messages:input.messages})
+  res.writeHead(200,{'Content-Type':'text/event-stream'})
+  res.end('data: '+JSON.stringify({id:'fixture',object:'chat.completion.chunk',created:1,model:'fixture',choices:[{index:0,delta:{role:'assistant',content:'OK'},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n')
+  return
+ }
+ const a=messages.includes('CHAT_A'),b=messages.includes('CHAT_B'),chief=messages.includes('CHIEF_TASK');assert.equal(Number(a)+Number(b)+Number(chief),1,'independent histories cannot mix');assert(!messages.includes('Assigned Project='),'no Commander context');requests++
  assert.equal(input.model,messages.includes('UNASSIGNED_MODEL')?'fixture-c':chief||messages.includes('RESUME_A')?'fixture-b':'fixture');if(chief||messages.includes('RESUME_A'))assert.equal(input.reasoning_effort,messages.includes('UNASSIGNED_MODEL')?'low':'high','selected native reasoning reached provider')
  if(JSON.stringify(input.messages.findLast(m=>m.role==='user')?.content).includes('STOP_NATIVE_REPLY')){stoppedProvider=new Promise(resolve=>res.once('close',resolve));res.writeHead(200,{'Content-Type':'text/event-stream'});res.write('data: '+JSON.stringify({id:'fixture',object:'chat.completion.chunk',created:1,model:'fixture',choices:[{index:0,delta:{role:'assistant',content:'Stopped partial'},finish_reason:null}]})+'\n\n');return}
  if(messages.includes('FAIL_NATIVE_REPLY')){res.writeHead(400,{'Content-Type':'application/json'});res.end(JSON.stringify({error:{message:'fixture reply rejected',type:'invalid_request_error'}}));return}
- const names=input.tools.map(t=>t.function.name);assert.deepEqual(names.sort(),['attachment_read','commander_message','project_hint','project_query','projects']);const calls=input.messages.flatMap(m=>m.tool_calls??[]).map(c=>c.function.name)
+ const names=input.tools.map(t=>t.function.name);assert.deepEqual(names.sort(),chief?['attachment_read',...projectTools]:projectTools);const calls=input.messages.flatMap(m=>m.tool_calls??[]).map(c=>c.function.name)
  let name,args
  if(chief){assert(JSON.stringify(input.messages).includes('参谋长'));assert(input.messages.some(m=>Array.isArray(m.content)&&m.content.some(p=>p.type==='image_url')),'native vision bytes reached provider');if(!calls.includes('attachment_read')){name='attachment_read';args={id:fileUpload.id}}else if(!calls.includes('commander_message')){assert(messages.includes('user-uploaded fixture text'));name='commander_message';args={projectId:p.id,content:'human upload instruction',attachmentIds:[fileUpload.id,imageUpload.id]}}}
  else if(!calls.includes('projects')){name='projects';args={query:'query',limit:1}}
@@ -40,15 +49,41 @@ try{
  const attachment=await load('vendor/deepseek-harness/packages/attachment/attachment-local/lib/index.js');await ctx.plugin(attachment.default,{dshHome:work+'/dsh'}).await()
  const llm=await import('../compat/llm.mjs');await ctx.plugin(llm,{providers:providerProfiles(configuration.resolvedSnapshot().config).providers,credentialSource:{root:work,filename:configuration.filename,revision:configuration.read().revision}}).await()
  closeChat=mountGlobalChat(ctx,{chats,store,legion,configuration,scheduler:{wake(){}}},async()=>{})
+ const notes=Array.from({length:4},(_,i)=>chats.create('Notes '+i))
+ const write=(chat,files=[])=>chats.runtime(chat,'NOTEBOOK_TURN',files,'commander')
+ const results=await Promise.allSettled([write(notes[0]),write(notes[0]),...notes.slice(1).map(chat=>write(chat))])
+ assert.deepEqual(results.map(r=>r.status==='fulfilled'?r.value.status:r.reason.status),['idle',409,'idle','idle',409])
+ assert.deepEqual(notebooks.map(n=>n.tools),[[],[],[]])
+ assert.deepEqual(chatSlots(store),[])
+ const previous=chats.get(notes[0].id)
+ await assert.rejects(chats.runtime(previous,'NOTEBOOK_TURN',[],'commander-b','invalid'),{status:422})
+ assert.deepEqual(chats.get(previous.id),previous,'invalid reasoning must preserve the previous selection and status')
+ const file=Readable.from([Buffer.from('Friday 3pm')]);file.headers={'content-type':'text/plain','x-filename':'meeting.txt'}
+ const minutes=await chats.upload(previous,file)
+ await write(previous,[minutes]);await write(previous);await write(notes[1])
+ assert.deepEqual(notebooks.slice(-3).map(n=>n.tools),[['attachment_read'],['attachment_read'],[]])
+ assert.throws(()=>chats.owned(notes[1].id,[minutes.id]),{status:404})
+ p=store.createProject({mode:'standard',title:'query fixture',origin:'local fixture',goal:'verify conversation isolation'}).project
+ graph=store.projectGraphs(p.id)[0]
+ await write(previous)
+ assert.deepEqual(notebooks.at(-1).tools,['attachment_read',...projectTools])
+ const history=notebooks.at(-1).messages
+ const role=history.find(m=>m.role==='system').content
+ assert.equal(history.filter(m=>JSON.stringify(m.content).includes(role)).length,1,'one copy of the role across file and project changes')
+ assert(!history.some(m=>m.role==='user'&&typeof m.content==='string'&&m.content.includes('redtrace:global-chat')),'no extra role reminders on resume')
+ for(const chat of notes)await chats.remove(chat.id)
  const busy=store.createProject({title:'background fixture',origin:'local fixture',goal:'hold an independent execution slot'}).project
  const background=store.claim(busy.id,'execute',{...configuration.resolvedSnapshot().config.workers[0],name:'background'},store.addStep(busy.id,{description:'independent active work',sourceIds:['origin']}).id)
  const a=chats.create('global A'),b=chats.create('global B');await Promise.all([chats.runtime(a,'CHAT_A query and add fixture Hint'),chats.runtime(b,'CHAT_B query and add fixture Hint')])
  assert.equal(store.run(background.id).status,'running');assert.equal(store.nodes(p.id,['step']).length,0);assert.equal(store.nodes(p.id,['hint']).length,2);assert.notEqual(a.sessionId,legion.campaign(p.id).sessionId)
- await assert.rejects(chats.runtime(chats.get(a.id),'invalid route',[],'missing'),/enabled DSH Commander/);await assert.rejects(chats.runtime(chats.get(a.id),'invalid effort',[],'commander-b','ultra'),/does not support/);
+ await assert.rejects(chats.runtime(chats.get(a.id),'invalid route',[],'missing'),{status:422,message:/enabled DSH conversation model route/})
+ await assert.rejects(chats.runtime(chats.get(a.id),'invalid effort',[],'commander-b','ultra'),/does not support/)
  await chats.runtime(chats.get(a.id),'RESUME_A continue this independent conversation',[],'commander-b','high');assert.equal(chats.get(a.id).selectedWorker,'commander-b');assert.equal(chats.get(a.id).reasoning,'high')
  const pa=await chats.events(chats.get(a.id),0,500,new AbortController().signal),pb=await chats.events(chats.get(b.id),0,500,new AbortController().signal)
  assert(JSON.stringify(pa).includes('Global reply A resumed'));assert(!JSON.stringify(pb).includes('CHAT_A'));assert(!JSON.stringify(pa).includes('CHAT_B'))
  const router=new Router();chatRoutes(router,chats,()=>configuration.resolvedSnapshot().config);http=createServer((req,res)=>{void router.handle(req,res)});await new Promise(r=>http.listen(0,'127.0.0.1',r));const base='http://127.0.0.1:'+http.address().port,chief=chats.chief(p.id),upload=async(bytes,type,name)=>{const response=await fetch(base+'/v2/chats/'+chief.id+'/attachments',{method:'POST',headers:{'content-type':type,'x-filename':encodeURIComponent(name)},body:bytes});assert.equal(response.status,200);return response.json()}
+ await write(chief)
+ assert.deepEqual(notebooks.at(-1).tools,projectTools,'a new project conversation has no files even when another conversation has uploads')
  fileUpload=await upload(Buffer.from('user-uploaded fixture text'),'text/plain','任务.txt')
  const chunk=(type,data)=>{const body=Buffer.concat([Buffer.from(type),data]);let crc=0xffffffff;for(const b of body){crc^=b;for(let i=0;i<8;i++)crc=crc&1?(crc>>>1)^0xedb88320:crc>>>1}const out=Buffer.alloc(body.length+8);out.writeUInt32BE(data.length);body.copy(out,4);out.writeUInt32BE((crc^0xffffffff)>>>0,out.length-4);return out},header=Buffer.alloc(13);header.writeUInt32BE(2);header.writeUInt32BE(2,4);header[8]=8;header[9]=2
  imageUpload=await upload(Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',header),chunk('IDAT',deflateSync(Buffer.from([0,0,170,136,0,170,136,0,0,170,136,0,170,136]))),chunk('IEND',Buffer.alloc(0))]),'image/png','pixel.png')
@@ -62,7 +97,8 @@ try{
  for(;;){const {done,value}=await reader.read();if(done)break;wire+=decoder.decode(value,{stream:true});if(wire.includes('assistant.delta')&&!wire.includes('chat.completed'))sawPartial=true}
  assert(sawPartial,'native deltas reach HTTP before completion');const streamed=wire.trim().split('\n').map(line=>JSON.parse(line));assert(streamed.some(e=>e.kind==='assistant.delta'&&e.content==='Chief '));assert.equal(streamed.at(-1).kind,'chat.completed')
  const pc=await chats.events(chats.get(chief.id),0,500,new AbortController().signal)
- assert(JSON.stringify(pc).includes('Chief reply'));assert.equal(pc.events.find(e=>e.kind==='user.message').attachments.length,2)
+ assert(JSON.stringify(pc).includes('Chief reply'))
+ assert.equal(pc.events.find(e=>e.kind==='user.message'&&e.content.startsWith('CHIEF_TASK')).attachments.length,2)
  const forwarded=legion.messages(p.id,'commander').find(m=>m.sender==='chief');assert.equal(forwarded.attachments.length,2);assert.equal(forwarded.receiver,'commander')
  assert.equal(chats.list().length,2,'chief never appears in global list');assert.equal(store.nodes(p.id,['step']).length,0,'Chief never takes planning/execution ownership')
  await assert.rejects(chats.runtime(chats.get(a.id),'CHAT_A FAIL_NATIVE_REPLY'),/fixture reply rejected/);const failedHistory=await chats.events(chats.get(a.id),0,500,new AbortController().signal);assert.match(failedHistory.events.at(-1).replyError,/fixture reply rejected/);console.log('FAILED_NATIVE_TURN_HISTORY=true')

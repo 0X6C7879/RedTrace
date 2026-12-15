@@ -213,7 +213,7 @@ export async function recoverLegion(ctx,engine,resumeStopped=false,projectId,inc
   return{recovered,unresolved}
 }
 
-/** Benchmark patrols on a fixed clock; General and all Workers remain event-driven. */
+/** Benchmark patrols on a fixed clock; Standard and all Workers remain event-driven. */
 export function createCommanderController(ctx, engine, canRun=()=>true) {
   let closed=true, scheduled=false, cursor=0, watchdogTimer, watchdogWork, checking=false
   const legion=engine.legion, store=engine.store, active=new Map(), timers=new Map(), inspections=new Map(),debounces=new Map(),residents=engine.commanderSessions=new Map()
@@ -221,10 +221,10 @@ export function createCommanderController(ctx, engine, canRun=()=>true) {
   let planningLimits
   const needsQuestionRefill=projectId=>{const limit=engine.configuration.resolvedSnapshot().config.maxBenchmarkTasks;return limit!=null && new LegionStore(store,projectId).questionCapacity(limit).taskSlots>0}
   const release=async id=>{const resident=residents.get(id);residents.delete(id);await resident?.handle.dispose()}
-  // General 'main' is a human-interface agent (ARTEX agent/mainagent.go), not an autonomous loop:
+  // Standard 'main' is a human-interface agent (ARTEX agent/mainagent.go), not an autonomous loop:
   // it runs only when addressed by a pending message, never on FGS/graph progress. The scheduler's
   // planner+worker loop consumes graph deltas and drives the task to completion on its own. This
-  // gate is General-only — Benchmark Commander never reaches it (pending() is behind !periodic at
+  // gate is Standard-only — Benchmark Commander never reaches it (pending() is behind !periodic at
   // its single call site), so its clock patrol is unchanged.
   const pending=projectId=>legion.messages(projectId,'commander').some(m=>m.status==='pending')
   // ARTEX coalesces graph/completion/finding bursts for 800 ms; Benchmark patrol stays on its clock.
@@ -233,8 +233,8 @@ export function createCommanderController(ctx, engine, canRun=()=>true) {
     debounces.set(projectId,setTimeout(()=>{debounces.delete(projectId);wake(projectId)},800))
     debounces.get(projectId).unref()
   }
-  const changed=projectId=>{const project=store.projects().find(p=>p.id===projectId);if(project?.mode==='general'&&project.status==='active')debounce(projectId);else if(project?.mode==='benchmark'&&project.status==='active'&&needsQuestionRefill(projectId)){const c=legion.campaign(projectId);if(c.status==='stopped')return;c.nextInspectionAt=Date.now();legion.saveCampaign(c);wake(projectId)}else if(project?.mode!=='benchmark'||project.status!=='active'||!legion.campaign(projectId).hasSession&&!active.has(projectId))wake(projectId)}
-  const messaged=projectId=>{if(store.project(projectId).mode==='general')debounce(projectId)}
+  const changed=projectId=>{const project=store.projects().find(p=>p.id===projectId);if(project?.mode==='standard'&&project.status==='active')debounce(projectId);else if(project?.mode==='benchmark'&&project.status==='active'&&needsQuestionRefill(projectId)){const c=legion.campaign(projectId);if(c.status==='stopped')return;c.nextInspectionAt=Date.now();legion.saveCampaign(c);wake(projectId)}else if(project?.mode!=='benchmark'||project.status!=='active'||!legion.campaign(projectId).hasSession&&!active.has(projectId))wake(projectId)}
+  const messaged=projectId=>{if(store.project(projectId).mode==='standard')debounce(projectId)}
   const armInspection=(projectId,at)=>{
     clearTimeout(inspections.get(projectId))
     inspections.set(projectId,setTimeout(()=>{inspections.delete(projectId);wake(projectId)},Math.max(0,at-Date.now())))
@@ -311,7 +311,7 @@ export function createCommanderController(ctx, engine, canRun=()=>true) {
           if(!result.unresolved.length){const current=legion.campaign(project.id),config=engine.configuration.resolvedSnapshot().config
             const worker=c.nextWorker?conversationWorker(config,c.nextWorker,project.mode):conversationWorkers(config,project.mode).find(w=>w.name===c.workerName)
             if(worker){const next=recoveryWorker(config,worker,worker),route=configuredConversationModels(config,project.mode).find(r=>r.provider===next.provider&&r.model===next.model);if(route){current.nextWorker=route.name;if(next.provider!==worker.provider||next.model!==worker.model)current.reasoning=undefined}}
-            current.restarts=(c.restarts??0)+1;current.nextInspectionAt=Date.now();legion.saveCampaign(current);store.event(project.id,project.mode==='general'?'legion.planner_restarted':'legion.commander_restarted',null,{restarts:current.restarts,model:current.nextWorker,failureCode:c.failureCode})}
+            current.restarts=(c.restarts??0)+1;current.nextInspectionAt=Date.now();legion.saveCampaign(current);store.event(project.id,project.mode==='standard'?'legion.planner_restarted':'legion.commander_restarted',null,{restarts:current.restarts,model:current.nextWorker,failureCode:c.failureCode})}
         }else if(c.status==='idle')await recoverLegion(ctx,engine,false,project.id,false)
       }
       // Abandoned (goal cancelled) Benchmark tasks keep no agent to release their platform instance; reclaim the slot so the hard concurrency cap is not starved by dead tasks.
@@ -343,7 +343,7 @@ export function createCommanderController(ctx, engine, canRun=()=>true) {
       if(next.active!==inspectionIntervals.active||next.idle!==inspectionIntervals.idle){inspectionIntervals=next;for(const [id] of inspections){const c=legion.campaign(id);c.nextInspectionAt=Date.now()+legion.inspectionDelay(id,config.commanderInspection);legion.saveCampaign(c);armInspection(id,c.nextInspectionAt)}}
       const previous=planningLimits;planningLimits=config
       for(const p of store.projects().filter(p=>p.status==='active')){
-        if(!previous||(p.mode==='general'?previous.maxSteps===config.maxSteps:previous.maxBenchmarkTasks===config.maxBenchmarkTasks&&previous.maxSteps===config.maxSteps))continue
+        if(!previous||(p.mode==='standard'?previous.maxSteps===config.maxSteps:previous.maxBenchmarkTasks===config.maxBenchmarkTasks&&previous.maxSteps===config.maxSteps))continue
         if(p.mode==='benchmark'){const c=legion.campaign(p.id);c.nextInspectionAt=Date.now();legion.saveCampaign(c)}
         store.transaction(()=>store.event(p.id,'planning.capacity_changed',null,{maxSteps:config.maxSteps,maxBenchmarkTasks:p.mode==='benchmark'?config.maxBenchmarkTasks??null:null}))
         if(p.mode==='benchmark')wake(p.id)

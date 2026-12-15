@@ -8,7 +8,7 @@ import { reportContext } from '../src/runner.ts'
 test('Reporter launch contains only the assigned Finding and its supporting Facts', () => {
   const store = new Store(':memory:')
   try {
-    for (const mode of ['benchmark', 'general'] as const) {
+    for (const mode of ['benchmark', 'standard'] as const) {
       const project = store.createProject({ mode, title: 'Reporting fixture', origin: 'Private project scope', goal: 'Private project goal' }).project
       const graph = mode === 'benchmark'
         ? store.createGraph(project.id, { taskKey: 'fixture', title: 'Fixture', origin: 'Private graph scope', goal: 'Private graph goal' })

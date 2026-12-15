@@ -1,8 +1,10 @@
 # 按 CyberRadix（闭环控制）思路优化 RedTrace 架构
 
 > 面向：RedTrace（`github.com/0X6C7879/RedTrace`，授权范围内的防御性安全研究框架）
-> 日期：2026-12-10｜基于当前 `main`（`0c79b37a`）通读代码
+> 日期：2026-12-10｜基于当时的 `main`（`0c79b37a`）通读代码
 > 性质：架构级建议，不含代码改动、不开 PR；全部引用均标注 `文件:行号` 便于核对。
+
+本文沿用旧版本的模式名。`general` 模式现称 `standard`，Benchmark 的 General 角色未改名。见[现行角色表](role-tool-system.md#身份与执行)。
 
 ---
 

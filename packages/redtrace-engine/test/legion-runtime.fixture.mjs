@@ -29,7 +29,7 @@ const model = createServer(async (req, res) => {
     if(names.includes('legion_roster')){const live=await(await fetch(api+'/console/tools')).json();assert(!names.includes('legion_board'));assert(live.tools.some(t=>t.name==='legion_inspect'&&t.roles.includes('general')));assert(live.runs.some(r=>r.visibleSchemas===b.wireTools.length),'Run visible count must match the actual provider Tool Schema list');liveSchemaChecked=true}
     requests.push(b)
     const system = b.messages.filter(m => m.role === 'system').map(m => m.content).join('\n')
-    const role = ['MAIN','PLANNER','SOLDIER'].find(role => system.includes('你是 ' + role))
+    const role = ['MAIN','PLANNER','WORKER'].find(role => system.includes('你是 ' + role))
     if (!role) throw new Error('Missing Legion Mission: ' + system.slice(0,300))
     roles.add(role)
     const textOf=m=>typeof m.content==='string'?m.content:(m.content??[]).map(b=>b.text??'').join('')
@@ -89,7 +89,7 @@ try {
   const deadline = Date.now()+20000
   while (Date.now()<deadline) { try { if ((await fetch(api+'/runtime/config')).ok) break } catch {} if(ended)throw new Error(logs); await delay(50) }
   const call = async (route, body) => { const r=await fetch(api+route,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{}); const v=await r.json();assert.ok(r.ok,JSON.stringify(v)+'\n'+logs);return v }
-  const graph=await call('/v2/projects',{mode:'general',title:'Legion native protocol fixture',origin:'Only authorized local deterministic fixture, no real target',goal:'Verify Planner/Worker collaboration',bootstrap:false}); projectId=graph.project.id
+  const graph=await call('/v2/projects',{mode:'standard',title:'Legion native protocol fixture',origin:'Only authorized local deterministic fixture, no real target',goal:'Verify Planner/Worker collaboration',bootstrap:false}); projectId=graph.project.id
   const acceptedDeadline=Date.now()+45000
   while(Date.now()<acceptedDeadline){const board=await call('/v2/legion?projectId='+projectId);if(board.campaign.status==='stopped')throw Error(JSON.stringify(board.campaign));if(board.projects[0]?.status==='completed'&&board.campaign.status==='idle')break;await delay(20)}
   let inventory;{const until=Date.now()+15000;do{inventory=await call('/console/tools');if(inventory.tools.some(t=>t.name==='legion_inspect'&&t.scopes.length===0))break;await delay(50)}while(Date.now()<until)}
@@ -100,7 +100,7 @@ try {
   const g=await call('/v2/projects/'+projectId), runs=await call('/v2/projects/'+projectId+'/runs')
   assert.equal(g.project.status,'completed');assert.equal(g.steps.length,3);assert.ok(g.steps.every(s=>s.status==='done'));assert.ok(runs.every(r=>r.status==='succeeded')); for (const run of runs) assert.equal(run.worker, run.stepId ? g.steps.find(s=>s.id===run.stepId).role : 'planner')
   assert(g.facts.filter(f=>f.id!=='origin').every(f=>f.evidence.some(e=>e.artifactId)),'Goal acceptance must use retained fixture bytes, not description-only claims')
-  assert.deepEqual([...roles].sort(),['MAIN','PLANNER','SOLDIER'])
+  assert.deepEqual([...roles].sort(),['MAIN','PLANNER','WORKER'])
   const resumed=await call('/v2/legion/command',{projectId,worker:'main'});assert.equal(resumed.sessionId,result.sessionId);assert.equal(resumed.status,'idle');assert.equal((await call('/v2/projects/'+projectId)).steps.length,3)
   const usage=await call('/audit/usage');assert.ok(usage.main>0,'Main coordinator usage must come from actual native assistant messages');assert.ok(usage.planner>0,'Planner usage must come from actual native assistant messages');assert.ok(usage.worker>usage.planner,'Planner four-bucket total stays at or below Worker');assert.ok(usage.total>=usage.main+usage.planner+usage.worker)
   const logPage = await call('/v2/legion/session/events?projectId='+projectId+'&offset=0&limit=100')
@@ -133,7 +133,7 @@ try {
     assert.equal(store.run(runs[0].id).pendingTools.length,0)
     const campaign=JSON.parse(store.db.prepare('SELECT data FROM project_campaigns WHERE project_id=?').get(projectId).data)
     assert.ok(campaign.cursors[projectId].acknowledged>0)
-    console.log('RUN_VISIBLE_SCHEMAS='+JSON.stringify(Object.fromEntries(['MAIN','PLANNER','SOLDIER'].map(role=>[role,[...new Set(requests.filter(b=>b.messages.some(m=>m.role==='system'&&String(m.content).includes('你是 '+role))).map(b=>b.wireTools?.length??b.tools.length))]]))));
+    console.log('RUN_VISIBLE_SCHEMAS='+JSON.stringify(Object.fromEntries(['MAIN','PLANNER','WORKER'].map(role=>[role,[...new Set(requests.filter(b=>b.messages.some(m=>m.role==='system'&&String(m.content).includes('你是 '+role))).map(b=>b.wireTools?.length??b.tools.length))]]))));
   console.log('LEGION_RUNTIME_SUPPORTED=true; roles=Main,Planner,Worker; specialist_workers=0; main_has_no_plan_tools=true; planner_dispatches_worker=true; serial_dependencies=true; shared_fgs=true; planner_acceptance=true; native_message_admission=true; state_and_cursor_persisted=true; commander_native_resume=true; help_reply_admitted=true; model=local-protocol-fixture; commander_native_log_read=true')
   } finally { store.close() }
 } catch (error) {

@@ -462,7 +462,8 @@ function auditPage() {
     providerLabel(provider) {
       return {
         commander: 'Commander',
-        main: '参谋长',
+        main: 'Main',
+        chief: '参谋长',
         general: 'General',
         soldier: 'Soldier',
         planner:'Planner', worker:'Worker',
@@ -843,7 +844,7 @@ function runtimeLog() {
       const follow=changed||(!this.runtimePage&&scroller&&scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<48),tail=events.at(-1)?.key||events.at(-1)?.event_uid||events.at(-1)?.id||'';
       const tailContent=events.at(-1)?.content||'';
       if(changed){this.runtimeScope=scope;this.runtimePage=0;this.selectedRun='all';this.selectedProvider='all';this._openEvents={};this.auditEvidence=null}
-      this.completeHistory=mode==='general';this.selectedTaskId=projectId;this.auditGraphId=graphId;this.events=events.filter(e=>this.completeHistory||this.showRuntimeContext||!['session.context','system.prompt'].includes(e.kind));this.runs=runs;this.reindexEvents();
+      this.completeHistory=mode==='standard';this.selectedTaskId=projectId;this.auditGraphId=graphId;this.events=events.filter(e=>this.completeHistory||this.showRuntimeContext||!['session.context','system.prompt'].includes(e.kind));this.runs=runs;this.reindexEvents();
       if(scroller&&follow&&(changed||tail!==this.runtimeTail||tailContent!==this.runtimeTailContent))this.$nextTick(()=>{scroller.scrollTop=scroller.scrollHeight});this.runtimeTail=tail;this.runtimeTailContent=tailContent;
     },
     runtimeRoles(){return [...new Set(this.events.map(e=>this.eventAgent(e)))].filter(Boolean)},

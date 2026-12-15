@@ -40,7 +40,8 @@ try{
  raw.workers=['commander','general','soldier'].map(role=>({name:role,roles:[role],provider:'fixture',model:'fixture',max_running:20}));raw.runtime={max_project_workers:10,max_running_projects:10}
  })
  const store=new Store(root+'/.redtrace/engine.db')
- for(const [label,mode,role] of [['Benchmark Commander','benchmark',null],['General Planner','general',null],['Benchmark General','benchmark','general'],['Benchmark Soldier','benchmark','soldier'],['Benchmark Specialist','benchmark','soldier'],['General Soldier','general','soldier'],['Custom Executor','general','soldier'],['Reporter','general','soldier']]){
+ // Keep historical capture keys stable for comparisons with earlier snapshots.
+ for(const [label,mode,role] of [['Benchmark Commander','benchmark',null],['General Planner','standard',null],['Benchmark General','benchmark','general'],['Benchmark Soldier','benchmark','soldier'],['Benchmark Specialist','benchmark','soldier'],['General Soldier','standard','soldier'],['Custom Executor','standard','soldier'],['Reporter','standard','soldier']]){
  const p=store.createProject({mode,title:label,origin:'Authorized local fixture scope',goal:'Verify local request context',bootstrap:false}).project;labels[p.id]=label
  if(!role)continue
  const graph=mode==='benchmark'?store.createGraph(p.id,{taskKey:label,title:label,origin:'Local fixture scope',goal:'Verify fixture'}):store.projectGraphs(p.id)[0],s=store.forGraph(p.id,graph.id),fact=s.addFact(p.id,'Necessary dependency',{evidence:[{description:'local fixture'}]})

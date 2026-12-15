@@ -16,8 +16,8 @@ import { TOOL_DOMAINS } from './tool-domains.js'
 import { TASK_PLUGINS } from './task-plugins.js'
 import { executorRole } from './roles.js'
 
-/** Both mode executor identities ('soldier' in benchmark, 'worker' in general) receive the heavy execution tools. */
-const EXECUTOR_TASKS: string[] = [executorRole('benchmark'), executorRole('general')]
+/** Both mode executor identities ('soldier' in benchmark, 'worker' in standard) receive the heavy execution tools. */
+const EXECUTOR_TASKS: string[] = [executorRole('benchmark'), executorRole('standard')]
 
 const VENDOR = 'vendor/deepseek-harness/packages'
 

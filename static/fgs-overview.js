@@ -1,8 +1,32 @@
+// These classic scripts register globals. Load a plugin only after its dependencies succeeded.
+const fgsVendorLoads = new Map();
+function loadFgsVendor(file) {
+  if (fgsVendorLoads.has(file)) return fgsVendorLoads.get(file);
+  const loaded = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = '/static/vendor/' + file;
+    script.onload = () => resolve();
+    script.onerror = () => {
+      fgsVendorLoads.delete(file);
+      script.remove();
+      reject(new Error(`图形组件 ${file.split('?')[0]} 加载失败，请重新打开视图。`));
+    };
+    document.head.append(script);
+  });
+  fgsVendorLoads.set(file, loaded);
+  return loaded;
+}
+window.loadFgs2D = async () => {
+  await Promise.all([loadFgsVendor('dagre.min.js'), loadFgsVendor('cytoscape.min.js')]);
+  await loadFgsVendor('cytoscape-dagre.js');
+};
+
 // Keep Three objects outside Alpine's reactive proxies. This is a disposable view of /graph.
 const fgsOverview = { graph: null, container: null, observer: null, signature: '', selection: null, fitPending: false };
 window.redtraceOverview = {
   overviewQuery: '',
   overviewFrozen: false,
+  overviewMessage: '',
   overviewTypes: [
     { type: 'scope', label: '范围', color: '#94a3b8' },
     { type: 'fact', label: '事实', color: '#82b3ca' },
@@ -58,8 +82,20 @@ window.redtraceOverview = {
     label.textContent = text;
     return label;
   },
+  async openOverview() {
+    this.overviewMessage = '正在加载 3D 总览…';
+    try {
+      await loadFgsVendor('three.min.js?v=0.187.0');
+      await loadFgsVendor('3d-force-graph.min.js?v=1.80.3');
+    } catch (error) {
+      this.overviewMessage = error.message;
+      return;
+    }
+    this.overviewMessage = '';
+    this.$nextTick(() => this.renderOverview());
+  },
   renderOverview() {
-    if (this.appPage !== 'workspace' || this.view !== 'graph' || this.fgsMode !== 'overview' || !this.fgs) return;
+    if (this.overviewMessage || this.appPage !== 'workspace' || this.view !== 'graph' || this.fgsMode !== 'overview' || !this.fgs) return;
     const container = document.getElementById('fgsOverview');
     if (!container?.clientWidth || !container.clientHeight) return;
     if (!fgsOverview.graph) {

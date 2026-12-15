@@ -12,9 +12,9 @@ RedTrace 的默认运行时是 TypeScript、Node 24.15+ 与内置 `node:sqlite`�
 - `Finding`：面向交付的成果，引用支撑它的 Fact；可作为后续 Step 的来源或 Goal 的验收证据，新增后独立唤醒所属 Commander，不等待 Step 结束。
 - `Hint` 与 `Observation`：人工输入和中间记录，不自动提升为 Fact。
 
-SQLite 短事务原子更新图、运行归属、审计和事件序号。每个 Project 独立 Commander Session / STATE / Board / 消息 / 游标；Graph 是任务边界，General 一张主图，Benchmark 每题一张图。Commander 与 Worker 共享既有全局、项目和路由容量并发执行，没有独立 Reason/Decide 执行器。
+SQLite 短事务原子更新图、运行归属、审计和事件序号。每个 Project 有独立的协调者 Session / STATE / Board / 消息 / 游标。Graph 是任务边界，Standard（通用模式）一张主图，Benchmark 每题一张图。项目协调者与 Worker 共享既有全局、项目和路由容量并发执行，没有独立 Reason/Decide 执行器。
 
-Commander 按本项目事件和持久化消息唤醒，读 Board 摘要后按需读取 Graph 增量；legion_finish 仅确认已交付且处理过的 Project 游标。Worker 只读写所属 Graph；图页提示先进入 Commander。完整结构、API 与迁移说明见 [Project Commander 升级说明](../project-commander-20261113/GUIDE.md)。
+Commander 按本项目事件和持久化消息唤醒，读 Board 摘要后按需读取 Graph 增量；legion_finish 仅确认已交付且处理过的 Project 游标。Worker 只读写所属 Graph；图页提示先进入 Commander。
 
 ## 实时维护接口
 
@@ -30,7 +30,7 @@ Worker 用 `sync_step({planVersion})` 接收当前 Step、祖先 Goal 和有效�
 
 ## FGS 图投影
 
-画布永久节点只有 `scope / fact / finding / subgoal / goal`；General 保留原 `origin` 标识；Benchmark 使用注册表的 originId，均显示为 Scope。Goal 在创建时即以 open 状态出现，完成由引用证据的状态更新表达。Step 是持久化的执行记录，不占据永久画布节点；但未完成（pending / running / paused / blocked）的 Step 会作为仅供人工审核的虚拟临时节点叠加在画布端点上：黄色圆形、来源连虚线 `executes` 边、指向目标的 `pursues` 边，完成产出 Fact 后虚拟节点消失、由产出边接管，与旧版开放 Intent 的画布行为一致。该虚拟层由 `liveSteps` 在读取时计算，仅存在于 `/v2/projects/:id/graph` 响应中，不进入导出/快照文件，也不被 `read_graph` 等读图工具读到。
+画布永久节点只有 `scope / fact / finding / subgoal / goal`；Standard 保留原 `origin` 标识；Benchmark 使用注册表的 originId，均显示为 Scope。Goal 在创建时即以 open 状态出现，完成由引用证据的状态更新表达。Step 是持久化的执行记录，不占据永久画布节点；但未完成（pending / running / paused / blocked）的 Step 会作为仅供人工审核的虚拟临时节点叠加在画布端点上：黄色圆形、来源连虚线 `executes` 边、指向目标的 `pursues` 边，完成产出 Fact 后虚拟节点消失、由产出边接管，与旧版开放 Intent 的画布行为一致。该虚拟层由 `liveSteps` 在读取时计算，仅存在于 `/v2/projects/:id/graph` 响应中，不进入导出/快照文件，也不被 `read_graph` 等读图工具读到。
 
 `src/fgs.ts` 在读取时投影原始记录，不建立第二份图数据库：Scope 关联目标范围；Step 的每个来源连接其全部 Fact 产出；Fact 支撑 Finding；产出关联推进的 Goal；验收证据连接 Goal；Subgoal 指向父 Goal。目标归属与验收证据分开标记，Step 结束不会自动证明 Goal 达成。取消或失败的 Step 仍保留已提交产出的来源关系。边保留 Step ID，可进入执行面板查看来源、全部产出和各次运行日志。
 
@@ -42,7 +42,7 @@ Worker 用 `sync_step({planVersion})` 接收当前 Step、祖先 Goal 和有效�
 
 ## DSH 原生能力插件
 
-凡是 DSH 原生提供的通用 Agent 能力,不再自研 Skill/MCP;RedTrace 只保留安全任务编排(FGS、Benchmark 的 Commander / General / Soldier、General 模式的 Planner / Worker、Intent 调度、Worker/Provider 路由、Fact/Finding/Step、共享 Resource、审计)。通用能力分两类进入插件管理页(`/__redtrace/plugins`,manifest 位于 `.redtrace/plugins.json`):
+凡是 DSH 原生提供的通用 Agent 能力,不再自研 Skill/MCP;RedTrace 只保留安全任务编排(FGS、Benchmark 的 Commander / General / Soldier、Standard 模式的 Main / Planner / Worker、Intent 调度、Worker/Provider 路由、Fact/Finding/Step、共享 Resource、审计)。通用能力分两类进入插件管理页(`/__redtrace/plugins`,manifest 位于 `.redtrace/plugins.json`):
 
 **会话级能力栈**——`packages/redtrace-dsh/src/execution-tools.ts` 在每个 Execute 会话的 scoped 上下文里挂载,插件运行才挂载，启停对运行中的 Execute 会话生效。每个会话先 `isolate` 再挂载服务,并发 Execute 互不冲突,会话结束自动清理(后台任务、PTY、spill 文件句柄随会话销毁):
 

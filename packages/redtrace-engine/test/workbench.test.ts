@@ -22,32 +22,33 @@ test('Worker labels restart within each FGS and omit a singleton role suffix',()
  }finally{store.close()}
 })
 import {ChatStore,chatTools} from '../src/chat.ts'
+import {Check} from 'typebox/value'
 import {serveEngine} from '../src/index.ts'
 import {Scheduler} from '../src/scheduler.ts'
 import type {EngineConfig,Step,Json} from '../src/types.ts'
 const worker={name:'fixture',roles:['soldier','general','worker'] as NonNullable<import('../src/types.ts').Worker['roles']>,backend:'mock' as const,provider:'mock',model:'fixture',enabled:true,maxRunning:4,priority:0}
 const specialist={name:'CodeAudit',responsibilities:'review the assigned endpoint',capabilities:['source audit'],scope:'local fixture endpoint only'}
-for(const mode of ['benchmark','general'] as const)test(mode+(mode==='benchmark'?' preserves custom Agents and STATE relay':' uses Worker Steps and STATE relay'),async t=>{
+for(const mode of ['benchmark','standard'] as const)test(mode+(mode==='benchmark'?' preserves custom Agents and STATE relay':' uses Worker Steps and STATE relay'),async t=>{
  const store=new Store(':memory:');t.after(()=>store.close());const p=store.createProject({mode,title:'fixture',origin:'authorized local fixture',goal:'verify'}).project,legion=new LegionStore(store,p.id)
  const graph=mode==='benchmark'?store.createGraph(p.id,{taskKey:'a',title:'a',origin:'local',goal:'verify'}):store.projectGraphs(p.id)[0]
  const mission={role:(mode==='benchmark'?'soldier':'worker') as 'soldier'|'worker',taskKey:'a',graphId:graph.id,description:'first independent angle',sourceIds:[graph.originId],...(mode==='benchmark'?{specialist}:{})},a=spawnTask(legion,p.id,mission),b=spawnTask(legion,p.id,{...mission,description:'second independent angle',specialist:undefined})
  assert.deepEqual(store.node<Step>(p.id,a.id,'step').specialist,mode==='benchmark'?specialist:undefined)
  assert.throws(()=>spawnTask(legion,p.id,mission),/different angle/)
- if(mode==='general')assert.throws(()=>legion.spawn(p.id,{...mission,specialist:undefined,role:'scout' as never}),/Scout is retired/)
+ if(mode==='standard')assert.throws(()=>legion.spawn(p.id,{...mission,specialist:undefined,role:'scout' as never}),/Scout is retired/)
  const r=store.claim(p.id,'execute',worker,a.id);store.addFact(p.id,'first run evidence',{runId:r.id,creator:worker.name});legion.requestHandoff(r.id,'confirmed source and failed angle');store.finishRun(r.id,'cancelled');legion.completeHandoff(p.id,a.id);const successor=store.claim(p.id,'execute',worker,a.id)
  store.addFact(p.id,'second run evidence',{runId:successor.id,creator:worker.name});assert.deepEqual(readWorkerInstances(store,p.id).workers.map(w=>w.facts),[1,1]);assert.equal(successor.predecessorRunId,r.id);assert.deepEqual(store.node<Step>(p.id,a.id,'step').specialist,mode==='benchmark'?specialist:undefined)
  const instances=readWorkerInstances(store,p.id).workers;assert.deepEqual(instances.map(w=>w.label),mode==='benchmark'?['CodeAudit1','CodeAudit2']:['Worker1','Worker2']);assert.equal(new Set(instances.map(w=>w.id)).size,2)
  legion.park(p.id,'a','verified blocker','new evidence');assert.equal(store.node<Step>(p.id,b.id,'step').status,'parked')
 })
 
-test('Benchmark ownership transfers from Soldier planner to General without duplicating TodoList; general Planner alone plans',async t=>{
+test('Benchmark ownership transfers from Soldier planner to General without duplicating TodoList; Standard Planner alone plans',async t=>{
  const store=new Store(':memory:');t.after(()=>store.close());const p=store.createProject({mode:'benchmark',title:'fixture',origin:'local',goal:'verify'}).project,legion=new LegionStore(store,p.id),g=store.createGraph(p.id,{taskKey:'a',title:'a',origin:'local',goal:'verify'})
  const spawn=(role:'soldier'|'general',description:string)=>{const step=spawnTask(legion,p.id,{role,taskKey:'a',graphId:g.id,description,sourceIds:[g.originId]});const r=role==='general'?store.forGraph(p.id,g.id).claim(p.id,'plan',worker):store.claim(p.id,'execute',worker,step.id);return legionTools(store.forGraph(p.id,g.id),r.id,p.id,null,()=>{})}
  const first=spawn('soldier','first planner'),todo=first.find(t=>t.name==='TodoWrite')!;await todo.execute('write',{todos:[{content:'verified stage',status:'in_progress'}]})
  assert(!spawn('soldier','different angle').some(t=>t.name==='TodoWrite'))
  const general=spawn('general','complex multi-stage escalation');assert(general.some(t=>t.name==='TodoWrite'));await assert.rejects(todo.execute('stale',{todos:[]}),/ownership transferred/)
  assert.equal(legion.planningTodos(p.id).list(g.id).length,1)
- const q=store.createProject({mode:'general',title:'general',origin:'local',goal:'verify'}).project,qg=store.projectGraphs(q.id)[0],l=new LegionStore(store,q.id)
+ const q=store.createProject({mode:'standard',title:'standard',origin:'local',goal:'verify'}).project,qg=store.projectGraphs(q.id)[0],l=new LegionStore(store,q.id)
  assert(!legionTools(store,'commander',q.id,null,()=>{}).some(t=>t.name==='TodoWrite'))
  const qplan=store.forGraph(q.id,qg.id).claim(q.id,'plan',worker)
  assert(legionTools(store,qplan.id,q.id,null,()=>{}).some(t=>t.name==='TodoWrite'))
@@ -55,9 +56,9 @@ test('Benchmark ownership transfers from Soldier planner to General without dupl
  assert(!legionTools(store,r.id,q.id,null,()=>{}).some(t=>['TodoWrite','legion_goal','legion_accept'].includes(t.name)))
 })
 
-test('Legacy General Scout identity and mission are left intact on reopen',()=>{
+test('Legacy Standard Scout identity and mission are left intact on reopen',()=>{
  const dir=mkdtempSync(path.join(os.tmpdir(),'workbench-migration-'));try{
-  let s=new Store(dir+'/db'),p=s.createProject({mode:'general',title:'legacy',origin:'local',goal:'verify'}).project,step=s.addStep(p.id,{description:'existing recon',sourceIds:['origin']});step.role='scout';s.saveNode(step);s.close()
+  let s=new Store(dir+'/db'),p=s.createProject({mode:'standard',title:'legacy',origin:'local',goal:'verify'}).project,step=s.addStep(p.id,{description:'existing recon',sourceIds:['origin']});step.role='scout';s.saveNode(step);s.close()
   s=new Store(dir+'/db');assert.equal(s.node<Step>(p.id,step.id,'step').role,'scout');assert.equal(s.node<Step>(p.id,step.id,'step').description,'existing recon');assert.equal(s.events(p.id).filter(e=>e.type==='legion.role_migrated').length,0);s.close();s=new Store(dir+'/db');assert.equal(s.events(p.id).filter(e=>e.type==='legion.role_migrated').length,0);s.close()
  }finally{rmSync(dir,{recursive:true,force:true})}
 })
@@ -87,7 +88,7 @@ test('Planner conversation reads all planning Runs with scoped messages, history
   const engine = await serveEngine({ root, port: 0, autoStart: false })
   t.after(async () => { await engine.close(); rmSync(root, { recursive: true, force: true }) })
   const store = engine.store, legion = engine.legion
-  const project = store.createProject({ mode: 'general', title: 'Planning history', origin: 'local fixture', goal: 'verify' }).project
+  const project = store.createProject({ mode: 'standard', title: 'Planning history', origin: 'local fixture', goal: 'verify' }).project
   const graph = store.projectGraphs(project.id)[0], scoped = store.forGraph(project.id, graph.id)
   const first = scoped.claim(project.id, 'plan', worker)
   store.runEvent(first.id, 'assistant.message', { content: 'previous Planner transcript' })
@@ -117,7 +118,7 @@ test('Planner conversation reads all planning Runs with scoped messages, history
   })
   store.finishRun(execution.id, 'failed', 'fixture completed')
   for (let i = 0; i < 101; i++) store.saveRun({ ...store.run(execution.id), id: `worker-history-${i}` })
-  const foreign = store.createProject({ mode: 'general', title: 'Other project', origin: 'local fixture', goal: 'verify' }).project
+  const foreign = store.createProject({ mode: 'standard', title: 'Other project', origin: 'local fixture', goal: 'verify' }).project
   const foreignRun = store.forGraph(foreign.id, store.projectGraphs(foreign.id)[0].id).claim(foreign.id, 'plan', worker)
   store.runEvent(foreignRun.id, 'assistant.message', { content: 'foreign Planner transcript' })
   legion.message(foreign.id, 'commander', foreignRun.id, 'MESSAGE', 'foreign Planner instruction')
@@ -140,7 +141,7 @@ test('Planner conversation reads all planning Runs with scoped messages, history
   }
   assert.deepEqual(sender(previousReport.id), { role: 'planner', label: 'Planner1' })
   assert.deepEqual(sender(report.id), { role: 'worker', label: 'Worker1' })
-  assert.deepEqual(sender(previousMessage.id), { role: 'main', label: '参谋长' })
+  assert.deepEqual(sender(previousMessage.id), { role: 'main', label: 'Main' })
   const latest = await read('activity=plan&before=' + Number.MAX_SAFE_INTEGER + '&limit=1')
   assert.deepEqual(latest.events.map((event: any) => event.run_id), [current.id])
   assert.equal(latest.hasMore, true)
@@ -187,7 +188,7 @@ test('empty Planner history leaves a usable incremental cursor for the first rec
   const root = mkdtempSync(path.join(os.tmpdir(), 'empty-planner-conversation-'))
   const engine = await serveEngine({ root, port: 0, autoStart: false })
   t.after(async () => { await engine.close(); rmSync(root, { recursive: true, force: true }) })
-  const store = engine.store, project = store.createProject({ mode: 'general', title: 'First planning cycle', origin: 'local fixture', goal: 'verify' }).project
+  const store = engine.store, project = store.createProject({ mode: 'standard', title: 'First planning cycle', origin: 'local fixture', goal: 'verify' }).project
   const base = `http://127.0.0.1:${(engine.server.address() as { port: number }).port}/v2/projects/${project.id}/conversation?activity=plan`
   const emptyResponse = await fetch(base + '&before=' + Number.MAX_SAFE_INTEGER)
   assert.equal(emptyResponse.status, 200)
@@ -226,7 +227,7 @@ test('overview bounds recent workers and history keeps stable labels without che
 })
 
 test('global DSH chats consume existing global and route capacity without serializing Workers',async t=>{
- const store=new Store(':memory:');t.after(()=>store.close());const p=store.createProject({mode:'general',title:'parallel',origin:'local',goal:'verify'}).project,legion=new LegionStore(store),chats=new ChatStore(store),chat=chats.create('occupied');chats.save({...chat,status:'running',workerName:worker.name})
+ const store=new Store(':memory:');t.after(()=>store.close());const p=store.createProject({mode:'standard',title:'parallel',origin:'local',goal:'verify'}).project,legion=new LegionStore(store),chats=new ChatStore(store),chat=chats.create('occupied');chats.save({...chat,status:'running',workerName:worker.name})
  for(let i=0;i<3;i++)spawnTask(legion,p.id,{role:'worker',taskKey:'angle-'+i,description:'work '+i,sourceIds:['origin']})
  const config={workers:[{...worker,maxRunning:3}],providers:{},maxProjectWorkers:3,maxRunningProjects:1,maxSteps:null,workspaceRoot:'/tmp',executeTimeout:5,concludeTimeout:1} as EngineConfig
  let release!:()=>void;const wait=new Promise<void>(r=>release=r),scheduler=new Scheduler(store,config,async()=>wait)
@@ -237,13 +238,20 @@ test('independent global conversations use real DSH tools, persistence and nativ
  const result=await promisify(execFile)(process.execPath,[new URL('./global-chat.fixture.mjs',import.meta.url).pathname],{maxBuffer:2e6});assert.match(result.stdout,/GLOBAL_CHAT_NATIVE=true/)
 })
 
-test('General Chief is project-scoped, on-demand, independently persistent, and cannot write FGS or escape Project',async t=>{
- const store=new Store(':memory:');t.after(()=>store.close());const p=store.createProject({mode:'general',title:'one',origin:'local',goal:'verify'}).project,q=store.createProject({mode:'general',title:'two',origin:'local',goal:'verify'}).project,chats=new ChatStore(store),chief=chats.chief(p.id),other=chats.chief(q.id);
+test('Standard Chief is project-scoped, on-demand, independently persistent, and cannot write FGS or escape Project',async t=>{
+ const store=new Store(':memory:');t.after(()=>store.close());const p=store.createProject({mode:'standard',title:'one',origin:'local',goal:'verify'}).project,q=store.createProject({mode:'standard',title:'two',origin:'local',goal:'verify'}).project,chats=new ChatStore(store),chief=chats.chief(p.id),other=chats.chief(q.id);
  assert.equal(chats.chief(p.id).id,chief.id);assert.notEqual(chief.sessionId,other.sessionId);assert.equal(chats.list().length,0);assert.equal(chief.status,'idle');
  new LegionStore(store,p.id).planningTodos(p.id).replace(store.projectGraphs(p.id)[0].id,[{content:'真实 Commander 阶段',status:'in_progress'}]);
- const tools=chatTools(store.forProject(p.id),chief,chats);await assert.rejects(tools.find(t=>t.name==='project_query')!.execute('plan',{projectId:p.id,kind:'plan'}),/only by Planner/);assert(!tools.some(t=>['legion_spawn','legion_goal','TodoWrite'].includes(t.name)));
+ const tools=chatTools(store.forProject(p.id),chief,chats), query=tools.find(t=>t.name==='project_query')!
+ const plan={projectId:p.id,kind:'plan'}
+ assert.equal(Check(query.parameters,plan),false)
+ assert.equal(Check(query.parameters,{projectId:p.id,kind:'progress'}),true)
+ assert.equal(Check(query.parameters,{projectId:p.id,kind:'progress',graphId:'',nodeId:''}),false)
+ assert.equal(Check(chatTools(store).find(t=>t.name==='project_query')!.parameters,plan),true)
+ await assert.rejects(query.execute('plan',plan),{status:403,message:/only by Planner/})
+ assert(!tools.some(t=>['legion_spawn','legion_goal','TodoWrite'].includes(t.name)))
  const projects=await tools.find(t=>t.name==='projects')!.execute('query',{});assert.equal((projects.details as any[]).length,1);
- await assert.rejects(tools.find(t=>t.name==='project_query')!.execute('escape',{projectId:q.id,kind:'graphs'}),/scope|Project/i);
+ await assert.rejects(query.execute('escape',{projectId:q.id,kind:'graphs'}),/scope|Project/i);
  await tools.find(t=>t.name==='commander_message')!.execute('deliver',{projectId:p.id,content:'adjust from human'});assert.equal(new LegionStore(store,p.id).messages(p.id,'commander')[0].sender,'chief');assert.equal(store.nodes(p.id,['step']).length,0);
  store.db.prepare('DELETE FROM projects WHERE id=?').run(p.id);assert.throws(()=>chats.get(chief.id),/not found/);
 })

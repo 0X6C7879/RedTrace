@@ -24,7 +24,7 @@ const atomOf = (view: ReturnType<typeof projectFrontier>, handle: string, hypoth
   view.goals.flatMap(g => g.atoms).find(a => a.handle === handle && a.hypothesis === hypothesis)!
 
 test('an atom is (handle, action, hypothesis, state, evidence); dedupe key is hash(handle, action, hypothesis)', () => {
-  const view = projectFrontier(graph('general', [
+  const view = projectFrontier(graph('standard', [
     fact('f1', { subject: 'web-01', condition: { identity: 'anon', method: 'POST', payloadClass: 'SQLi' }, outcome: 'denied-for-identity' }, { stepId: 's1', producerStepIds: ['s0'] }),
   ]))
   const a = atomOf(view, 'web-01', 'SQLi')
@@ -36,7 +36,7 @@ test('an atom is (handle, action, hypothesis, state, evidence); dedupe key is ha
 })
 
 test('a worker confirmed outcome is a CLAIM, not a terminal positive — it stays in the frontier (gate only, 增量 3)', () => {
-  const view = projectFrontier(graph('general', [
+  const view = projectFrontier(graph('standard', [
     fact('f1', { subject: 'A', condition: { identity: 'anon', payloadClass: 'RCE' }, outcome: 'confirmed' }),
   ]))
   const a = atomOf(view, 'A', 'RCE')
@@ -49,7 +49,7 @@ test('a worker confirmed outcome is a CLAIM, not a terminal positive — it stay
 })
 
 test('handle folds in condition.path; hypothesis falls back to the free-text vector', () => {
-  const view = projectFrontier(graph('general', [
+  const view = projectFrontier(graph('standard', [
     fact('f1', { subject: 'web-01', vector: 'XSS', condition: { identity: 'anon', path: '/search' }, outcome: 'not-applicable' }),
   ]))
   const a = atomOf(view, 'web-01 /search', 'XSS')
@@ -58,7 +58,7 @@ test('handle folds in condition.path; hypothesis falls back to the free-text vec
 })
 
 test('leavesUntested seeds 已发现未测 (discovered) leads that never override a tested atom', () => {
-  const view = projectFrontier(graph('general', [
+  const view = projectFrontier(graph('standard', [
     fact('f1', { subject: 'A', condition: { identity: 'anon', payloadClass: 'SQLi' }, outcome: 'not-applicable', leavesUntested: ['XSS', 'SQLi'] }),
   ]))
   assert.equal(atomOf(view, 'A', 'SQLi').state, 'not-applicable') // the 'SQLi' lead shares the tested atom's key and never downgrades it
@@ -69,7 +69,7 @@ test('leavesUntested seeds 已发现未测 (discovered) leads that never overrid
 })
 
 test('strongest signal wins on one dedupe key: a claim outranks a prior negative', () => {
-  const view = projectFrontier(graph('general', [
+  const view = projectFrontier(graph('standard', [
     fact('f1', { subject: 'A', condition: { identity: 'anon', method: 'GET', payloadClass: 'XSS' }, outcome: 'denied-for-identity' }),
     fact('f2', { subject: 'A', condition: { identity: 'anon', method: 'GET', payloadClass: 'XSS' }, outcome: 'confirmed' }),
   ]))
@@ -84,7 +84,7 @@ test('atoms are grouped by the goal their producing step pursues; convergence = 
     { id: 'root', projectId: 'p', kind: 'goal', description: 'root', parentId: null, status: 'open', evidenceIds: [], creator: 'x', createdAt: '2026-01-01' },
     { id: 'g1', projectId: 'p', kind: 'goal', description: 'web', parentId: 'root', status: 'open', evidenceIds: [], creator: 'x', createdAt: '2026-01-01' },
   ]
-  const view = projectFrontier(graph('general', [
+  const view = projectFrontier(graph('standard', [
     fact('f1', { subject: 'A', condition: { identity: 'anon', payloadClass: 'SQLi' }, outcome: 'not-applicable' }, { stepId: 's1' }),
     fact('f2', { subject: 'B', condition: { identity: 'anon', payloadClass: 'XSS' }, outcome: 'blocked' }, { stepId: 's1' }),
   ], [step('s1', 'running', 'g1')], false, goals))

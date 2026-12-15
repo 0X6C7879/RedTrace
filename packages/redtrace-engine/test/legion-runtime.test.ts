@@ -25,7 +25,7 @@ test('shipped DSH host executes Planner/Worker identities, HELP reply, shared FG
   assert.match(result.stdout, /MCP_CONFIG_WATCH=true/);assert.match(result.stdout, /planner_acceptance=true/); assert.match(result.stdout, /main_has_no_plan_tools=true/); assert.match(result.stdout, /planner_dispatches_worker=true/); assert.match(result.stdout, /help_reply_admitted=true/); assert.match(result.stdout, /commander_native_resume=true/)
 })
 
-test('General Worker has no delegation or plan tools and messages never become Facts', async t => {
+test('Standard Worker has no delegation or plan tools and messages never become Facts', async t => {
   const {store,legion,project}=fixture(t),step=spawnTask(legion,project.id,{role:'worker',taskKey:'a',description:'work',sourceIds:['origin']}),run=store.claim(project.id,'execute',worker,step.id)
   const tools=legionTools(store,run.id,project.id,null,()=>{})
   assert(!tools.some(t=>['legion_spawn','legion_step','TodoWrite','legion_todos','legion_accept'].includes(t.name)))

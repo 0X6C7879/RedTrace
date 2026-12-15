@@ -45,7 +45,7 @@ test('Workers cannot delegate; custom specialists use Worker identity and foreig
  const {store,legion,project}=fixture(t),parent=legion.spawn(project.id,mission),run=store.claim(project.id,'execute',worker,parent.id)
  assert.throws(()=>legion.spawn(project.id,{...mission,parentRunId:run.id}),/Delegating Run is not active/)
  assert.equal(store.addStep(project.id,{...mission,specialist:{name:'expert',responsibilities:'x',capabilities:['x'],scope:'x'}}).specialist?.name,'expert')
- assert.throws(()=>store.addStep(project.id,{...mission,role:'invalid' as any}),/Invalid general role/)
+ assert.throws(()=>store.addStep(project.id,{...mission,role:'invalid' as any}),/Invalid standard role/)
  assert.throws(()=>store.addStep(project.id,{...mission,taskKey:''}),/taskKey/)
 })
 
@@ -227,7 +227,7 @@ test('HTTP Step schema persists roles and Project artifact endpoint enforces bou
   t.after(async () => { await engine.close(); rmSync(root, { recursive: true, force: true }) })
   const address = engine.server.address() as import('node:net').AddressInfo
   const base = 'http://127.0.0.1:' + address.port
-  const created = await fetch(base + '/v2/projects', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode:'general', title: 'fixture', origin: 'local fixture', goal: 'proof' }) })
+  const created = await fetch(base + '/v2/projects', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode:'standard', title: 'fixture', origin: 'local fixture', goal: 'proof' }) })
   assert.equal(created.status, 201)
   const project = (await created.json()).project
   const stepResponse = await fetch(base + '/v2/projects/' + project.id + '/steps', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(mission) })

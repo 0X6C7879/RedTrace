@@ -87,7 +87,7 @@ export class LegionStore {
   tactics(projectId:string,at=Date.now(),boardGraphs?:ProjectGraph[]) {
     const projectGraphs=boardGraphs??this.store.projectGraphs(projectId),projectSteps=this.nodeFields(projectId,'step',['id','graphId','status','factIds','taskKey','goalId'])
     const tasks=new Set([...projectGraphs.filter(g=>g.taskKey).map(g=>g.taskKey!),...projectSteps.map(s=>s.taskKey??s.goalId)])
-    if(this.store.project(projectId).mode==='general') return []
+    if(this.store.project(projectId).mode==='standard') return []
     const senior='general'
     const stepsByTask=Map.groupBy(projectSteps,s=>s.taskKey),stepIds=new Set(projectSteps.filter(s=>s.taskKey!=null).map(s=>s.id))
     const runs=this.runFields(projectId,['id','stepId','graphId','activity','status','startedAt','endedAt','error','worker'],"activity='plan' OR step_id IN (SELECT value FROM json_each(?))",[JSON.stringify([...stepIds])]),runsByStep=Map.groupBy(runs,r=>r.stepId),plannerRuns=Map.groupBy(runs.filter(r=>r.activity==='plan'),r=>r.graphId)
@@ -151,7 +151,7 @@ export class LegionStore {
   }
   inspectionDelay(projectId:string,interval={active:60,idle:90}) {
     const project=this.store.project(projectId)
-    if(project.mode==='general')return interval.idle*1000
+    if(project.mode==='standard')return interval.idle*1000
     return this.recommendationTasks(projectId,true).length?interval.active*1000:interval.idle*1000
   }
   private recommendationTasks(projectId:string,activeOnly:boolean) {
@@ -226,9 +226,9 @@ export class LegionStore {
   }
   boardSummary(taskKey?:string, detail=false) {
     const id=this.owner(),project=this.store.project(id),campaign=this.campaign(id),budget=this.budget(Date.now(),id)
-    const graphs=this.store.projectGraphs(id).filter(g=>(project.mode==='general'||g.type==='benchmark_task')&&(!taskKey||g.taskKey===taskKey))
+    const graphs=this.store.projectGraphs(id).filter(g=>(project.mode==='standard'||g.type==='benchmark_task')&&(!taskKey||g.taskKey===taskKey))
     const steps=this.store.nodes<Step>(id,['step']).filter(s=>!s.deleted),runs=this.store.runs(id).filter(r=>['running','paused','unknown'].includes(r.status))
-    if(project.mode==='general') return {projectId:id,sessionId:campaign.sessionId,cursors:campaign.cursors,platformRecords:undefined,details:undefined,lines:[
+    if(project.mode==='standard') return {projectId:id,sessionId:campaign.sessionId,cursors:campaign.cursors,platformRecords:undefined,details:undefined,lines:[
       `Project ${id} ${project.status}; cursor=${campaign.cursors[id]?.acknowledged??0}`,
       ...graphs.map(g=>`graph=${g.id} origin=${g.originId} goal=${g.goalId}`),
       ...steps.map(s=>`${s.id} ${s.status} goal=${s.goalId} dependsOn=${(s.dependsOn??[]).join(',')||'-'}; ${s.description.slice(0,160)}`),
@@ -312,12 +312,12 @@ export class LegionStore {
     return this.store.transaction(() => {
       this.active(projectId)
       if (this.budget(Date.now(),projectId).phase === 'ended') throw new HttpError(409, 'Campaign has ended; no new Missions')
-      if (this.store.project(projectId).mode === 'general') {
-        if (mission.role !== executorRole('general') || mission.escalationReason) throw new HttpError(422, 'General mode dispatches Planner-assigned Worker or custom Executor Steps')
+      if (this.store.project(projectId).mode === 'standard') {
+        if (mission.role !== executorRole('standard') || mission.escalationReason) throw new HttpError(422, 'Standard mode dispatches Planner-assigned Worker or custom Executor Steps')
       }
       if (mission.specialist) mission = { ...mission, role: executorRole(this.store.project(projectId).mode) }
       requiredText(mission.taskKey, 'taskKey')
-      const graphs=this.store.projectGraphs(projectId), graph=mission.graphId ? this.store.projectGraph(projectId,mission.graphId) : graphs.find(g=>g.taskKey===mission.taskKey) ?? (this.store.project(projectId).mode==='general'?graphs[0]:undefined)
+      const graphs=this.store.projectGraphs(projectId), graph=mission.graphId ? this.store.projectGraph(projectId,mission.graphId) : graphs.find(g=>g.taskKey===mission.taskKey) ?? (this.store.project(projectId).mode==='standard'?graphs[0]:undefined)
       if(!graph) throw new HttpError(422,'Initialize the task Graph before creating a Mission')
       const mode = this.store.project(projectId).mode
       if (mode === 'benchmark' && maxBenchmarkTasks !== null) {
@@ -334,7 +334,7 @@ export class LegionStore {
         }
       }
       if (isGraphPlannerRole(mission.role)) return this.store.addPlanner(projectId,graph.id,mission)
-      if (mode === 'general' && mission.role !== executorRole(mode)) throw new HttpError(422, 'General mode requires Worker')
+      if (mode === 'standard' && mission.role !== executorRole(mode)) throw new HttpError(422, 'Standard mode requires Worker')
       if (!mission.parentRunId) {
         const active = this.steps(projectId, mission.taskKey).filter(s => ['pending','running','paused'].includes(s.status))
         if (active.some(s => s.role === mission.role && s.description === mission.description)) throw new HttpError(409, 'Assign a different angle from the active Worker')

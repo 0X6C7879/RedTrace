@@ -1,5 +1,5 @@
 import { domainAction } from '../../redtrace-dsh/src/tool-domains.ts'
-import { FIXED_ROLES, LEGACY_GENERAL_ROLES, MODE_ROLES } from '../../redtrace-dsh/src/roles.ts'
+import { FIXED_ROLES, LEGACY_ROLE_ALIASES, MODE_ROLES } from '../../redtrace-dsh/src/roles.ts'
 import { createHash, createHmac, createCipheriv, createDecipheriv, randomBytes, timingSafeEqual } from 'node:crypto'
 import { closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
@@ -89,7 +89,7 @@ export class Configuration {
     if (!raw || !Array.isArray(raw.workers)) throw new HttpError(503, 'Configuration workers must be an array')
     const version = typeof raw.role_version === 'number' ? raw.role_version : 0
     if (raw.role_version !== 2 && raw.role_version !== 3 && raw.role_version !== 4) {
-      const mapped = Object.fromEntries(['commander','general','soldier'].map(r=>[r,LEGACY_GENERAL_ROLES[r]]))
+      const mapped = Object.fromEntries(['commander','general','soldier'].map(r=>[r,LEGACY_ROLE_ALIASES[r]]))
       for (const worker of raw.workers) {
         const roles = worker.roles ?? MODE_ROLES.benchmark
         worker.roles = [...new Set([...roles, ...roles.flatMap(role => mapped[role] ? [mapped[role] as NonNullable<Worker['roles']>[number]] : [])])]
@@ -101,7 +101,7 @@ export class Configuration {
       if (raw.tasks) for (const [old,role] of Object.entries(mapped)) if (!raw.tasks[role] && raw.tasks[old]) raw.tasks[role] = { ...raw.tasks[old] }
     }
     if (version < 4) {
-      const roles = (values: string[]) => [...new Set(values.map(role => role === 'commander' ? role : LEGACY_GENERAL_ROLES[role] ?? role))] as NonNullable<Worker['roles']>
+      const roles = (values: string[]) => [...new Set(values.map(role => role === 'commander' ? role : LEGACY_ROLE_ALIASES[role] ?? role))] as NonNullable<Worker['roles']>
       for (const worker of raw.workers) if (worker.roles) worker.roles = roles(worker.roles)
       for (const setting of Object.values(raw.tool_settings ?? {})) {
         if (setting.roles) setting.roles = roles(setting.roles)

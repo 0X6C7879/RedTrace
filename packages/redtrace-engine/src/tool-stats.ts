@@ -1,5 +1,5 @@
 import type { Store } from './store.ts'
-import { queryNumber } from './http.ts'
+import { projectMode, queryNumber } from './http.ts'
 
 interface CallCounts {
   name: string; action: string | null; calls: number; succeeded: number; failed: number; unfinished: number; commandFailed: number; last_call: string | null
@@ -7,7 +7,8 @@ interface CallCounts {
 
 /** One row per native call, including PTC children; starts are not outcomes. */
 export function toolStatistics(store: Store, url: URL, names: string[]) {
-  const [project, mode, role, from, to, name] = ['projectId', 'mode', 'role', 'from', 'to', 'tool'].map(key => url.searchParams.get(key) ?? '')
+  const [project, modeInput, role, from, to, name] = ['projectId', 'mode', 'role', 'from', 'to', 'tool'].map(key => url.searchParams.get(key) ?? '')
+  const mode = modeInput && projectMode(modeInput)
   const offset = queryNumber(url, 'offset', 0), limit = queryNumber(url, 'limit', 100, 1, 200)
   const query = `WITH filtered AS MATERIALIZED (
     SELECT * FROM tool_calls WHERE name IN (SELECT value FROM json_each(?)) ${project ? 'AND project_id=?' : ''}

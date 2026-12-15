@@ -138,7 +138,7 @@ test('many-to-many Finding folding preserves raw Facts, active dependencies and 
   assert.equal(store.graph(id).facts.length, 3)
 })
 
-test('explicit General report request uses a Worker workflow, saves/updates an Artifact and never produces Facts', async t => {
+test('explicit Standard report request uses a Worker workflow, saves/updates an Artifact and never produces Facts', async t => {
   const { root, store, project, activate } = fixture(t), id = project.id
   const a = store.addFact(id, 'Local fixture returned literal proof', { title: 'Fixture proof', evidence: [{ description: 'fixture stdout, not live vulnerability proof' }] })
   const finding = store.addFinding(id, { title: 'Fixture vulnerability', description: 'Verified deterministic fixture only', type: 'fixture', severity: 'low', assetIds: ['fixture-target'], factIds: [a.id] })
@@ -240,7 +240,7 @@ test('REST accepts Markdown Doc before any Run, keeps legacy clients and exposes
     const value = await response.json() as any; assert.ok(response.ok, JSON.stringify(value)); return value
   }
   try {
-    const created = await call('/v2/projects', { mode: 'general', title: 'REST fixture', origin: 'authorized fixture only', goal: 'verify' }), prefix = '/v2/projects/'+created.project.id
+    const created = await call('/v2/projects', { mode: 'standard', title: 'REST fixture', origin: 'authorized fixture only', goal: 'verify' }), prefix = '/v2/projects/'+created.project.id
     const fact = await call(prefix+'/facts', { title: 'Verified response', description: 'Original summary', doc: '# Real fixture execution\nLiteral stdout: proof', evidence: [{ description: 'fixture stdout: proof' }] })
     assert.ok(fact.doc.artifactId)
     const legacy = await call(prefix+'/facts', { description: 'Historical client summary。Unchanged body', evidence: [] })

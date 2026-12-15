@@ -84,7 +84,7 @@ test('HTTP deletes and merges are absent in both modes; cancellation and Goal up
   const url='http://127.0.0.1:'+(engine.server.address() as {port:number}).port
   const call=async(route:string,method='GET',body?:unknown)=>{const response=await fetch(url+route,{method,...(body?{headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{})});return{status:response.status,data:await response.json() as any}}
   try {
-    for(const mode of ['general','benchmark'] as const){
+    for(const mode of ['standard','benchmark'] as const){
       const p=engine.store.createProject({mode,title:mode,origin:'Fixture',goal:'Verified'}).project
       const graph=mode==='benchmark'?engine.store.createGraph(p.id,{taskKey:'fixture',title:'fixture',origin:'Task scope',goal:'Task proof'}):engine.store.projectGraphs(p.id)[0]
       const scoped=engine.store.forGraph(p.id,graph.id),base='/v2/projects/'+p.id,query='?graphId='+graph.id

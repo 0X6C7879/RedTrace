@@ -12,10 +12,10 @@ for (const role of ['general','soldier'] as const) test(`${role}: localized Benc
   for (const rule of [/仅任务 Planner 维护完整持久 TodoList/, /planningTodos/, /每真实阶段一项/, /acceptance\/stepIds\/factIds/, /留存 Fact 实际满足验收/, /并发执行，非终身尝试/, /Running\/预留 Paused\/Unknown/, /完成释槽/, /dependsOn=已有前置 Step ID/, /独立方向并发/]) assert.match(text, rule)
 })
 
-test('General-mode planning, pure Executors and report-only delivery stay distinct', () => {
-  const general = legionMission(plannerRole('general'),'general')
-  for (const rule of [/唯一 Planner/, /不执行任务/, /不另建 Planner\/编队/, /800 ms/, /15 秒本地 watchdog/, /不等 Worker\/不重放未知动作/, /legion_plan\(\{action:"done"/, /原 Worker\/Session/, /不自动触发报告/]) assert.match(general, rule)
-  for (const mode of ['benchmark','general'] as const) {
+test('Standard-mode planning, pure Executors and report-only delivery stay distinct', () => {
+  const standardPlanner = legionMission(plannerRole('standard'),'standard')
+  for (const rule of [/唯一 Planner/, /不执行任务/, /不另建 Planner\/编队/, /800 ms/, /15 秒本地 watchdog/, /不等 Worker\/不重放未知动作/, /legion_plan\(\{action:"done"/, /原 Worker\/Session/, /不自动触发报告/]) assert.match(standardPlanner, rule)
+  for (const mode of ['benchmark','standard'] as const) {
     const executor = legionMission(executorRole(mode),mode,false)
     for (const rule of [/Step Executor/, /taskPlanner.receiver/, /不用 legion_inspect \(action=roster\)/, /仅指定 Planner 维护 Todo\/验收/, /不委派\/全局调度/, /job_output\(wait:true\)/]) assert.match(executor, rule)
     assert.doesNotMatch(executor, /action=write|action=accept/)

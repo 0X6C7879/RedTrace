@@ -16,8 +16,8 @@ test('Worker reasoning overrides the model policy and otherwise inherits it', as
       { name: 'benchmark-general', provider: 'magpie', model: 'venus/deepseek-flash', roles: ['general'], reasoning: 'max' },
       { name: 'benchmark-soldier', provider: 'magpie', model: 'venus/deepseek-flash', roles: ['soldier'], reasoning: 'high' },
       { name: 'benchmark-commander', provider: 'magpie', model: 'venus/deepseek-flash', roles: ['commander'], reasoning: 'high' },
-      { name: 'general-planner', provider: 'magpie', model: 'venus/deepseek-flash', roles: ['general'] },
-      { name: 'general-worker', provider: 'magpie', model: 'venus/deepseek-flash', roles: ['soldier'], reasoning: 'high' },
+      { name: 'standard-planner', provider: 'magpie', model: 'venus/deepseek-flash', roles: ['planner'] },
+      { name: 'standard-worker', provider: 'magpie', model: 'venus/deepseek-flash', roles: ['worker'], reasoning: 'high' },
     ] })
     assert.deepEqual(config.workers.map(worker => worker.reasoning), ['max', 'high', 'high', 'auto_max', 'high'])
     const llm = { async resolveModelInfo(provider: string, model: string) { return { provider, id: model, name: model, reasoning: { efforts: ['off', 'low', 'high', 'max'].map(id => ({ id, name: id })) } } } }

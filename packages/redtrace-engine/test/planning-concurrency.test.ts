@@ -53,11 +53,11 @@ test('resident planning tools enforce live Max Step in both project modes and qu
   assert.equal(new LegionStore(store, p.id).questionCapacity(config.maxBenchmarkTasks).activeTasks, 1)
   config = { ...config, maxBenchmarkTasks: 2 }; await spawn('B')
   assert.equal(new LegionStore(store, p.id).questionCapacity(config.maxBenchmarkTasks).taskSlots, 0)
-  const g = store.createProject({ mode: 'general', title: 'directions', origin: 'local fixture', goal: 'verify' }).project
+  const g = store.createProject({ mode: 'standard', title: 'directions', origin: 'local fixture', goal: 'verify' }).project
   config={...config,maxSteps:1}
   const gplan = store.forGraph(g.id, store.projectGraphs(g.id)[0].id).claim(g.id, 'plan', { name: 'fixture', backend: 'mock' })
-  const general = legionTools(store, gplan.id, g.id, 1, () => {}, config, undefined, () => config)
-  const add = (description: string) => general.find(t => t.name === 'legion_step')!.execute('fixture', { description, sourceIds: ['origin'] })
+  const standardTools = legionTools(store, gplan.id, g.id, 1, () => {}, config, undefined, () => config)
+  const add = (description: string) => standardTools.find(t => t.name === 'legion_step')!.execute('fixture', { description, sourceIds: ['origin'] })
   await add('direction one'); await add('direction two')
   config = { ...config, maxSteps: 2 }; await add('direction three')
   assert.equal(store.planningCapacity(g.id, config.maxSteps).remainingSteps, 2)
@@ -89,13 +89,13 @@ test('Scheduler fills question slots first, refills on completion and hot-loads 
   } finally { await scheduler.close(); store.close(); rmSync(root, { recursive: true, force: true }) }
 })
 
-test('General Max Step limits execution of existing queued directions, excludes unmet dependencies and hot-loads upward', async () => {
-  const root = mkdtempSync(path.join(os.tmpdir(), 'general-frontier-')), c = new Configuration(root); c.initialize()
+test('Standard Max Step limits execution of existing queued directions, excludes unmet dependencies and hot-loads upward', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'standard-frontier-')), c = new Configuration(root); c.initialize()
   const config = { ...c.resolvedSnapshot().config, maxProjectWorkers: 10, maxSteps: 2,
     workers: [{ name: 'pool', enabled: true, priority: 0, maxRunning: 20, backend: 'mock' as const, provider: 'mock', model: 'mock', roles: ['worker' as const] }] }
   const store = new Store(':memory:'), done = new Map<string, () => void>()
   const scheduler = new Scheduler(store, config, async ({ run, signal }) => new Promise<void>(resolve => { done.set(run.id, resolve); signal.addEventListener('abort', () => resolve(), { once: true }) }))
-  const p = store.createProject({ mode: 'general', title: 'directions', origin: 'local fixture', goal: 'verify' }).project
+  const p = store.createProject({ mode: 'standard', title: 'directions', origin: 'local fixture', goal: 'verify' }).project
   store.stepLimit=()=>null
   const first = store.addStep(p.id, { description: 'independent A', sourceIds: ['origin'] })
   store.addStep(p.id, { description: 'independent B', sourceIds: ['origin'] })
@@ -132,9 +132,9 @@ test('settings and planner contracts retain one Max Step setting for both modes'
   const root = path.resolve(import.meta.dirname, '../../..'), html = readFileSync(root + '/static/index.html', 'utf8')
   assert(html.includes('最大题目并发')); assert(html.includes('每张 Graph 执行 Step 上限'))
   assert(html.includes('max_benchmark_tasks:Number(value.tasks.commander.max_benchmark_tasks)'))
-  const general = legionMission('planner','general')
+  const standardPlanner = legionMission('planner','standard')
   const benchmark = readFileSync(root + '/packages/redtrace-engine/prompts/benchmark-commander.md', 'utf8')
-  assert(general.includes('非终身尝试/创建预算/队列目标'))
+  assert(standardPlanner.includes('非终身尝试/创建预算/队列目标'))
   assert(benchmark.includes('先填满 targetTasks 内不同合格任务，再增援'))
   assert(benchmark.includes('Max Step 是每 Graph 并发执行上限'))
 })

@@ -8,7 +8,7 @@ import type {EngineConfig,Step,Run} from '../src/types.ts'
 const worker={name:'fixture',backend:'mock' as const,provider:'mock',model:'mock',enabled:true,maxRunning:4,priority:0}
 const config={workspaceRoot:'/tmp/redtrace-final-contract',maxSteps:2} as EngineConfig
 
-for(const mode of ['general','benchmark'] as const)test(mode+' Executor receives real Planner identity and FGS evidence/cursors, never Planner scheduling fields',async()=>{
+for(const mode of ['standard','benchmark'] as const)test(mode+' Executor receives real Planner identity and FGS evidence/cursors, never Planner scheduling fields',async()=>{
  const store=new Store(':memory:');try{
  const p=store.createProject({mode,title:'contract',origin:'local',goal:'verify'}).project,g=mode==='benchmark'?store.createGraph(p.id,{taskKey:'T',title:'T',origin:'local',goal:'verify'}):store.projectGraphs(p.id)[0],s=store.forGraph(p.id,g.id)
  if(mode==='benchmark')store.addPlanner(p.id,g.id,{description:'plan',sourceIds:[g.originId]})
@@ -28,7 +28,7 @@ for(const mode of ['general','benchmark'] as const)test(mode+' Executor receives
  }finally{store.close()}
 })
 
-test('General Planner round input is bounded: incremental rounds drop full overview/scope, carry only frontier+deltas',()=>{
+test('Standard Planner round input is bounded: incremental rounds drop full overview/scope, carry only frontier+deltas',()=>{
  const store=new Store(':memory:');try{
  const p=store.createProject({title:'resume',origin:'local',goal:'verify'}).project,g=store.projectGraphs(p.id)[0],s=store.forGraph(p.id,g.id)
  const run=s.claim(p.id,'plan',worker)
