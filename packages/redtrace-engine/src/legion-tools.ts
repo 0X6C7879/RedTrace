@@ -17,6 +17,20 @@ import type { Step, Goal, GraphPlanner } from './types.ts'
 import { HttpError } from './types.ts'
 import { LegionStore } from './legion-store.ts'
 
+const CONCURRENCY_SAFE_LEGION_TOOLS: Record<string, (args: any) => boolean> = {
+  legion_board: () => true,
+  legion_roster: () => true,
+  legion_read_run: () => true,
+  legion_read_changes: () => true,
+  legion_read_node: () => true,
+  legion_triggers: () => true,
+  legion_todos: () => true,
+  legion_models: () => true,
+  legion_experience_search: () => true,
+  legion_evidence_read: () => true,
+  legion_state: args => !args?.summary,
+}
+
 export function legionTools(store: Store, actor: string, projectId: string | undefined, maxSteps: number | null, finish: () => void, config?: EngineConfig, todos?: CommanderTodos, currentConfig?: () => EngineConfig): AgentTool[] {
   if(projectId)store=store.forProject(projectId)
   const legion = new LegionStore(store,projectId), commander = actor === 'commander', benchmark = !!projectId && store.project(projectId).mode === 'benchmark'
@@ -24,6 +38,7 @@ export function legionTools(store: Store, actor: string, projectId: string | und
   const stepLimit = () => currentConfig ? currentConfig().maxSteps : maxSteps
   const tool =(name: string, description: string, parameters: any, execute: (args: any, signal?: AbortSignal) => unknown, terminate: boolean | ((args: any) => boolean) = false): AgentTool => ({
     name, label: name, description, parameters, executionMode: 'sequential',
+    ...(CONCURRENCY_SAFE_LEGION_TOOLS[name] ? { isConcurrencySafe: CONCURRENCY_SAFE_LEGION_TOOLS[name] } : {}),
     async execute(_id, args, signal) {
       validateToolArguments(name, parameters, args)
       if(commander) {
@@ -43,7 +58,7 @@ export function legionTools(store: Store, actor: string, projectId: string | und
   const assignment = { specialist:Type.Optional(specialistSchema), escalationReason:Type.Optional(text) }
   const roster = tool('legion_roster',"读真实 Worker Run、specialist、性能、前任和状态；按每分钟/Token 的确证成效互补编队或 STATE 接力，不把自述作 Fact。",Type.Object(commander&&!benchmark?{projectId:text}:{},{additionalProperties:false}),()=>readWorkerInstances(store,projectId!,{limit:100}).workers.filter(w=>commander||w.graphId===step?.graphId).map(w=>({runId:w.id,label:w.label,stepId:w.stepId,role:w.role,specialist:w.specialist,taskKey:w.taskKey,status:w.status,worker:w.worker,facts:w.facts,tokens:w.tokens,elapsedMs:w.elapsedMs,predecessorRunId:w.predecessorRunId,error:w.error})))
   const inspection = commander && !benchmark ? [
-    tool('legion_evidence_read',"分页读本 Project 留存且校验 hash 的 Artifact；二进制为 base64，不依赖 producer Run/Session。",Type.Object({...(!benchmark?scope:{}),artifactId:text,offset:Type.Optional(Type.Integer({minimum:0})),length:Type.Optional(Type.Integer({minimum:1,maximum:7600}))},{additionalProperties:false}),args=>{if(!config)throw new Error('Runtime configuration unavailable');return new ProjectEvidence(store,config.workspaceRoot).read(project(args),args.artifactId,args.offset,args.length)}),
+    tool('legion_evidence_read',"分页读本 Project 留存且校验 hash 的 Artifact；二进制为 base64，不依赖 producer Run/Session。",Type.Object({...(!benchmark?scope:{}),artifactId:text,offset:Type.Optional(Type.Integer({minimum:0})),length:Type.Optional(Type.Integer({minimum:1,maximum:7600}))},{additionalProperties:false}),(args,signal)=>{if(!config)throw new Error('Runtime configuration unavailable');return new ProjectEvidence(store,config.workspaceRoot).readPage(project(args),args.artifactId,args.offset,args.length,signal)}),
     tool('legion_read_run',"先读 Audit 摘要索引；query 搜索，after/before 分页，eventId 展开单条原文。默认不含 Thinking/重复参数。",Type.Object({...(!benchmark?scope:{}),runId:text,after:Type.Optional(Type.Integer({minimum:0})),before:Type.Optional(Type.Integer({minimum:1})),limit:Type.Optional(Type.Integer({minimum:1,maximum:100})),query:Type.Optional(text),eventId:Type.Optional(Type.Integer({minimum:1})),includeThinking:Type.Optional(Type.Boolean())},{additionalProperties:false}),args=>readRunTrace(store,project(args),args.runId,args,undefined)),
   ] : []
   if(commander&&benchmark) return [roster,...inspection,
@@ -62,7 +77,7 @@ export function legionTools(store: Store, actor: string, projectId: string | und
     tool('legion_reactivate',"旧执行/未知结果结清后恢复 Park 任务。",Type.Object({taskKey:text,reason:text},{additionalProperties:false}),args=>legion.reactivate(projectId!,args.taskKey,args.reason)),
     tool('legion_models',"列出配置内角色模型/容量，不含凭据。",Type.Object({},{additionalProperties:false}),()=>config?.workers.map(w=>({name:w.name,roles:w.roles,enabled:w.enabled,provider:w.provider,model:w.model,maxRunning:w.maxRunning,priority:w.priority}))??[]),
     tool('legion_commander_model',"选择下轮巡检的配置内 Commander 模型。",Type.Object({worker:text},{additionalProperties:false}),args=>{if(!config?.workers.some(w=>w.name===args.worker&&w.enabled&&w.roles?.includes(coordinatorRole(benchmark?'benchmark':'standard'))))throw new HttpError(422,'Invalid Commander route');const c=legion.campaign();c.nextWorker=args.worker;legion.saveCampaign(c);return{nextWorker:args.worker}}),
-    tool('legion_deadline',"显式设置 epoch 毫秒截止时间。",Type.Object({deadline:Type.Integer({minimum:1})},{additionalProperties:false}),args=>legion.setDeadline(args.deadline)),
+    tool('legion_deadline',"显式设置截止时间，二选一：minutes=从现在起的分钟数（任务描述给出赛事时长时用），deadline=epoch 毫秒。不猜预算。",Type.Object({minutes:Type.Optional(Type.Integer({minimum:1})),deadline:Type.Optional(Type.Integer({minimum:1}))},{additionalProperties:false}),args=>legion.setDeadline(args.deadline??Date.now()+args.minutes!*60000)),
     tool('legion_platform_list',"刷新平台并初始化任务；CTFy 未绑定时返回比赛列表，按用户目标传 competition_id 再调用，选择保存在当前 Project。",Type.Object({competition_id:Type.Optional(Type.String({minLength:1,maxLength:128,pattern:'^[A-Za-z0-9_-]+$'}))},{additionalProperties:false}),async(args,signal)=>{
       const runtime=settings()
       if(!runtime)throw Error('Runtime configuration unavailable')
@@ -168,7 +183,7 @@ export function legionTools(store: Store, actor: string, projectId: string | und
     tool('legion_commander_model', "选下轮配置内 Commander 模型，存 STATE 并等本轮结清；不建 key 池/模型 fallback。",Type.Object({worker:text}),args=>{if(!config?.workers.some(w=>w.name===args.worker&&w.enabled&&w.roles?.includes(coordinatorRole(benchmark?'benchmark':'standard'))))throw new HttpError(422,'Invalid Commander route');const c=legion.campaign();c.nextWorker=args.worker;legion.saveCampaign(c);return{nextWorker:args.worker}}),
     tool('legion_models', "读配置内角色模型/容量，不含凭据；provider 轮询仍由 DSH 管。",Type.Object({}),()=>config?.workers.map(w=>({name:w.name,roles:w.roles,provider:w.provider,model:w.model,enabled:w.enabled,maxRunning:w.maxRunning,priority:w.priority}))??[]),
     tool('legion_reassign', "在确证安全工具边界按 STATE 将活动 Worker 换为同角色模型/新 Run，不重放未决调用。",Type.Object({projectId:text,runId:text,nextWorker:text,summary:text}),args=>{const run=store.run(args.runId);if(run.projectId!==args.projectId||!run.stepId)throw new HttpError(403,'Run belongs to another Project');const step=store.node<Step>(args.projectId,run.stepId,'step');if(!config?.workers.some(w=>w.enabled&&w.name===args.nextWorker&&w.roles?.includes(executionRole(store.project(projectId!).mode,step.role))))throw new HttpError(422,'Replacement route does not support this role');return legion.requestHandoff(run.id,args.summary,args.nextWorker)}),
-    tool('legion_deadline', "显式设 epoch 毫秒截止时间，不猜预算；截止前按剩余工作决定派遣或收尾。", Type.Object({ deadline: Type.Integer({ minimum: 1 }) }), args => legion.setDeadline(args.deadline)),
+    tool('legion_deadline', "显式设截止时间，不猜预算；二选一：minutes=从现在起的分钟数，deadline=epoch 毫秒。截止前按剩余工作决定派遣或收尾。", Type.Object({ minutes: Type.Optional(Type.Integer({ minimum: 1 })), deadline: Type.Optional(Type.Integer({ minimum: 1 })) }), args => legion.setDeadline(args.deadline ?? Date.now() + args.minutes! * 60000)),
     tool('legion_board', "读≤100 行 Board：HELP、异常、活动任务、待结结果、其他任务；FGS 详情按需读。", Type.Object({}), () => legion.boardSummary()),
     tool('legion_read_changes',"分页读 Project FGS 增量；legion_finish 仅可确认已交付 cursor，读取≠处理。", Type.Object({ projectId: text, graphId:Type.Optional(text), after: Type.Optional(Type.Integer({ minimum: 0 })), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })) }), args => args.graphId ? store.forGraph(project(args),args.graphId).graphDelta(project(args),args.after,args.limit) : legion.readChanges(project(args), args.after, args.limit)),
     tool('legion_read_node', "读当前 FGS 节点/关联 Fact 摘要；detail=doc 展开 Doc/Evidence/Report 引用，legion_evidence_read 读原字节。", Type.Object({ projectId: text, id: text, detail: Type.Optional(Type.Union([Type.Literal('summary'), Type.Literal('doc')])) }), args => store.readNode(args.projectId, args.id, args.detail)),

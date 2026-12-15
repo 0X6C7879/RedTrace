@@ -29,12 +29,9 @@ import type { RuntimeCatalog } from './console-api.ts'
 import { dshUpdateRoutes } from './dsh-update.ts'
 import { ProbeRegistry, ProbeRunner, defaultRegistry } from './probe.ts'
 import { probeRoutes } from './probe-api.ts'
-import { OracleRegistry, GateRunner, defaultOracles } from './gate.ts'
-import { gateRoutes } from './gate-api.ts'
 
-export { Store, Scheduler, Configuration, Router, LegionStore, ProjectEvidence, ProbeRegistry, ProbeRunner, defaultRegistry, OracleRegistry, GateRunner, defaultOracles }
+export { Store, Scheduler, Configuration, Router, LegionStore, ProjectEvidence, ProbeRegistry, ProbeRunner, defaultRegistry }
 export type { Probe, AtomDraft, Handle, OperationTaskSpec } from './probe.ts'
-export type { Oracle, GateRecipe, GateVerdict } from './gate.ts'
 export type * from './types.ts'
 export type { ProbeModel, DiscoverModels } from './config-api.ts'
 export type { StepUpdate } from './store.ts'
@@ -62,6 +59,7 @@ export async function createEngine(options: { root: string; database?: string; c
   }
   const scheduler = new Scheduler(store,config,runTask,options.selectWorker), router = new Router()
   store.stepLimit = () => configuration.resolvedSnapshot().config.maxSteps
+  store.tactics = () => configuration.resolvedSnapshot().config.tactics!
   const experience = new LegionExperience(store,configuration.workspaceRoot)
   router.add('GET', '/v2/legion', c => {const id=c.url.searchParams.get('projectId');return id?{...new LegionStore(store,id).board(),transfers:experience.transfers(id)}:{projects:store.projects().map(p=>({id:p.id,title:p.title,mode:p.mode,status:p.status}))}})
   router.add('GET','/v2/projects/:project/commander',c=>{
@@ -105,7 +103,6 @@ export async function createEngine(options: { root: string; database?: string; c
   const operations = new Operations(store, root, adapterGate)
   operationRoutes(router, operations)
   probeRoutes(router, operations, store)
-  gateRoutes(router, operations, store)
   verbRoutes(router, operations, adapterGate)
   const deletion = new ProjectDeletion(store, operations, root, configuration.workspaceRoot)
   deletion.stopRuntime=id=>scheduler.stopProject(id)

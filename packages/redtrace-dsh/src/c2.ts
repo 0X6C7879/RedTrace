@@ -181,6 +181,7 @@ export function apply(ctx: ToolContext, config: { types?: TaskType[]; toolEnable
       required: ['listener_id'],
       additionalProperties: false,
     },
+    isConcurrencySafe: () => true,
     async execute(args, execution) {
       const task = taskFor(execution, types)
       return query(task, `/projects/${encodeURIComponent(task.projectId)}/c2/listeners/${encodeURIComponent(String(args.listener_id))}/oneliner-kinds`, execution.signal)

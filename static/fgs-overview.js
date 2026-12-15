@@ -43,7 +43,7 @@ window.redtraceOverview = {
     { state: 'not-applicable', color: '#475569' },
     { state: 'blocked', color: '#d59797' },
   ],
-  // Goal/Step status is not an observation: an accepted Goal must not share the gate-only positive colour.
+  // Goal and Step colours reflect their own status, independently of Fact observations.
   overviewStatuses: [
     { status: 'achieved', label: '目标已验收', color: '#e3cf6e' },
     { status: 'running', label: '执行中', color: '#83b7dd' },
@@ -52,7 +52,6 @@ window.redtraceOverview = {
   ],
   overviewNodeState(node, observation) {
     if (observation) {
-      if (observation.verified && observation.outcome === 'confirmed') return 'positive';
       if (observation.candidate) return 'discovered';
       return { confirmed: 'testing', inconclusive: 'testing', 'denied-for-identity': 'negative', 'not-applicable': 'not-applicable', blocked: 'blocked' }[observation.outcome];
     }

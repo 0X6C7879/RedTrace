@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { pipeline } from 'node:stream/promises'
 import { Readable } from 'node:stream'
 import { mkdir, rm } from 'node:fs/promises'
-import { Check } from 'typebox/value'
+import { validateToolArguments } from '../src/tool-validation.ts'
 import { chatSlots, chatTools, conversationWorkers, configuredConversationModels, conversationWorker } from '../src/chat.ts'
 import { modelRouteName } from '../src/models.ts'
 import { HttpError } from '../src/types.ts'
@@ -105,7 +105,7 @@ export function mountGlobalChat(ctx,engine,refresh) {
           if(emit)scoped.on('llm/stream',async function*(options,next){for await(const chunk of next()){if(String(options.sessionId)===chat.sessionId&&['text-delta','reasoning-delta'].includes(chunk.type))for(const row of eventProjection(projection,{type:'assistant/chunk',data:{chunk}}))emit({...row,run_id:chat.sessionId});yield chunk}})
           if(emit)scoped.on('session/event',(session,event)=>{if(String(session.id)===chat.sessionId)for(const row of eventProjection(projection,event))emit({...row,run_id:chat.sessionId,source:event.data?.source,attachments:(event.data?.content??[]).filter(b=>b.type==='image'||b.type==='file')})})
           scoped.on('agent/error',({error})=>{failure=error})
-          for(const tool of chatTools(chat.projectId?store.forProject(chat.projectId):store,chat,chats,resources))scoped.tools.register({redtrace:true,name:tool.name,description:tool.description,parameters:JSON.parse(JSON.stringify(tool.parameters)),output:{schema:{type:'object',additionalProperties:true},render:(_args,v)=>v.content},async execute(args,execution){if(!Check(tool.parameters,args))throw new Error('Invalid tool arguments');return tool.execute(execution.callId??'',args,execution.signal)}})
+          for(const tool of chatTools(chat.projectId?store.forProject(chat.projectId):store,chat,chats,resources))scoped.tools.register({redtrace:true,name:tool.name,description:tool.description,parameters:JSON.parse(JSON.stringify(tool.parameters)),...(tool.isConcurrencySafe?{isConcurrencySafe:tool.isConcurrencySafe}:{}),output:{schema:{type:'object',additionalProperties:true},render:(_args,v)=>v.content},async execute(args,execution){validateToolArguments(tool.name,tool.parameters,args);return tool.execute(execution.callId??'',args,execution.signal)}})
         }},resume)
         chats.save({...chats.get(chat.id),hasSession:true})
         const cancel=()=>handle.agent.cancel({kind:'hook',reason:'Global conversation cancelled'})

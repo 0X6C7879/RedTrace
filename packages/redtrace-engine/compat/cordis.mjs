@@ -5,7 +5,6 @@ import { runtimeCatalog, mountToolSettings, mountMcpRoleTools, platformToolEnabl
 import { inspectToolCatalog } from './tool-catalog.mjs'
 import { mountLegionContext } from './legion-context.mjs'
 import { Type } from 'typebox'
-import { validateToolArguments } from '../src/tool-validation.ts'
 import { body, queryNumber } from '../src/http.ts'
 import { mountGlobalChat } from './chat.mjs'
 import { attachLegionMailbox, runCommander, createCommanderController, readCommanderLog } from './legion.mjs'
@@ -17,7 +16,7 @@ import { createPlanGuard } from '../src/plan-guard.ts'
 import { taskTodoOwner, taskTodoPlanner } from '../src/legion-todos.ts'
 import { legionTools } from '../src/legion-tools.ts'
 import { taskPlanningContext, efficiencyToolAvailable, graphTools, activityPrompt, activityLimits, graphUpdate, livePlan, launchContext, reportContext, runMock } from '../src/runner.ts'
-import { verbTools, verbToolAvailable, resourceTools } from '../src/capability-verbs.ts'
+import { verbTools, verbToolAvailable, resourceTools, projectRemotePrerequisites, remoteToolPrereqSatisfied } from '../src/capability-verbs.ts'
 import { PluginManager, registerPluginRoutes } from '../../redtrace-dsh/lib/plugins.js'
 import { load, mount, repoRoot } from '../../redtrace-dsh/lib/loader.js'
 import { mountExecutionTools } from '../../redtrace-dsh/lib/execution-tools.js'
@@ -50,6 +49,10 @@ export function executionEvidenceReadGuard(directory, cwd) {
 }
 
 export { providerProfiles, modelRouteName } from '../src/models.ts'
+
+const stableJson = value => JSON.stringify(value, (_key, entry) => entry && typeof entry === 'object' && !Array.isArray(entry)
+  ? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => a.localeCompare(b)))
+  : entry)
 
 export function mountActivityPrompt(scoped, store, run, step) {
   scoped.systemPrompt.section({ name: 'redtrace:fgs', order: 0, text: () => activityPrompt(step, store.project(run.projectId).mode, !!step && taskTodoOwner(step,store)) })
@@ -171,6 +174,8 @@ export async function apply(ctx, options) {
     'redtrace-domain': { name: 'redtrace-domain', async apply(scoped) { await applyDomain(scoped, { mcpConfigs: engine.capabilities.mcpConfigs() }); await refresh() } },
   }
   const sessionRefresh = new Map()
+  const sessionEventHandlers = new Map()
+  ctx.on('session/event', (session, event) => sessionEventHandlers.get(String(session.id))?.(session, event))
   const manager = new PluginManager(ctx, runtime, repoRoot, load, replacements, async () => {
     inspectedCatalog = {}
     await engine.operations.synchronizeAdapters()
@@ -220,7 +225,7 @@ export async function apply(ctx, options) {
       worker: worker.name, sessionId: run.id, server: options.server, executionProfile: step?.executionProfile ?? 'direct' }
     if (!shared.presets.has(task.type)) throw new Error(`Cordis task preset ${task.type} is disabled`)
     const cwd = run.workspaceRoot ?? path.join(config.workspaceRoot, run.projectId); await mkdir(cwd, { recursive: true })
-    let finished = false, concludeOnly = false, timedOut = false, handle, legionMailbox
+    let finished = false, concludeOnly = false, timedOut = false, handle, legionMailbox, onScopedSessionEvent
     let refreshLiveTools = () => {}
     const finishActivity = error => {
       finished = true
@@ -249,11 +254,13 @@ export async function apply(ctx, options) {
     const ownSpillRead = executionEvidenceReadGuard(sessionDir(path.join(runtime.sessionRoot, 'spill'), run.id), cwd)
     const setup = async scoped => {
       let refreshMcp=()=>{}, refreshExecutionTools=async()=>{}
+      const c2ListenerReady = () => projectRemotePrerequisites(verbRuntime, run.projectId).hasC2Listener
+      let lastHasC2Listener = !reporting && !planning ? c2ListenerReady() : false
       if (!reporting && !planning) {
         // Skills mount DSH-natively from the project root skills catalog; the
         // agent discovers and loads them through the skill tool on demand.
         scoped = await mountExecutionTools(scoped, { task, cwd, sessionRoot: runtime.sessionRoot, skillsDir: runtime.skillsDir, toolsDir: path.join(repoRoot, 'tools'), available: id => manager.availableForTask(id),
-          toolEnabled: name => platformToolEnabled(engine, name, task.type),
+          toolEnabled: name => platformToolEnabled(engine, name, task.type) && (!(name === 'c2_payload' || name.startsWith('c2_payload_')) || c2ListenerReady()),
           onRefresh: refresh => { refreshExecutionTools=refresh } })
       }
       if (!reporting && !planning) refreshMcp=mountMcpRoleTools(scoped,ctx)
@@ -261,12 +268,11 @@ export async function apply(ctx, options) {
       if (planning) scoped.tools.guard(ownSpillRead)
       if (!reporting) {
         mountLegionContext(scoped,ctx,{store,legion:engine.legion,run,message})
-        scoped.on('agent/error',({error})=>{task.failure=error;const current=store.run(run.id);current.failureCode=error?.code??'PROCESS_EXIT';store.saveRun(current)})
+        scoped.on('agent/error',({error})=>{task.failure=error;store.transaction(()=>{const current=store.run(run.id);current.failureCode=error?.code??'PROCESS_EXIT';store.saveRun(current)})})
       }
       mountActivityPrompt(scoped, store, run, step)
       const planGuard = run.activity === 'execute' ? createPlanGuard(store, run.id) : undefined
       if (planGuard) {
-        scoped.on('session/event', (session, event) => { if (String(session.id) === run.id && event.type === 'step/start') planGuard.beginTurn() })
         scoped.on('tools/result', exec => { if (!exec.parent) planGuard.settled(String(exec.rootCallId)) })
         // Native spill reads retain the existing archived-evidence recovery allowance.
         scoped.tools.guard(exec => planGuard.check({ name: exec.name === 'read' && ownSpillRead(exec) === undefined ? 'evidence_read' : exec.name, rootCallId: String(exec.rootCallId),arguments:exec.arguments }))
@@ -278,10 +284,11 @@ export async function apply(ctx, options) {
       // and verb tools carry typebox symbol annotations, so detach them into
       // plain JSON Schema before registration.
       const registerTool = t => scoped.tools.register({ redtrace: true, name: t.name, description: t.description, parameters: JSON.parse(JSON.stringify(t.parameters)),
+        ...(t.timeoutMs !== undefined ? { timeoutMs: t.timeoutMs } : {}),
+        ...(t.isConcurrencySafe ? { isConcurrencySafe: t.isConcurrencySafe } : {}),
         output: { schema: { type: 'object', additionalProperties: true }, render: (_args, value) => value.content },
         async execute(args, execution) {
           if (finished || signal.aborted) throw new Error('Activity has stopped')
-          validateToolArguments(t.name, t.parameters, args)
           const result = await admitToolImages(ctx.get('attachments'), await t.execute(execution.callId ?? '', args, execution.signal))
           if (result.isError) throw new HarnessError(result.content.filter(block => block.type === 'text').map(block => block.text).join('\n'), result.details?.context?.code ?? 'REDTRACE_TOOL_ERROR')
           if (result.terminate) execution.concludeTurn?.()
@@ -293,29 +300,53 @@ export async function apply(ctx, options) {
       refreshLiveTools = () => {
         const raw=engine.configuration.resolvedSnapshot().raw
         const owner=!!step&&taskTodoOwner(step,store)
-        const key=JSON.stringify([raw.tool_settings,owner,manager.list().map(p=>[p.id,p.status])])
+        const prereqs=!reporting&&!planning?projectRemotePrerequisites(verbRuntime,run.projectId):null
+        const key=stableJson([raw.tool_settings??null,owner,manager.list().map(p=>[p.id,p.status]).sort((a,b)=>a[0].localeCompare(b[0])),prereqs?[prereqs.hasChannel,prereqs.hasPivotFoothold,prereqs.hasRemoteTask]:null])
         if(key===signature)return
         for(const dispose of registrations)dispose()
         const fresh=graphTools(context,finishActivity)
-        const allowed=name=>toolAllowed(engine.configuration.resolvedSnapshot().raw.tool_settings,name,task.type)&&efficiencyToolAvailable(context,name)&&verbToolAvailable(verbRuntime,name)
-        const domains=domainTools([...fresh,...resources,...liveVerbs],allowed)
+        const isAllowed=(name,settings,currentPrereqs)=>toolAllowed(settings,name,task.type)&&efficiencyToolAvailable(context,name)&&verbToolAvailable(verbRuntime,name)&&(!currentPrereqs||remoteToolPrereqSatisfied(name,currentPrereqs))
+        const domains=domainTools([...fresh,...resources,...liveVerbs],name=>isAllowed(name,raw.tool_settings,prereqs))
         registrations=domains.map(t=>registerTool({...t,execute:(id,args,signal)=>{
-          const original=originalTool(t.name,args.action)
-          if(!toolAllowed(engine.configuration.resolvedSnapshot().raw.tool_settings,t.name,task.type)||original&&!allowed(original))throw new Error('Tool action is disabled')
+          const original=originalTool(t.name,args?.action),settings=engine.configuration.resolvedSnapshot().raw.tool_settings
+          const currentPrereqs=!reporting&&!planning?projectRemotePrerequisites(verbRuntime,run.projectId):null
+          if(!toolAllowed(settings,t.name,task.type)||original&&!isAllowed(original,settings,currentPrereqs))throw new Error('Tool action is disabled')
           return t.execute(id,args,signal)
         }}))
         signature=key
       }
-      scoped.on('session/event', (_session, event) => { if(event.type==='step/end')refreshLiveTools() })
-      sessionRefresh.set(run.id, async () => { await refreshExecutionTools(); refreshMcp(); refreshLiveTools() })
+      const syncC2Listener = async () => {
+        if (reporting || planning) return
+        const hasC2Listener = c2ListenerReady()
+        if (hasC2Listener === lastHasC2Listener) return
+        lastHasC2Listener = hasC2Listener
+        await refreshExecutionTools()
+      }
+      if (!reporting && !planning) scoped.on('tools/post-execute', async (_exec, _result, next) => {
+        const decision = await next()
+        await syncC2Listener()
+        return decision
+      })
+      onScopedSessionEvent = event => {
+        if (planGuard && event.type === 'step/start') planGuard.beginTurn()
+        if (event.type === 'step/end') {
+          refreshLiveTools()
+          return syncC2Listener()
+        }
+      }
+      sessionRefresh.set(run.id, async () => {
+        if (!reporting && !planning) lastHasC2Listener = c2ListenerReady()
+        await refreshExecutionTools(); refreshMcp(); refreshLiveTools()
+      })
       refreshLiveTools()
       scoped.tools.guard(exec => !verbToolAvailable(verbRuntime, exec.name) ? 'Capability adapter is disabled' : undefined)
     }
-    const unlisten = ctx.on('session/event', (session, event) => {
-      if (String(session.id) !== run.id) return
+    sessionEventHandlers.set(run.id, (_session, event) => {
       recordRunEvent(store, run, task, event)
-      if(event.type==='tool/result')engine.legion.settleHandoff(run.id)
+      if (event.type === 'tool/result') engine.legion.settleHandoff(run.id)
+      return onScopedSessionEvent?.(event)
     })
+    const unlisten = () => sessionEventHandlers.delete(run.id)
     const cancel = () => { if (handle) { handle.agent.cancel({ kind: 'hook', reason: 'FGS activity paused or cancelled' }) } }
     const message = (text, metadata = {}) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user', ...metadata } })
     const prompt = text => handle.agent.followup(message(text))
@@ -330,9 +361,42 @@ export async function apply(ctx, options) {
       cursor = update.cursor
     }
     const unlistenGraph = listenGraphChanges(store, run, steer)
+    const CANCEL_IDLE_ESCAPE_MS = 10_000
+    const waitIdleBounded = (agent, maxMs = CANCEL_IDLE_ESCAPE_MS) => new Promise((resolve, reject) => {
+      let settled = false
+      const escape = setTimeout(() => { if (!settled) { settled = true; resolve() } }, maxMs)
+      escape.unref()
+      agent.whenIdle().then(
+        () => { if (!settled) { settled = true; clearTimeout(escape); resolve() } },
+        error => { if (!settled) { settled = true; clearTimeout(escape); reject(error) } },
+      )
+    })
     const wait = async seconds => {
-      const timer = setTimeout(() => { timedOut = true; concludeOnly = true; handle.agent.cancel({ kind: 'hook', reason: 'Activity execution timeout' }) }, seconds * 1000)
-      try { await handle.agent.whenIdle() } finally { clearTimeout(timer) }
+      let escape, settled = false
+      return await new Promise((resolve, reject) => {
+        const finishWait = error => {
+          if (settled) return
+          settled = true
+          clearTimeout(timer)
+          clearTimeout(escape)
+          signal.removeEventListener('abort', armEscape)
+          error ? reject(error) : resolve()
+        }
+        const armEscape = () => {
+          if (escape || settled) return
+          escape = setTimeout(() => finishWait(), CANCEL_IDLE_ESCAPE_MS)
+          escape.unref()
+        }
+        const timer = setTimeout(() => {
+          timedOut = true
+          concludeOnly = true
+          handle.agent.cancel({ kind: 'hook', reason: 'Activity execution timeout' })
+          armEscape()
+        }, seconds * 1000)
+        signal.addEventListener('abort', armEscape, { once: true })
+        if (signal.aborted) armEscape()
+        handle.agent.whenIdle().then(() => finishWait(), finishWait)
+      })
     }
     try {
       shared.tasks.set(run.id, task)
@@ -350,18 +414,40 @@ export async function apply(ctx, options) {
       await wait(limits.timeout)
       if (!finished && !task.failure && !signal.aborted) {
         concludeOnly = true
-        prompt(rewriteToolNames(planning ? '结束本轮规划：检查新 Fact、Worker Trace 和 Output，保持未获证据的 Todo 未完成，保存 STATE 并调用 legion_plan_done；不要等待 Worker，不要伪造 Fact。' : reporting ? '已进入超时收尾。只根据已读取的真实证据完成本漏洞报告，缺失内容明确标注未提供或未验证，调用 update_finding_report 保存；不得重新探测或伪造证据。' : run.activity === 'execute'
+        const concludeLead = timedOut ? '已进入超时收尾' : '尚未调用收尾工具结束本轮'
+        prompt(rewriteToolNames(planning ? '结束本轮规划：检查新 Fact、Worker Trace 和 Output，保持未获证据的 Todo 未完成，保存 STATE 并调用 legion_plan_done；不要等待 Worker，不要伪造 Fact。' : reporting ? `${concludeLead}。只根据已读取的真实证据完成本漏洞报告，缺失内容明确标注未提供或未验证，调用 update_finding_report 保存；不得重新探测或伪造证据。` : run.activity === 'execute'
           ? taskTodoOwner(step,store)
-            ? '已进入超时收尾：保存已有确证和 STATE；任务 Goal 已获证明时调用 legion_accept，否则用 legion_task_stop 如实记录未完成原因。题目未解决时保留容器，不伪造 Fact 或宣称成功。'
-            : '已进入超时收尾：成功完成 Step 时提交已有真实证据支持的 Fact，再调用 finish_step；API、工具或执行故障且没有目标证据时，用 finish_step({status:"failed",summary:真实故障原因}) 结束，不伪造 Fact。题目未解决时保留容器。'
+            ? `${concludeLead}：保存已有确证和 STATE；任务 Goal 已获证明时调用 legion_accept，否则用 legion_task_stop 如实记录未完成原因。题目未解决时保留容器，不伪造 Fact 或宣称成功。`
+            : `${concludeLead}：成功完成 Step 时提交已有真实证据支持的 Fact，再调用 finish_step；API、工具或执行故障且没有目标证据时，用 finish_step({status:"failed",summary:真实故障原因}) 结束，不伪造 Fact。题目未解决时保留容器。`
           : '仅处理已交付证据、保存 STATE 并结束本轮，不再执行外部操作。'))
         await wait(limits.concludeTimeout)
       }
       if(task.failure&&!signal.aborted)throw task.failure
-      if (!finished && !signal.aborted) { const current=store.run(run.id);current.failureCode=concludeOnly?'TIMEOUT':'PROCESS_EXIT';store.saveRun(current);throw new Error(concludeOnly ? 'Activity ended without a structured completion' : 'Agent execution failed') }
+      if (!finished && !signal.aborted) {
+        store.transaction(() => {
+          const current = store.run(run.id)
+          current.failureCode = timedOut ? 'TIMEOUT' : 'PROCESS_EXIT'
+          store.saveRun(current)
+        })
+        throw new Error(concludeOnly ? 'Activity ended without a structured completion' : 'Agent execution failed')
+      }
     } finally {
       signal.removeEventListener('abort', cancel); legionMailbox?.()
-      try { if (handle) { cancel(); await handle.agent.whenIdle(); await handle.dispose(); if(timedOut){const current=store.run(run.id);current.timedOut=true;store.saveRun(current)} store.checkpoint(run.id, { sessionId: run.id }) } }
+      try {
+        if (handle) {
+          cancel()
+          await waitIdleBounded(handle.agent)
+          await handle.dispose()
+          if (timedOut) {
+            store.transaction(() => {
+              const current = store.run(run.id)
+              current.timedOut = true
+              store.saveRun(current)
+            })
+          }
+          store.checkpoint(run.id, { sessionId: run.id })
+        }
+      }
       finally { sessionRefresh.delete(run.id); unlisten(); unlistenGraph(); shared.tasks.delete(run.id) }
     }
   }

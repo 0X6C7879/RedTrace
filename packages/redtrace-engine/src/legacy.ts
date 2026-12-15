@@ -9,7 +9,7 @@ export function legacyIntent(step: Step, run?: Run) {
     retry_after: step.retryAfter ?? null, circuit_open: step.circuitOpen ?? false, state, attempt_count: step.attempts, cumulative_runtime_ms: step.runtimeMs ?? 0, fact_yield: step.factIds.length, last_progress_at: null }
 }
 export function legacyProjectInfo(p: Project) {
-  return { id: p.id, mode:p.mode, title: p.title, status: p.status, initial_mission_enabled: p.bootstrap, bootstrap_enabled: p.bootstrap, created_at: p.createdAt, planning_revision: p.planningRevision }
+  return { id: p.id, mode:p.mode, title: p.title, status: p.status, initial_mission_enabled: p.bootstrap, bootstrap_enabled: p.bootstrap, created_at: p.createdAt, planning_revision: p.planningRevision, active_run_ms: p.activeMs ?? 0, run_segment_started_at: p.segmentStartedAt ?? null }
 }
 export function legacyProject(graph: Graph, runs: Run[]) {
   const p = graph.project

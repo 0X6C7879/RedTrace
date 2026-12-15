@@ -12,5 +12,7 @@ export interface AgentTool<T extends TSchema = TSchema, D = unknown> {
   description: string
   parameters: T
   executionMode?: 'sequential'
+  timeoutMs?: number
+  isConcurrencySafe?(args: Static<T>): boolean
   execute(callId: string, args: Static<T>, signal?: AbortSignal): Promise<AgentToolResult<D>>
 }

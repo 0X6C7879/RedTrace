@@ -83,3 +83,60 @@ test('dispatch health and scheduling never load the full graph with 20,083 nodes
     assert.equal(graphCalls, 0)
   } finally { await scheduler.close(); assert.equal(graphCalls, 0); store.close() }
 })
+
+test('Scheduler.launch reuses a frozen config snapshot across runs and isolates in-flight runs across update()', async () => {
+  const store = new Store(':memory:'), id = store.createProject({ title: 'Snapshot', origin: 'Scope', goal: 'Goal' }).project.id
+  store.addStep(id, { description: 'run 1', sourceIds: ['origin'] })
+  store.addStep(id, { description: 'run 2', sourceIds: ['origin'] })
+  const seen: Array<{ config: EngineConfig; worker: Worker; maxSteps: () => number | null }> = []
+  let releaseFirst: (() => void) | undefined
+  const scheduler = new Scheduler(store, { ...config, maxSteps: 5 }, async ({ config: runConfig, worker: runWorker, currentMaxSteps }) => {
+    seen.push({ config: runConfig, worker: runWorker, maxSteps: currentMaxSteps! })
+    if (seen.length === 1) await new Promise<void>(resolve => { releaseFirst = resolve })
+  })
+  try {
+    scheduler.start()
+    await until(() => seen.length === 2)
+    assert.strictEqual(seen[0].config, seen[1].config, 'launches within the same config generation share one snapshot')
+    assert.strictEqual(seen[0].worker, seen[1].worker)
+    assert.equal(Object.isFrozen(seen[0].config), true)
+    assert.equal(Object.isFrozen(seen[0].worker), true)
+    assert.equal(seen[0].config.maxSteps, 5)
+    assert.equal(seen[0].maxSteps(), 5)
+    scheduler.update({ ...config, maxSteps: 12 })
+    assert.equal(seen[0].config.maxSteps, 5, 'in-flight run retains its frozen config snapshot')
+    assert.equal(seen[0].maxSteps(), 12, 'currentMaxSteps dynamically reads the updated config')
+    store.addStep(id, { description: 'run 3', sourceIds: ['origin'] })
+    await until(() => seen.length === 3)
+    assert.notStrictEqual(seen[2].config, seen[0].config)
+    assert.equal(seen[2].config.maxSteps, 12)
+    releaseFirst?.()
+  } finally { releaseFirst?.(); await scheduler.close(); store.close() }
+})
+
+test('Scheduler.dispatch continuously claims multiple ready steps in one scan without per-step rescanning', async () => {
+  const store = new Store(':memory:'), id = store.createProject({ title: 'Batch dispatch', origin: 'Scope', goal: 'Goal' }).project.id
+  for (let i = 0; i < 4; i++) store.addStep(id, { description: `ready-${i}`, sourceIds: ['origin'] })
+  const originalNodes = store.nodes.bind(store)
+  let stepQueryCount = 0
+  ;(store as any).nodes = ((projectId: string, kinds: any[], page?: any) => {
+    if (kinds.includes('step') && page?.statuses?.includes('pending')) stepQueryCount++
+    return originalNodes(projectId, kinds, page)
+  }) as Store['nodes']
+  const started: string[] = []
+  const releases: Array<() => void> = []
+  const scheduler = new Scheduler(store, { ...config, maxProjectWorkers: 4, maxRunningProjects: 1, workers: [{ ...worker, maxRunning: 4 }] }, async ({ run }) => {
+    started.push(run.stepId!)
+    await new Promise<void>(resolve => { releases.push(resolve) })
+  })
+  try {
+    scheduler.start()
+    await until(() => started.length === 4)
+    assert.equal(started.length, 4)
+    assert.equal(stepQueryCount, 1, 'all 4 ready steps must be claimed within a single project queue scan')
+  } finally {
+    for (const release of releases) release()
+    await scheduler.close()
+    store.close()
+  }
+})

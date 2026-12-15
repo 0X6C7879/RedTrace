@@ -25,8 +25,8 @@ const server=createServer(async(req,res)=>{
     assert(system.includes(store.project(id).objective),'Commander must retain the original objective on every patrol')
     for(const other of [busy,idle].filter(project=>project.id!==id))assert(!system.includes(other.objective),'Commander must not receive another Project objective')
   }
-  requests++;peak=Math.max(peak,requests);await new Promise(r=>realTimeout(r,10));requests--
-  if(failProject===id&&body.model==='fixture'){res.writeHead(400,{'Content-Type':'application/json'});res.end(JSON.stringify({error:{message:'invalid fixture request'}}));return}
+  requests++;peak=Math.max(peak,requests);await new Promise(r=>realTimeout(r,30));requests--
+  if(failProject===id&&body.model==='fixture'){res.writeHead(401,{'Content-Type':'application/json'});res.end(JSON.stringify({error:{message:'unauthorized fixture request'}}));return}
   const finish=body.messages.at(-1)?.tool_call_id?.startsWith('changes-');if(finish)calls.set(id,counts(id)+1)
   const delta={tool_calls:[{index:0,id:(finish?'finish-':'changes-')+counts(id),type:'function',function:finish?{name:'legion_wait',arguments:JSON.stringify({through:legion.campaign(id).cursors[id].delivered})}:{name:'legion_read_changes',arguments:JSON.stringify({})}}]}
   res.writeHead(200,{'Content-Type':'text/event-stream'});res.end('data: '+JSON.stringify({id:'fixture',object:'chat.completion.chunk',created:1,model:'fixture',choices:[{index:0,delta,finish_reason:'tool_calls'}]})+'\n\ndata: [DONE]\n\n')
@@ -76,7 +76,7 @@ try{
   await advance(15000);await settle(()=>counts(busy.id)>capped&&legion.campaign(busy.id).status==='idle');assert.equal(legion.campaign(busy.id).restarts,4)
   assert.equal(legion.campaign(busy.id).sessionId,busySession,'recovery reuses native history and persisted STATE')
   assert.match(legion.campaign(busy.id).state,/full STATE/)
-  failProject=idle.id;await advance(30000);await settle(()=>legion.campaign(idle.id).status==='stopped');assert.equal(legion.campaign(idle.id).failureCode,'INVALID_REQUEST');const permanent=counts(idle.id);for(let i=0;i<4&&counts(idle.id)===permanent;i++){await advance(15000);await new Promise(r=>realTimeout(r,100))}await settle(()=>legion.campaign(idle.id).restarts>=1&&legion.campaign(idle.id).status==='idle'&&counts(idle.id)>permanent);assert(counts(idle.id)>permanent,'model request rejection remains recoverable')
+  failProject=idle.id;await advance(30000);await settle(()=>legion.campaign(idle.id).status==='stopped');assert.equal(legion.campaign(idle.id).failureCode,'AUTH');const permanent=counts(idle.id);for(let i=0;i<4&&counts(idle.id)===permanent;i++){await advance(15000);await new Promise(r=>realTimeout(r,100))}await settle(()=>legion.campaign(idle.id).restarts>=1&&legion.campaign(idle.id).status==='idle'&&counts(idle.id)>permanent);assert(counts(idle.id)>permanent,'model credential failover remains recoverable across configured routes')
   const waiting=store.createProject({mode:'benchmark',title:'waiting reload',origin:'local',goal:'verify'}).project;legion.saveCampaign({...legion.campaign(waiting.id),status:'idle',hasSession:true,nextInspectionAt:Date.now()+60000});controller.wake(waiting.id);await settle()
   const inspectionBefore=legion.campaign(waiting.id).nextInspectionAt,callCount=counts(waiting.id)
   config.commit(config.read().revision,raw=>{raw.tasks={...raw.tasks,commander:{...raw.tasks.commander,timeout:300,conclude_timeout:30,inspection_interval:60,idle_inspection_interval:90}}});controller.rescheduleInspections();assert.equal(legion.campaign(waiting.id).nextInspectionAt,inspectionBefore,'unrelated saves do not reset the clock')

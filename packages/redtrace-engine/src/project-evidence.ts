@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { isUtf8 } from 'node:buffer'
 import { createReadStream, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { open, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { Store } from './store.ts'
 import { HttpError, integer } from './types.ts'
@@ -26,6 +27,57 @@ export interface RetentionIssue { owner: string; pointer: string; reason: string
 export interface RetainedReference { owner: string; pointer: string; artifactId: string }
 
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+
+export interface VerifiedFileHash {
+  size: number
+  mtimeMs: number
+  mtimeNs: bigint
+  ctimeNs: bigint
+  ino: bigint
+  sha256: string
+}
+
+const VERIFIED_FILE_HASH_LIMIT = 512
+export const verifiedFileHashes = new Map<string, VerifiedFileHash>()
+
+export function hasVerifiedFileHash(file: string, info: { size: bigint; mtimeMs: bigint; mtimeNs: bigint; ctimeNs: bigint; ino: bigint }, expectedSha256: string): boolean {
+  const entry = verifiedFileHashes.get(file)
+  if (!entry) return false
+  if (entry.size === Number(info.size) && entry.mtimeMs === Number(info.mtimeMs) && entry.mtimeNs === info.mtimeNs && entry.ctimeNs === info.ctimeNs && entry.ino === info.ino && entry.sha256 === expectedSha256) {
+    verifiedFileHashes.delete(file)
+    verifiedFileHashes.set(file, entry)
+    return true
+  }
+  return false
+}
+
+export function rememberVerifiedFileHash(file: string, info: { size: bigint; mtimeMs: bigint; mtimeNs: bigint; ctimeNs: bigint; ino: bigint }, sha256: string): void {
+  verifiedFileHashes.delete(file)
+  verifiedFileHashes.set(file, { size: Number(info.size), mtimeMs: Number(info.mtimeMs), mtimeNs: info.mtimeNs, ctimeNs: info.ctimeNs, ino: info.ino, sha256 })
+  if (verifiedFileHashes.size > VERIFIED_FILE_HASH_LIMIT) {
+    verifiedFileHashes.delete(verifiedFileHashes.keys().next().value!)
+  }
+}
+
+export async function readFileRange(file: string, offset: number, length: number, totalBytes: number, signal?: AbortSignal): Promise<Buffer> {
+  signal?.throwIfAborted()
+  if (offset >= totalBytes || length <= 0) return Buffer.alloc(0)
+  const toRead = Math.min(length, totalBytes - offset)
+  const handle = await open(file, 'r')
+  try {
+    const buffer = Buffer.allocUnsafe(toRead)
+    let filled = 0
+    while (filled < toRead) {
+      signal?.throwIfAborted()
+      const { bytesRead } = await handle.read(buffer, filled, toRead - filled, offset + filled)
+      if (bytesRead === 0) break
+      filled += bytesRead
+    }
+    return filled === toRead ? buffer : buffer.subarray(0, filled)
+  } finally {
+    await handle.close()
+  }
+}
 
 /** Provenance is retained without keeping the producer Run or Session alive. */
 export class ProjectEvidence {
@@ -311,7 +363,19 @@ export class ProjectEvidence {
     return this.checkedPage(artifact, digest(bytes), bytes.length, offset, bytes.subarray(offset, offset + length))
   }
   async readPage(projectId: string, id: string, offset = 0, length = 7600, signal?: AbortSignal) {
+    signal?.throwIfAborted()
     const { artifact, filename } = this.readTarget(projectId, id, offset, length)
+    const info = await stat(filename, { bigint: true })
+    const fileSize = Number(info.size)
+    if (hasVerifiedFileHash(filename, info, artifact.sha256)) {
+      if (fileSize !== artifact.bytes) {
+        verifiedFileHashes.delete(filename)
+        throw new HttpError(409, 'Project evidence hash mismatch')
+      }
+      if (offset > fileSize) throw new HttpError(422, 'Offset is outside this artifact')
+      const chunk = await readFileRange(filename, offset, length, fileSize, signal)
+      return this.checkedPage(artifact, artifact.sha256, fileSize, offset, chunk)
+    }
     const hash = createHash('sha256'), page = Buffer.alloc(length)
     let totalBytes = 0
     for await (const chunk of createReadStream(filename, { signal })) {
@@ -320,7 +384,16 @@ export class ProjectEvidence {
       if (start < end) chunk.copy(page, start - offset, start - totalBytes, end - totalBytes)
       totalBytes += chunk.length
     }
-    return this.checkedPage(artifact, hash.digest('hex'), totalBytes, offset, page.subarray(0, Math.max(0, totalBytes - offset)))
+    const actualSha256 = hash.digest('hex')
+    if (actualSha256 === artifact.sha256 && totalBytes === artifact.bytes) {
+      const after = await stat(filename, { bigint: true })
+      if (Number(after.size) === totalBytes && after.mtimeNs === info.mtimeNs && after.ctimeNs === info.ctimeNs && after.ino === info.ino) {
+        rememberVerifiedFileHash(filename, after, actualSha256)
+      }
+    } else {
+      verifiedFileHashes.delete(filename)
+    }
+    return this.checkedPage(artifact, actualSha256, totalBytes, offset, page.subarray(0, Math.max(0, totalBytes - offset)))
   }
   private checkedPage(artifact: ProjectArtifact, sha256: string, totalBytes: number, offset: number, chunk: Buffer) {
     if (sha256 !== artifact.sha256 || totalBytes !== artifact.bytes) throw new HttpError(409, 'Project evidence hash mismatch')

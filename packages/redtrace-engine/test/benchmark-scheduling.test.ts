@@ -228,3 +228,103 @@ test('context pressure follows provider usage with an unchanged request header a
  assert.equal(value.inputTokens,55);assert.equal(value.reservedOutputTokens,20);assert.equal(value.tokens,75);assert.equal(value.sample,'provider-usage');assert.equal(measurements,1)
  pressureTokens=5;await emit({type:'assistant/message',data:{usage:{inputTokens:5}}});assert.equal(store.run(run.id).contextPressure!.tokens,25)
 })
+
+test('mountLegionContext caches model metadata per (provider, model) and skips saving pressure after run settles', async t => {
+ const store=new Store(':memory:'),p=store.createProject({mode:'benchmark',title:'cache-race',origin:'local',goal:'verify'}).project,legion=new LegionStore(store,p.id)
+ t.after(()=>store.close())
+ const g=store.createGraph(p.id,{taskKey:'T',title:'T',origin:'local',goal:'verify'}),s=store.forGraph(p.id,g.id),step=s.addStep(p.id,{role:'soldier',taskKey:'T',description:'run',sourceIds:[g.originId]}),run=s.claim(p.id,'execute',{name:'fixture',backend:'mock'},step.id)
+ let resolveCalls=0,measured=40,releaseSecond:(()=>void)|undefined
+ const listeners=new Map<string,any[]>(),scoped={on(name:string,fn:any){listeners.set(name,[...(listeners.get(name)??[]),fn])}}
+ const meter={measure(){return{totalTokens:measured}},contextPressure(){return{pressureTokens:measured,contextWindow:100}}}
+ const ctx={get(name:string){return name==='tokenMeter'?meter:{async resolveModelInfo(_p:string,model:string){resolveCalls++;if(model==='slow')await new Promise<void>(r=>{releaseSecond=r});return{context:{contextWindow:100},defaultMaxTokens:10}}}}}
+ const{mountLegionContext}=await import(new URL('../compat/legion-context.mjs',import.meta.url).href)
+ mountLegionContext(scoped,ctx,{store,legion,run,message:(text:string)=>text})
+ const emit=async(event:any)=>{for(const fn of listeners.get('session/event')!)await fn({},event)}
+ await emit({type:'request/header',data:{header:{config:{provider:'p1',model:'fast'}}}})
+ await emit({type:'request/header',data:{header:{config:{provider:'p1',model:'fast'}}}})
+ assert.equal(resolveCalls,1,'same (provider, model) must resolve once and hit cache thereafter')
+ assert.equal(store.run(run.id).contextPressure!.tokens,50)
+ // Simulate Run finishing while an async resolveModelInfo is in flight; stale header must not overwrite settled Run.
+ measured=85
+ const pending=emit({type:'request/header',data:{header:{config:{provider:'p1',model:'slow'}}}})
+ store.finishRun(run.id,'cancelled')
+ releaseSecond!()
+ await pending
+ assert.equal(store.run(run.id).status,'cancelled')
+ assert.equal(store.run(run.id).contextPressure!.tokens,50)
+})
+
+test('Standard mode bounds permanent credential/request failures across enabled same-role routes without breaking unattended Benchmark recovery', async t => {
+  const { Scheduler } = await import('../src/scheduler.ts')
+  const { recoveryWorker, recoverableModelFailure } = await import('../src/model-recovery.ts')
+  assert.equal(recoverableModelFailure('INVALID_REQUEST'), true)
+
+  const multiConfig = {
+    providers: {
+      p1: { api: 'openai-completions', baseUrl: 'http://127.0.0.1', models: [{ id: 'm1' }, { id: 'm1-unused' }] },
+      p2: { api: 'openai-completions', baseUrl: 'http://127.0.0.1', models: [{ id: 'm2' }] },
+      p3: { api: 'openai-completions', baseUrl: 'http://127.0.0.1', models: [{ id: 'm3' }] },
+    },
+    workers: [
+      { name: 'w1', backend: 'mock', provider: 'p1', model: 'm1', enabled: true, roles: ['soldier', 'worker'], maxRunning: 1, priority: 0 },
+      { name: 'w2', backend: 'mock', provider: 'p2', model: 'm2', enabled: true, roles: ['soldier', 'worker'], maxRunning: 1, priority: 1 },
+      { name: 'w-disabled', backend: 'mock', provider: 'p3', model: 'm3', enabled: false, roles: ['soldier', 'worker'], maxRunning: 1, priority: 2 },
+      { name: 'w-cmd', backend: 'mock', provider: 'p3', model: 'm3', enabled: true, roles: ['commander', 'main'], maxRunning: 1, priority: 2 },
+    ],
+    maxProjectWorkers: 2, maxRunningProjects: 1, maxSteps: null, workspaceRoot: '/unused',
+  } as any
+  const rotated = recoveryWorker(multiConfig, multiConfig.workers[0], { provider: 'p1', model: 'm1' }, 'worker')
+  assert.deepEqual([rotated.provider, rotated.model], ['p2', 'm2'])
+  const rotatedBack = recoveryWorker(multiConfig, multiConfig.workers[0], { provider: 'p2', model: 'm2' }, 'worker')
+  assert.deepEqual([rotatedBack.provider, rotatedBack.model], ['p1', 'm1'])
+
+  const singleWorkerConfig = {
+    ...multiConfig,
+    workers: [{ name: 'w1', backend: 'mock', provider: 'p1', model: 'm1', enabled: true, roles: ['soldier', 'worker'], maxRunning: 1, priority: 0 }],
+  }
+  const fallback = recoveryWorker(singleWorkerConfig, singleWorkerConfig.workers[0], { provider: 'p1', model: 'm1' }, 'worker')
+  assert.deepEqual([fallback.provider, fallback.model], ['p1', 'm1-unused'])
+
+  const store = new Store(':memory:')
+  t.after(() => store.close())
+  new LegionStore(store)
+  const p = store.createProject({ mode: 'standard', title: 'perm-cred', origin: 'local', goal: 'verify' }).project
+  const g = store.projectGraphs(p.id)[0]
+  if (g.planner) { g.planner.status = 'done'; store.savePlanner(g.planner) }
+  const badReqStep = store.forGraph(p.id, g.id).addStep(p.id, { role: 'worker', taskKey: 'T1', description: 'bad req', sourceIds: [g.originId] })
+  const authStep = store.forGraph(p.id, g.id).addStep(p.id, { role: 'worker', taskKey: 'T2', description: 'auth fail', sourceIds: [g.originId] })
+
+  const observed: Array<{ stepId: string | null; provider?: string; model?: string }> = []
+  const scheduler = new Scheduler(store, multiConfig, async ({ run }) => {
+    observed.push({ stepId: run.stepId, provider: run.provider, model: run.model })
+    const saved = store.run(run.id)
+    saved.failureCode = run.stepId === badReqStep.id ? 'INVALID_REQUEST' : 'AUTH'
+    saved.checkpoint = { sessionId: run.id }
+    store.saveRun(saved)
+    throw new Error(saved.failureCode)
+  })
+  const settle = async () => { for (let i = 0; i < 12; i++) await new Promise(r => setImmediate(r)) }
+  try {
+    scheduler.start(); await settle()
+    for (let i = 0; i < 5; i++) {
+      scheduler.watchdog()
+      for (const id of [badReqStep.id, authStep.id]) {
+        const next = store.node(p.id, id, 'step') as any
+        if (next.status === 'paused' && next.retryAfter) { next.retryAfter = Date.now() - 1; store.saveNode(next); scheduler.wake() }
+      }
+      await settle()
+    }
+    const badReqRuns = observed.filter(e => e.stepId === badReqStep.id)
+    const authRuns = observed.filter(e => e.stepId === authStep.id)
+    assert.equal(badReqRuns.length, 3, 'Standard mode INVALID_REQUEST tries each candidate route once then stops')
+    assert.equal(authRuns.length, 3, 'Standard mode AUTH with 2 candidate routes runs initial + 2 bounded recoveries then stops')
+    const authRoutes = authRuns.map(r => `${r.provider}/${r.model}`)
+    assert.equal(new Set(authRoutes).size, 2)
+    assert.notEqual(authRoutes[0], authRoutes[1])
+    assert.notEqual(authRoutes[1], authRoutes[2])
+    assert.equal((store.node(p.id, badReqStep.id, 'step') as any).status, 'blocked')
+    assert.equal((store.node(p.id, authStep.id, 'step') as any).status, 'blocked')
+  } finally {
+    await scheduler.close()
+  }
+})

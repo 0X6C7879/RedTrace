@@ -58,6 +58,7 @@ test('Resource APIs, task polling and routing stay Project-scoped; accepted larg
   const result:any=engine.store.db.prepare('SELECT * FROM operation_results WHERE task_id=?').get(task.id)
   assert.equal(result.content,output);assert.equal(result.size_bytes,Buffer.byteLength(output));assert.equal(result.sha256,createHash('sha256').update(output).digest('hex'))
   const file=path.join(engine.operations.outputRoot,'webshell','results',`${task.id}-${result.id}.txt`)
+  for(let i=0;i<100;i++){try{if(readFileSync(file,'utf8')===output)break}catch{}await new Promise(r=>setTimeout(r,10))}
   assert.equal(readFileSync(file,'utf8'),output)
   assert.throws(()=>engine.operations.createTask(a.id,foreign.id,{action:'command',arguments:{command:'never'},actor_type:'soldier',actor:'fixture'}),/not found in this Project/)
   assert.throws(()=>engine.operations.createTask(a.id,global.id,{action:'command',arguments:{command:'never'},actor_type:'soldier',actor:'fixture'}),/not found in this Project/)

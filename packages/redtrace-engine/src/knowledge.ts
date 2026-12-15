@@ -72,8 +72,70 @@ function explicitChild(directory: string, child?: string) {
   return child && path.basename(directory).toLowerCase() !== child.toLowerCase() ? path.join(directory, child) : directory
 }
 
+const METADATA_CACHE_LIMIT = 512
+const metadataCache = new Map<string, { key: string; metadata: KnowledgeMetadata }>()
+function cachedMetadataFor(file: string, body: string, nucleiRoot: string, contentId?: string): KnowledgeMetadata {
+  let mtimeMs = -1
+  try { mtimeMs = statSync(file).mtimeMs } catch {}
+  const fingerprint = `${mtimeMs}:${contentId ?? digest(body)}`
+  const cacheKey = `${file}\0${nucleiRoot}`
+  const hit = metadataCache.get(cacheKey)
+  if (hit?.key === fingerprint) {
+    metadataCache.delete(cacheKey)
+    metadataCache.set(cacheKey, hit)
+    return hit.metadata
+  }
+  const metadata = metadataFor(file, body, nucleiRoot)
+  metadataCache.set(cacheKey, { key: fingerprint, metadata })
+  if (metadataCache.size > METADATA_CACHE_LIMIT) metadataCache.delete(metadataCache.keys().next().value!)
+  return metadata
+}
+
+const READONLY_INDEX_CACHE_LIMIT = 16
+const readOnlyIndexes = new Map<string, { db: DatabaseSync; size: number; mtimeMs: number; updated: number }>()
+function evictReadOnlyIndex(filename: string) {
+  const existing = readOnlyIndexes.get(filename)
+  if (!existing) return
+  readOnlyIndexes.delete(filename)
+  try { existing.db.close() } catch {}
+}
+function openReadOnlyIndex(filename: string): { db: DatabaseSync; updated: number } | undefined {
+  let info: { size: number; mtimeMs: number }
+  try { info = statSync(filename) } catch { evictReadOnlyIndex(filename); return undefined }
+  const cached = readOnlyIndexes.get(filename)
+  if (cached && cached.size === info.size && cached.mtimeMs === info.mtimeMs && cached.db.isOpen) {
+    readOnlyIndexes.delete(filename)
+    readOnlyIndexes.set(filename, cached)
+    return { db: cached.db, updated: cached.updated }
+  }
+  evictReadOnlyIndex(filename)
+  const db = new DatabaseSync(filename, { readOnly: true })
+  let updated = 0
+  try {
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE name='index_state'").get()) {
+      updated = Number(db.prepare("SELECT value FROM index_state WHERE key='updated'").get()?.value ?? 0)
+    }
+  } catch (error) {
+    try { db.close() } catch {}
+    throw error
+  }
+  readOnlyIndexes.set(filename, { db, size: info.size, mtimeMs: info.mtimeMs, updated })
+  if (readOnlyIndexes.size > READONLY_INDEX_CACHE_LIMIT) {
+    const oldest = readOnlyIndexes.keys().next().value!
+    evictReadOnlyIndex(oldest)
+  }
+  return { db, updated }
+}
+function invalidateIndexTimestamp(filename: string) {
+  evictReadOnlyIndex(filename)
+  const db = new DatabaseSync(filename)
+  try { db.prepare("DELETE FROM index_state WHERE key='updated'").run() }
+  finally { db.close() }
+}
+
 const require = createRequire(import.meta.url)
 export function openIndex(root: string, filename: string, sources: string[], wordlists: string[], nucleiRoot: string) {
+  evictReadOnlyIndex(filename)
   mkdirSync(path.dirname(filename), { recursive: true })
   const native = require('./native/redtrace_native.node') as { rebuildKnowledgeIndex(root: string, filename: string, sources: string[], wordlists: string[], nucleiRoot: string): void }
   native.rebuildKnowledgeIndex(root, filename, sources, wordlists, nucleiRoot)
@@ -84,12 +146,10 @@ const indexing = new Map<string, Promise<void>>()
 async function readyIndex(root: string, filename: string, sources: string[], wordlists: string[], nucleiRoot: string) {
   let refresh = indexing.get(filename)
   if (!refresh) {
+    const opened = openReadOnlyIndex(filename)
+    if (opened && Date.now() - opened.updated <= 15 * 60_000) return opened.db
+    evictReadOnlyIndex(filename)
     mkdirSync(path.dirname(filename), { recursive: true })
-    const db = new DatabaseSync(filename)
-    let updated = 0
-    try { if (db.prepare("SELECT 1 FROM sqlite_master WHERE name='index_state'").get()) updated = Number(db.prepare("SELECT value FROM index_state WHERE key='updated'").get()?.value ?? 0) }
-    finally { db.close() }
-    if (Date.now() - updated <= 15 * 60_000) return new DatabaseSync(filename)
     refresh = new Promise<void>((resolve, reject) => {
       const worker = new Worker(new URL('./knowledge-index-worker.ts', import.meta.url), { workerData: [root, filename, sources, wordlists, nucleiRoot] })
       worker.once('error', reject); worker.once('exit', code => code === 0 ? resolve() : reject(new Error(`Knowledge indexing worker exited ${code}`)))
@@ -97,7 +157,10 @@ async function readyIndex(root: string, filename: string, sources: string[], wor
     indexing.set(filename, refresh)
   }
   await refresh
-  return new DatabaseSync(filename)
+  evictReadOnlyIndex(filename)
+  const opened = openReadOnlyIndex(filename)
+  if (!opened) throw new Error('Knowledge index is unavailable after rebuild')
+  return opened.db
 }
 
 export function knowledgeTools(_evidenceRoot: string, context: TaskContext): AgentTool[] {
@@ -126,7 +189,7 @@ export function knowledgeTools(_evidenceRoot: string, context: TaskContext): Age
   const wordlists = resources.filter(item => item.name === 'seclists' && item.path).map(item => item.path!)
   const index = path.join(repository, '.redtrace', 'knowledge.sqlite')
   return [
-    { name: 'knowledge_search', label: 'knowledge_search', description: `离线查 CVE/组件/版本情报；vendor/cpe 区分产品。目录 ${dataRoot}；SQLite ${generation ? path.join(generation, 'vuln.sqlite') : '缺失，先导入'}。无需目标/证据；不下载、扫描或自动执行 PoC。offset/limit 分页，knowledge_read 读 CVE/源 ID 原文；匹配不是漏洞证据。`, parameters: Type.Object({ query: Type.Optional(Type.String({ minLength: 2, maxLength: 300 })), component: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })), version: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })), vendor: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })), cpe: Type.Optional(Type.String({ minLength: 1, maxLength: 4096 })), version_scheme: Type.Optional(Type.Union(['intdot', 'openssl', 'semver', 'pypi', 'maven', 'debian', 'rpm'].map(value => Type.Literal(value)))), offset: Type.Optional(Type.Integer({ minimum: 0 })), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 50 })), include_excluded: Type.Optional(Type.Boolean()) }), executionMode: 'sequential', execute: async (_id: string, args: VulnerabilityQuery) => {
+    { name: 'knowledge_search', label: 'knowledge_search', description: `离线查 CVE/组件/版本情报；vendor/cpe 区分产品。目录 ${dataRoot}；SQLite ${generation ? path.join(generation, 'vuln.sqlite') : '缺失，先导入'}。无需目标/证据；不下载、扫描或自动执行 PoC。offset/limit 分页，knowledge_read 读 CVE/源 ID 原文；匹配不是漏洞证据。`, parameters: Type.Object({ query: Type.Optional(Type.String({ minLength: 2, maxLength: 300 })), component: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })), version: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })), vendor: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })), cpe: Type.Optional(Type.String({ minLength: 1, maxLength: 4096 })), version_scheme: Type.Optional(Type.Union(['intdot', 'openssl', 'semver', 'pypi', 'maven', 'debian', 'rpm'].map(value => Type.Literal(value)))), offset: Type.Optional(Type.Integer({ minimum: 0 })), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 50 })), include_excluded: Type.Optional(Type.Boolean()) }), executionMode: 'sequential', isConcurrencySafe: () => true, execute: async (_id: string, args: VulnerabilityQuery) => {
       const vulnerabilities = await vulnerabilitySearch(_evidenceRoot, context, args)
       const terms = tokenize(args.query ?? '')
       if (vulnerabilities.total || !terms.length || args.component || args.cpe || (vulnerabilities.database && /CVE-\d{4}-\d{4,}/i.test(args.query ?? ''))) {
@@ -134,17 +197,15 @@ export function knowledgeTools(_evidenceRoot: string, context: TaskContext): Age
         return { content: [{ type: 'text', text: JSON.stringify(value) }], details: value }
       }
       const db = await readyIndex(repository, index, sources, wordlists, nucleiRoot)
-      try {
       const expression = terms.map(term => `"${term.replaceAll('"', '""')}"`).join(' OR ')
       const rows = db.prepare('SELECT id,path,body,substr(body,max(1,instr(lower(body),lower(?))-160),360) AS snippet FROM docs WHERE docs MATCH ? ORDER BY bm25(docs),path LIMIT ? OFFSET ?').all(terms[0], expression, args.limit ?? 5, args.offset ?? 0) as { id: string; path: string; body: string; snippet: string }[]
-      const results = rows.map(row => { const metadata = metadataFor(sourceFile(repository,row.path,nucleiRoot),row.body,nucleiRoot); return { id: row.id, path: row.path, sha256: row.id, snippet: row.snippet, kind: metadata.kind, templateId: metadata.templateId ?? null, name: metadata.name ?? null, severity: metadata.severity ?? 'unknown', vendor: metadata.vendor ?? 'unknown', component: metadata.component ?? 'unknown', version: metadata.version ?? 'unknown', protocols: metadata.protocols, tags: metadata.tags, cves: metadata.cves, cwes: metadata.cwes, references: metadata.references, prerequisites: metadata.prerequisites.length ? metadata.prerequisites : 'unknown', fingerprintIndicators: metadata.fingerprintIndicators, metadataParseError: metadata.parseError ?? false } })
-        const indexWarnings = (db.prepare("SELECT value FROM index_state WHERE key='warnings'").get() as { value: string } | undefined)?.value
-        const documentTotal = (db.prepare('SELECT COUNT(*) AS count FROM docs WHERE docs MATCH ?').get(expression) as { count: number }).count
-        const value = { ...vulnerabilities, results: vulnerabilities.total ? vulnerabilities.results : results, documents: vulnerabilities.total ? results : [], documentTotal, nextDocumentOffset: (args.offset ?? 0) + rows.length < documentTotal ? (args.offset ?? 0) + rows.length : null, total: vulnerabilities.total || documentTotal, nextOffset: vulnerabilities.total ? vulnerabilities.nextOffset : (args.offset ?? 0) + rows.length < documentTotal ? (args.offset ?? 0) + rows.length : null, indexedSources: (db.prepare('SELECT COUNT(*) AS count FROM docs').get() as { count: number }).count, resources, indexWarnings: indexWarnings ? JSON.parse(indexWarnings) : [] }
-        return { content: [{ type: 'text', text: JSON.stringify(value) }], details: value }
-      } finally { db.close() }
+      const results = rows.map(row => { const metadata = cachedMetadataFor(sourceFile(repository,row.path,nucleiRoot),row.body,nucleiRoot,row.id); return { id: row.id, path: row.path, sha256: row.id, snippet: row.snippet, kind: metadata.kind, templateId: metadata.templateId ?? null, name: metadata.name ?? null, severity: metadata.severity ?? 'unknown', vendor: metadata.vendor ?? 'unknown', component: metadata.component ?? 'unknown', version: metadata.version ?? 'unknown', protocols: metadata.protocols, tags: metadata.tags, cves: metadata.cves, cwes: metadata.cwes, references: metadata.references, prerequisites: metadata.prerequisites.length ? metadata.prerequisites : 'unknown', fingerprintIndicators: metadata.fingerprintIndicators, metadataParseError: metadata.parseError ?? false } })
+      const indexWarnings = (db.prepare("SELECT value FROM index_state WHERE key='warnings'").get() as { value: string } | undefined)?.value
+      const documentTotal = (db.prepare('SELECT COUNT(*) AS count FROM docs WHERE docs MATCH ?').get(expression) as { count: number }).count
+      const value = { ...vulnerabilities, results: vulnerabilities.total ? vulnerabilities.results : results, documents: vulnerabilities.total ? results : [], documentTotal, nextDocumentOffset: (args.offset ?? 0) + rows.length < documentTotal ? (args.offset ?? 0) + rows.length : null, total: vulnerabilities.total || documentTotal, nextOffset: vulnerabilities.total ? vulnerabilities.nextOffset : (args.offset ?? 0) + rows.length < documentTotal ? (args.offset ?? 0) + rows.length : null, indexedSources: (db.prepare('SELECT COUNT(*) AS count FROM docs').get() as { count: number }).count, resources, indexWarnings: indexWarnings ? JSON.parse(indexWarnings) : [] }
+      return { content: [{ type: 'text', text: JSON.stringify(value) }], details: value }
     } },
-    { name: 'knowledge_match', label: 'knowledge_match', description: "以 component/version/vendor/cpe 核对离线 NVD CVE 版本范围；旧 source-hash ID 比对模板元数据。不扫描、不确认漏洞。", parameters: Type.Object({ id: Type.Optional(Type.String({ minLength: 1, maxLength: 64, pattern: '^(?:CVE-[0-9]{4}-[0-9]{4,}|[a-f0-9]{64})$' })), candidate_id: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })), component: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })), vendor: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })), version: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })), cpe: Type.Optional(Type.String({ maxLength: 4096 })), version_scheme: Type.Optional(Type.String({ maxLength: 32 })), protocol: Type.Optional(Type.String({ minLength: 1, maxLength: 32 })), confirmed_prerequisites: Type.Optional(Type.Array(Type.String({ maxLength: 300 }), { maxItems: 10 })) }), executionMode: 'sequential', execute: async (_id: string, args: VulnerabilityQuery & { id?: string; candidate_id?: string; component?: string; version?: string; protocol?: string; confirmed_prerequisites?: string[] }) => {
+    { name: 'knowledge_match', label: 'knowledge_match', description: "以 component/version/vendor/cpe 核对离线 NVD CVE 版本范围；旧 source-hash ID 比对模板元数据。不扫描、不确认漏洞。", parameters: Type.Object({ id: Type.Optional(Type.String({ minLength: 1, maxLength: 64, pattern: '^(?:CVE-[0-9]{4}-[0-9]{4,}|[a-f0-9]{64})$' })), candidate_id: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })), component: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })), vendor: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })), version: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })), cpe: Type.Optional(Type.String({ maxLength: 4096 })), version_scheme: Type.Optional(Type.String({ maxLength: 32 })), protocol: Type.Optional(Type.String({ minLength: 1, maxLength: 32 })), confirmed_prerequisites: Type.Optional(Type.Array(Type.String({ maxLength: 300 }), { maxItems: 10 })) }), executionMode: 'sequential', isConcurrencySafe: () => true, execute: async (_id: string, args: VulnerabilityQuery & { id?: string; candidate_id?: string; component?: string; version?: string; protocol?: string; confirmed_prerequisites?: string[] }) => {
       if (args.candidate_id || args.id?.startsWith('CVE-')) {
         const candidateId = args.candidate_id ?? args.id!
         const value = await vulnerabilitySearch(_evidenceRoot, context, { ...args, query: candidateId, candidate_id: candidateId, include_excluded: true, limit: 50 })
@@ -154,40 +215,36 @@ export function knowledgeTools(_evidenceRoot: string, context: TaskContext): Age
       }
       if (!args.id) throw new Error('Provide id or candidate_id')
       const db = await readyIndex(repository, index, sources, wordlists, nucleiRoot)
-      try {
-        const source = await readVulnerability(context.config, args.id)
-        const row = source ? { path: source.path, body: readFileSync(source.path, 'utf8') } : db.prepare('SELECT path,body FROM docs WHERE id=?').get(args.id) as { path: string; body: string } | undefined
-        if (!row) throw new Error('Knowledge entry not found; search again after rebuilding the local index')
-        const metadata = metadataFor(source ? source.path : sourceFile(repository,row.path,nucleiRoot),row.body,nucleiRoot)
-        // shortcut: exact dotted versions only; add range parsing if local templates encode ranges.
-        const checks = (['component', 'version', 'protocol'] as const).flatMap(field => {
-          const expected = args[field]
-          if (!expected) return []
-          const actual = field === 'protocol' ? metadata.protocols.length ? metadata.protocols.join(', ') : undefined : metadata[field]
-          const matches = field === 'protocol' ? metadata.protocols.length ? metadata.protocols.some(value => normalized(value) === normalized(expected)) : undefined : actual ? normalized(actual) === normalized(expected) : undefined
-          return [{ field, expected, actual, matches }]
-        })
-        const required = ['component', 'version', 'protocol'] as const
-        const knownMismatch = checks.some(check => check.matches === false), unknown = [...new Set([...checks.filter(check => check.matches === undefined).map(check => check.field), ...required.filter(field => !args[field])])]
-        const confirmed = new Set((args.confirmed_prerequisites ?? []).map(normalized)), unconfirmedPrerequisites = metadata.prerequisites.filter(value => !confirmed.has(normalized(value)))
-        const completeMatch = required.every(field => checks.some(check => check.field === field && check.matches === true))
-        const status = knownMismatch ? 'not_applicable' : completeMatch && !unknown.length && !unconfirmedPrerequisites.length ? 'candidate' : 'unknown'
-        const value = { id: args.id, path: row.path, status, checks, unconfirmedPrerequisites, unresolved: unknown, note: '匹配不等于漏洞证据；须验证模板前提和目标响应。' }
-        return { content: [{ type: 'text', text: JSON.stringify(value) }], details: value }
-      } finally { db.close() }
+      const source = await readVulnerability(context.config, args.id)
+      const row = source ? { path: source.path, body: readFileSync(source.path, 'utf8') } : db.prepare('SELECT path,body FROM docs WHERE id=?').get(args.id) as { path: string; body: string } | undefined
+      if (!row) throw new Error('Knowledge entry not found; search again after rebuilding the local index')
+      const metadata = cachedMetadataFor(source ? source.path : sourceFile(repository,row.path,nucleiRoot),row.body,nucleiRoot,args.id)
+      // shortcut: exact dotted versions only; add range parsing if local templates encode ranges.
+      const checks = (['component', 'version', 'protocol'] as const).flatMap(field => {
+        const expected = args[field]
+        if (!expected) return []
+        const actual = field === 'protocol' ? metadata.protocols.length ? metadata.protocols.join(', ') : undefined : metadata[field]
+        const matches = field === 'protocol' ? metadata.protocols.length ? metadata.protocols.some(value => normalized(value) === normalized(expected)) : undefined : actual ? normalized(actual) === normalized(expected) : undefined
+        return [{ field, expected, actual, matches }]
+      })
+      const required = ['component', 'version', 'protocol'] as const
+      const knownMismatch = checks.some(check => check.matches === false), unknown = [...new Set([...checks.filter(check => check.matches === undefined).map(check => check.field), ...required.filter(field => !args[field])])]
+      const confirmed = new Set((args.confirmed_prerequisites ?? []).map(normalized)), unconfirmedPrerequisites = metadata.prerequisites.filter(value => !confirmed.has(normalized(value)))
+      const completeMatch = required.every(field => checks.some(check => check.field === field && check.matches === true))
+      const status = knownMismatch ? 'not_applicable' : completeMatch && !unknown.length && !unconfirmedPrerequisites.length ? 'candidate' : 'unknown'
+      const value = { id: args.id, path: row.path, status, checks, unconfirmedPrerequisites, unresolved: unknown, note: '匹配不等于漏洞证据；须验证模板前提和目标响应。' }
+      return { content: [{ type: 'text', text: JSON.stringify(value) }], details: value }
     } },
-    { name: 'knowledge_read', label: 'knowledge_read', description: "分页读 NVD CVE 详情/配置或本地源文件，每页≤8 KiB；id 为 CVE 或 knowledge_search 的源 hash，offset/length 分页。", parameters: Type.Object({ id: Type.String({ minLength: 1, maxLength: 64, pattern: '^(?:CVE-[0-9]{4}-[0-9]{4,}|[a-f0-9]{64})$' }), offset: Type.Optional(Type.Integer({ minimum: 0 })), length: Type.Optional(Type.Integer({ minimum: 1, maximum: 8192 })) }), executionMode: 'sequential', execute: async (_id: string, args: { id: string; offset?: number; length?: number }) => {
+    { name: 'knowledge_read', label: 'knowledge_read', description: "分页读 NVD CVE 详情/配置或本地源文件，每页≤8 KiB；id 为 CVE 或 knowledge_search 的源 hash，offset/length 分页。", parameters: Type.Object({ id: Type.String({ minLength: 1, maxLength: 64, pattern: '^(?:CVE-[0-9]{4}-[0-9]{4,}|[a-f0-9]{64})$' }), offset: Type.Optional(Type.Integer({ minimum: 0 })), length: Type.Optional(Type.Integer({ minimum: 1, maximum: 8192 })) }), executionMode: 'sequential', isConcurrencySafe: () => true, execute: async (_id: string, args: { id: string; offset?: number; length?: number }) => {
       const local = await readVulnerability(context.config, args.id, args.offset, args.length)
       if (local) return { content: [{ type: 'text', text: JSON.stringify(local) }], details: local }
       const db = await readyIndex(repository, index, sources, wordlists, nucleiRoot)
-      try {
-        const row = db.prepare('SELECT path,body FROM docs WHERE id=?').get(args.id) as { path: string; body: string } | undefined
-        if (!row) throw new Error('Knowledge entry not found; search again after rebuilding the local index')
-        if (!row.path.endsWith(' (catalog)') && digest(readFileSync(sourceFile(repository,row.path,nucleiRoot))) !== args.id) { db.prepare("DELETE FROM index_state WHERE key='updated'").run(); throw new Error('Knowledge source changed; search again to rebuild the index') }
-        const body = Buffer.from(row.body), offset = args.offset ?? 0, length = args.length ?? 8192
-        const value = { id: args.id, path: row.path, offset, totalBytes: body.length, text: body.subarray(offset, offset + length).toString('utf8'), nextOffset: offset + length < body.length ? offset + length : null }
-        return { content: [{ type: 'text', text: JSON.stringify(value) }], details: value }
-      } finally { db.close() }
+      const row = db.prepare('SELECT path,body FROM docs WHERE id=?').get(args.id) as { path: string; body: string } | undefined
+      if (!row) throw new Error('Knowledge entry not found; search again after rebuilding the local index')
+      if (!row.path.endsWith(' (catalog)') && digest(readFileSync(sourceFile(repository,row.path,nucleiRoot))) !== args.id) { invalidateIndexTimestamp(index); throw new Error('Knowledge source changed; search again to rebuild the index') }
+      const body = Buffer.from(row.body), offset = args.offset ?? 0, length = args.length ?? 8192
+      const value = { id: args.id, path: row.path, offset, totalBytes: body.length, text: body.subarray(offset, offset + length).toString('utf8'), nextOffset: offset + length < body.length ? offset + length : null }
+      return { content: [{ type: 'text', text: JSON.stringify(value) }], details: value }
     } },
   ] as unknown as AgentTool[]
 }

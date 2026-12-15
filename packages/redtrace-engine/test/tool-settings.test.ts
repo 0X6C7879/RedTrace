@@ -70,6 +70,15 @@ test('native dispatch honors global and scoped Worker switches for Commander, Wo
   const nested=await pipeline.prepare({name:'fixture',callId:'nested',rootCallId:'root',arguments:{},agent:agents[1],toolStep:stale,parent:{} as any,signal:new AbortController().signal})
   assert.equal(nested.kind,'post-result');assert.match(nested.result.error.message,/未绑定|not available|not found|Unknown tool/);assert.equal(bodies,3)
   set(true);assert((await visible(agents[1])).includes('fixture'));assert.equal((await invoke(agents[1])).isError,false);assert.equal(bodies,4)
+  // Standard mode plan Run resolves to 'planner', never hardcoded 'general'.
+  const planRun=engine.store.forGraph(p.id,engine.store.projectGraphs(p.id)[0].id).claim(p.id,'plan',{name:'planner',backend:'mock'})
+  const planCarrier=ctx.plugin({inject:['tools','systemPrompt'],apply(){}});await planCarrier.await()
+  const planAgent:any={options:{},session:ctx.sessions.create(SessionId(planRun.id),{meta:{cwd:root}})}
+  const planScope=createScope(planCarrier.ctx,planAgent);planAgent.ctx=planScope.ctx
+  planAgent.ctx.tools.register({redtrace:true,name:'fixture',description:'Standard planner switch',parameters:{type:'object',properties:{}},output:{schema:{type:'object',additionalProperties:true},render:()=>[{type:'text',text:'ran'}]},execute:()=>{bodies++;return{ran:true}}})
+  set(true,['general']);assert(!(await visible(planAgent)).includes('fixture'));assert.equal((await invoke(planAgent)).isError,true)
+  set(true,['planner']);assert((await visible(planAgent)).includes('fixture'));assert.equal((await invoke(planAgent)).isError,false);assert.equal(bodies,5)
+  await planScope.dispose();await planCarrier.dispose()
  }finally{await ctx.fiber.dispose();await engine.close();rmSync(root,{recursive:true,force:true})}
 })
 

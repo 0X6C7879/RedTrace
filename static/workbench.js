@@ -60,7 +60,7 @@ window.redtraceWorkbench = {
   conversationTaskState(){
     const graph=this.conversationGraphId();if(!graph)return null;
     const standard=this.workbench?.project.mode==='standard';
-    if(this.conversationBenchmarkMetadata()?.is_completed===true)return{label:'平台已完成',reason:'平台已确认；内部 Goal 与证据验收单独保留。'};
+    if(this.conversationBenchmarkMetadata()?.is_completed===true)return null;
     const steps=(this.workbench?.steps||[]).filter(s=>s.graphId===graph),parked=steps.find(s=>s.status==='parked'&&s.parkReason);
     if(parked)return{label:standard?'任务已暂停':'Commander 已暂停该题',reason:parked.parkReason,resume:parked.resumeCondition};
     if(this.workbench?.project.status==='stopped')return{label:'项目已停止 · 进度保留'};

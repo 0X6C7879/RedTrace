@@ -3,14 +3,14 @@ import { type ProjectMode, executorRole, executionRole, isReportStep, isGraphPla
 import { Type } from 'typebox'
 import type { TSchema, Static } from 'typebox'
 import type { AgentTool, AgentToolResult } from './tool-types.ts'
-import { readFile, realpath } from 'node:fs/promises'
+import { readFile, realpath, stat } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 import type { Store } from './store.ts'
 import type { TaskContext } from './scheduler.ts'
 import type { EngineConfig, Fact, Json, Step, Run, Goal, Input, TaskAssignment, GraphPlanner } from './types.ts'
-import { ProjectEvidence } from './project-evidence.ts'
+import { ProjectEvidence, hasVerifiedFileHash, readFileRange, rememberVerifiedFileHash, verifiedFileHashes } from './project-evidence.ts'
 import { legionTools } from './legion-tools.ts'
 import { benchmarkPlatformView } from './benchmark-metadata.ts'
 import { missionPrompt } from './legion-missions.ts'
@@ -23,8 +23,8 @@ import { reporterTools } from './reporter.ts'
 
 const json = (value: unknown): Json => JSON.parse(JSON.stringify(value))
 const result = (value: unknown, terminate = false): AgentToolResult<unknown> => ({ content: [{ type: 'text', text: JSON.stringify(value) }], details: value, ...(terminate ? { terminate: true } : {}) })
-function tool<T extends TSchema>(name: string, description: string, parameters: T, execute: (args: Static<T>, signal?: AbortSignal) => unknown | Promise<unknown>, terminate = false): AgentTool<T> {
-  return { name, label: name, description, parameters, executionMode: 'sequential', execute: async (_id, args, signal) => result(await execute(args, signal), terminate) }
+function tool<T extends TSchema>(name: string, description: string, parameters: T, execute: (args: Static<T>, signal?: AbortSignal) => unknown | Promise<unknown>, terminate = false, isConcurrencySafe?: (args: Static<T>) => boolean): AgentTool<T> {
+  return { name, label: name, description, parameters, executionMode: 'sequential', ...(isConcurrencySafe ? { isConcurrencySafe } : {}), execute: async (_id, args, signal) => result(await execute(args, signal), terminate) }
 }
 export function efficiencyToolAvailable(context: TaskContext, name: string) {
   return !name.startsWith('knowledge_') || !context.featureAvailable || context.featureAvailable('redtrace-knowledge')
@@ -54,15 +54,16 @@ export function graphTools(context: TaskContext, finish: (error?: string) => voi
     }
     const remaining = Object.values(nextOffsets).filter((value): value is number => value !== null)
     return { ...page, ...capacity(), nextOffset: remaining.length ? Math.max(...remaining) : null, nextOffsets }
-  })
+  }, false, () => true)
   const refs = Type.Array(Type.String())
   const reporting = isReportStep(step)
   const roleTools = !reporting && step?.role ? legionTools(store, run.id, run.projectId, maxSteps(), finish, config, undefined, () => ({...config,maxSteps:maxSteps()})) : []
   const tools: AgentTool[] = [readGraph, ...roleTools]
-  tools.push(tool('project_evidence_read', "分页读本 Project hash 校验的证据，不依赖 producer Run/Session；encoding=base64 时按其解码。", Type.Object({ artifact_id: Type.String({ pattern: '^artifact-[a-f0-9]{64}$' }), offset: Type.Optional(Type.Integer({ minimum: 0 })), length: Type.Optional(Type.Integer({ minimum: 1, maximum: 7600 })) }), args => new ProjectEvidence(store, config.workspaceRoot).read(run.projectId, args.artifact_id, args.offset, args.length)))
-  tools.push(tool('read_graph_delta', "分页读变化元数据/当前 title；历史 Fact 仍可按 ID 读，沿 cursor 至 hasMore=false。读取不确认处理。", Type.Object({ after: Type.Optional(Type.Integer({ minimum: 0 })), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })) }), args => ({ ...store.graphDelta(run.projectId, args.after ?? store.run(run.id).deliveredGraphCursor ?? 0, args.limit ?? 100, run.id), ...capacity() })))
-  tools.push({ name: 'evidence_read', label: 'evidence_read', description: "按 byte offset、1-based line 或 query 读大型结果，每页≤7.6 KiB；仅本 Project，其他 producer 指定 run_id，按需续读。", parameters: Type.Object({ run_id: Type.Optional(Type.String({ minLength: 1, maxLength: 96 })), id: Type.String({ pattern: '^ev-[a-f0-9]{64}$' }), offset: Type.Optional(Type.Integer({ minimum: 0 })), line: Type.Optional(Type.Integer({ minimum: 1 })), query: Type.Optional(Type.String({ minLength: 1, maxLength: 300 })), length: Type.Optional(Type.Integer({ minimum: 1, maximum: 7600 })) }), executionMode: 'sequential', execute: async (_toolId: string, args: { run_id?: string; id: string; offset?: number; line?: number; query?: string; length?: number }) => {
+  tools.push(tool('project_evidence_read', "分页读本 Project hash 校验的证据，不依赖 producer Run/Session；encoding=base64 时按其解码。", Type.Object({ artifact_id: Type.String({ pattern: '^artifact-[a-f0-9]{64}$' }), offset: Type.Optional(Type.Integer({ minimum: 0 })), length: Type.Optional(Type.Integer({ minimum: 1, maximum: 7600 })) }), (args, callSignal) => new ProjectEvidence(store, config.workspaceRoot).readPage(run.projectId, args.artifact_id, args.offset, args.length, callSignal ? AbortSignal.any([signal, callSignal]) : signal), false, () => true))
+  tools.push(tool('read_graph_delta', "分页读变化元数据/当前 title；历史 Fact 仍可按 ID 读，沿 cursor 至 hasMore=false。读取不确认处理。", Type.Object({ after: Type.Optional(Type.Integer({ minimum: 0 })), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })) }), args => ({ ...store.graphDelta(run.projectId, args.after ?? store.run(run.id).deliveredGraphCursor ?? 0, args.limit ?? 100, run.id), ...capacity() }), false, () => true))
+  tools.push({ name: 'evidence_read', label: 'evidence_read', description: "按 byte offset、1-based line 或 query 读大型结果，每页≤7.6 KiB；仅本 Project，其他 producer 指定 run_id，按需续读。", parameters: Type.Object({ run_id: Type.Optional(Type.String({ minLength: 1, maxLength: 96 })), id: Type.String({ pattern: '^ev-[a-f0-9]{64}$' }), offset: Type.Optional(Type.Integer({ minimum: 0 })), line: Type.Optional(Type.Integer({ minimum: 1 })), query: Type.Optional(Type.String({ minLength: 1, maxLength: 300 })), length: Type.Optional(Type.Integer({ minimum: 1, maximum: 7600 })) }), executionMode: 'sequential', isConcurrencySafe: () => true, execute: async (_toolId: string, args: { run_id?: string; id: string; offset?: number; line?: number; query?: string; length?: number }, callSignal?: AbortSignal) => {
     if (!/^ev-[a-f0-9]{64}$/.test(args.id) || [args.offset, args.line, args.query].filter(value => value !== undefined).length > 1) throw new Error('Provide a valid evidence ID and only one read selector')
+    const effectiveSignal = callSignal ? AbortSignal.any([signal, callSignal]) : signal
     const producer = store.run(args.run_id ?? run.id)
     if (producer.projectId !== run.projectId || producer.graphId !== run.graphId) throw new Error('Evidence producer belongs to another Project')
     const runRoot = path.join(evidenceRoot, producer.id), root = await realpath(runRoot), base = await realpath(evidenceRoot)
@@ -71,31 +72,49 @@ export function graphTools(context: TaskContext, finish: (error?: string) => voi
     if (!root.startsWith(base + path.sep)) throw new Error('Evidence path is outside this Project')
     const file = await realpath(path.join(root, `${args.id}.json`))
     if (path.dirname(file) !== root) throw new Error('Evidence path escapes producer Run')
-    const bytes = await readFile(file)
-    if (createHash('sha256').update(bytes).digest('hex') !== args.id.slice(3)) throw new Error('Evidence hash mismatch')
-    const text = bytes.toString('utf8'), length = args.length ?? 7600
-    let offset = args.offset ?? 0
-    if (args.query !== undefined) {
-      const match = text.toLowerCase().indexOf(args.query.toLowerCase())
-      if (match < 0) throw new Error('Keyword not found in this evidence artifact')
-      offset = Math.max(0, Buffer.byteLength(text.slice(0, match)) - 400)
+    const expectedSha256 = args.id.slice(3), length = args.length ?? 7600
+    const info = await stat(file, { bigint: true }), cached = hasVerifiedFileHash(file, info, expectedSha256)
+    let offset = args.offset ?? 0, totalBytes = Number(info.size), chunk: Buffer
+    if (args.query === undefined && args.line === undefined && cached) {
+      if (offset > totalBytes) throw new Error('Offset is outside this evidence artifact')
+      chunk = await readFileRange(file, offset, length, totalBytes, effectiveSignal)
+    } else {
+      const bytes = await readFile(file, { signal: effectiveSignal })
+      totalBytes = bytes.length
+      if (!cached || totalBytes !== Number(info.size)) {
+        const actual = createHash('sha256').update(bytes).digest('hex')
+        if (actual !== expectedSha256) { verifiedFileHashes.delete(file); throw new Error('Evidence hash mismatch') }
+        const after = await stat(file, { bigint: true })
+        if (Number(after.size) === totalBytes && after.mtimeNs === info.mtimeNs && after.ctimeNs === info.ctimeNs && after.ino === info.ino) {
+          rememberVerifiedFileHash(file, after, actual)
+        }
+      }
+      if (args.query !== undefined || args.line !== undefined) {
+        const text = bytes.toString('utf8')
+        if (args.query !== undefined) {
+          const match = text.toLowerCase().indexOf(args.query.toLowerCase())
+          if (match < 0) throw new Error('Keyword not found in this evidence artifact')
+          offset = Math.max(0, Buffer.byteLength(text.slice(0, match)) - 400)
+        }
+        if (args.line !== undefined) {
+          const lines = text.split('\n')
+          if (args.line > lines.length) throw new Error('Line is outside this evidence artifact')
+          offset = Buffer.byteLength(lines.slice(0, args.line - 1).join('\n')) + (args.line > 1 ? 1 : 0)
+        }
+      }
+      if (offset > totalBytes) throw new Error('Offset is outside this evidence artifact')
+      chunk = bytes.subarray(offset, offset + length)
     }
-    if (args.line !== undefined) {
-      const lines = text.split('\n')
-      if (args.line > lines.length) throw new Error('Line is outside this evidence artifact')
-      offset = Buffer.byteLength(lines.slice(0, args.line - 1).join('\n')) + (args.line > 1 ? 1 : 0)
-    }
-    if (offset > bytes.length) throw new Error('Offset is outside this evidence artifact')
-    const chunk = bytes.subarray(offset, offset + length), nextOffset = offset + chunk.length < bytes.length ? offset + chunk.length : null
-    const content = `Evidence ${args.id} | byte ${offset}-${offset + chunk.length}/${bytes.length} | nextOffset=${nextOffset ?? 'none'}\n${chunk.toString('utf8')}`
-    return { content: [{ type: 'text', text: content }], details: { id: args.id, offset, bytes: chunk.length, totalBytes: bytes.length, nextOffset } }
+    const nextOffset = offset + chunk.length < totalBytes ? offset + chunk.length : null
+    const content = `Evidence ${args.id} | byte ${offset}-${offset + chunk.length}/${totalBytes} | nextOffset=${nextOffset ?? 'none'}\n${chunk.toString('utf8')}`
+    return { content: [{ type: 'text', text: content }], details: { id: args.id, offset, bytes: chunk.length, totalBytes, nextOffset } }
   } } as unknown as AgentTool)
   tools.push(...reporterTools({ ...context, store }, finish).filter(t => reporting || t.name === 'read_execution' || store.project(run.projectId).mode==='standard'&&step?.role===executorRole('standard')))
   if (!reporting && !isGraphPlannerRole(step?.role)) {
 
     tools.push(tool('sync_step', "先读 planVersion，再在安全边界同步最新 Step；返回 Goal/活动依赖，旧调用树仍禁用，按新契约生成下一动作。", Type.Object({ planVersion: Type.Integer({ minimum: 1 }) }), args => store.syncStep(run.id, args.planVersion)))
     tools.push(
-      tool('submit_fact', "发布增量确证 Fact（含有目标/方法/范围/观察的实测否定，不含模型/API/工具故障及未测方向）；凡提交目标/方法/范围明确的否定性观察（如某身份被拒、某路径不通），必须填 observation：outcome 选对应枚举（denied-for-identity/blocked/not-applicable/inconclusive/confirmed），并在 leavesUntested 列出仍未覆盖的轴（哪些身份/路径/方法还没测）；身份/方法/路径/载荷类明确时用 condition 结构化填写（identity 必填，method/path/payloadClass 选填）而非仅自由文本 subject/vector，便于覆盖收敛判定；不得把还未测的方向写成 confirmed；仅枚举出、尚未实测的候选（建表）填 candidate:true（落为已发现未测），不要给它一个测试性 outcome。title 简明，description 写增量结论，doc 保留命令/输出/约束。path 须为已有文件，立即留存，不填节点 ID；保留 Artifact/Run/Tool Call 来源，紧急证明/前提/阻塞立即提交。", Type.Object({ title: Type.String({ minLength: 1 }), description: Type.String(), doc: Type.Optional(Type.String()), evidence: Type.Array(Type.Object({ description: Type.String(), path: Type.Optional(Type.String()), artifactId: Type.Optional(Type.String()), runId: Type.Optional(Type.String()), toolCallId: Type.Optional(Type.String()) }), {minItems:1}), observation: Type.Optional(Type.Object({ subject: Type.String({ minLength: 1 }), vector: Type.Optional(Type.String()), condition: Type.Optional(Type.Object({ identity: Type.String({ minLength: 1 }), method: Type.Optional(Type.String()), path: Type.Optional(Type.String()), payloadClass: Type.Optional(Type.String()) }, { additionalProperties: false })), outcome: Type.Union(['confirmed','denied-for-identity','blocked','not-applicable','inconclusive'].map(v => Type.Literal(v))), leavesUntested: Type.Optional(Type.Array(Type.String())), candidate: Type.Optional(Type.Boolean()) }, { additionalProperties: false })) }), args => {
+      tool('submit_fact', "发布增量确证 Fact（含实测否定，不含模型/API/工具故障）。明确否定性观察必须填 observation：outcome 取 confirmed/denied-for-identity/blocked/not-applicable/inconclusive，leavesUntested 列未测轴，condition 结构化填 identity（必填）及 method/path/payloadClass；未测方向禁写 confirmed，仅枚举未测候选填 candidate:true。title 简明，description 写增量结论，doc 留命令/输出/约束；evidence.path 须为已有文件（非节点 ID），保留 Artifact/Run/Tool Call 来源。", Type.Object({ title: Type.String({ minLength: 1 }), description: Type.String(), doc: Type.Optional(Type.String()), evidence: Type.Array(Type.Object({ description: Type.String(), path: Type.Optional(Type.String()), artifactId: Type.Optional(Type.String()), runId: Type.Optional(Type.String()), toolCallId: Type.Optional(Type.String()) }), {minItems:1}), observation: Type.Optional(Type.Object({ subject: Type.String({ minLength: 1 }), vector: Type.Optional(Type.String()), condition: Type.Optional(Type.Object({ identity: Type.String({ minLength: 1 }), method: Type.Optional(Type.String()), path: Type.Optional(Type.String()), payloadClass: Type.Optional(Type.String()) }, { additionalProperties: false })), outcome: Type.Union(['confirmed','denied-for-identity','blocked','not-applicable','inconclusive'].map(v => Type.Literal(v))), leavesUntested: Type.Optional(Type.Array(Type.String())), candidate: Type.Optional(Type.Boolean()) }, { additionalProperties: false })) }), args => {
         const storage = new ProjectEvidence(store, config.workspaceRoot)
         const evidence = args.evidence.map(source => {
           if (source.artifactId && !(source.path && source.artifactId.startsWith('ev-'))) storage.read(run.projectId, source.artifactId)
@@ -115,10 +134,11 @@ export function graphTools(context: TaskContext, finish: (error?: string) => voi
     )
   }
   if (!reporting && !isGraphPlannerRole(step?.role)) tools.push(...knowledgeTools(evidenceRoot, context))
-  const plannerTools = new Set(['read_graph','read_graph_delta','evidence_read','project_evidence_read', ...roleTools.map(t => t.name)])
+  const roleToolNames = new Set(roleTools.map(t => t.name))
+  const plannerTools = new Set(['read_graph','read_graph_delta','evidence_read','project_evidence_read', ...roleToolNames])
   const standard = store.project(run.projectId).mode === 'standard'
   return tools.filter(t => !isGraphPlannerRole(step?.role) || plannerTools.has(t.name)).map(t => ({ ...t, description:standard?t.description.replaceAll('Commander','Main').replaceAll('Soldier','Worker').replaceAll('Sapper','FGS'):t.description, execute: async (...args) => {
-    validateToolArguments(t.name, t.parameters, args[1])
+    if (!roleToolNames.has(t.name)) validateToolArguments(t.name, t.parameters, args[1])
     if (!efficiencyToolAvailable(context, t.name)) throw new Error('Efficiency tool plugin is disabled')
     if (signal.aborted || store.run(run.id).status !== 'running') throw new Error('Activity has stopped')
     let value
@@ -150,7 +170,7 @@ const livePlans = new WeakMap<Store, Map<string, { revision: number; bound: numb
 export function livePlan(store: Store, runId: string) {
   const run = store.run(runId)
   if (!run.stepId) return ''
-  const revision = store.project(run.projectId).revision, bound = run.boundStepVersion ?? 1
+  const revision = run.graphId ? store.projectGraph(run.projectId, run.graphId).revision : store.project(run.projectId).revision, bound = run.boundStepVersion ?? 1
   let cache = livePlans.get(store)
   if (!cache) { cache = new Map(); livePlans.set(store, cache) }
   const saved = cache.get(runId)
@@ -165,7 +185,7 @@ export function livePlan(store: Store, runId: string) {
   const text = `当前执行契约（以本快照为准）：${JSON.stringify({ id: step.id, description: step.description, status: step.status,
     sourceIds: step.sourceIds, executionProfile: step.executionProfile,
     planVersion: step.planVersion ?? 1, boundStepVersion: run.boundStepVersion ?? 1, goals,
-    parallelSteps: store.forGraph(run.projectId,run.graphId!).nodes<Step>(run.projectId,['step'],{statuses:['pending','running','paused']}).filter(peer=>peer.id!==step.id).map(peer=>({id:peer.id,scope:peer.specialist?.scope??peer.description.split('\n')[0],status:peer.status})) })}`
+    parallelSteps: store.forGraph(run.projectId,run.graphId!).nodes<Step>(run.projectId,['step'],{statuses:['pending','running','paused']}).filter(peer=>peer.id!==step.id).sort((a,b)=>a.id.localeCompare(b.id)).map(peer=>({id:peer.id,scope:peer.specialist?.scope??peer.description.split('\n')[0]})) })}`
   cache.set(runId, { revision, bound, text }); if (cache.size > 128) cache.delete(cache.keys().next().value!)
   return text
 }

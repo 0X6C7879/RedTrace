@@ -85,36 +85,60 @@ const LSP_SERVERS: Record<string, { command: string; args: string[]; extensionTo
   },
 }
 
+const commandPathCache = new Map<string, boolean>()
+let cachedPathEnv: string | undefined
+let cachedLspServers: { env: string; servers: Record<string, { command: string; args: string[]; extensionToLanguage: Record<string, string> }> } | undefined
+
+function pathEnvKey(): string {
+  return process.platform === 'win32'
+    ? `${process.env.PATH ?? ''}\0${process.env.PATHEXT ?? ''}`
+    : (process.env.PATH ?? '')
+}
+
 /** Whether a bare command resolves on this process's PATH. The LSP backend
  * resolves every server executable at mount time, so a missing binary must
  * filter out here instead of failing the whole session setup. */
 function commandOnPath(command: string): boolean {
+  const envKey = pathEnvKey()
+  if (cachedPathEnv !== envKey) {
+    cachedPathEnv = envKey
+    commandPathCache.clear()
+  }
+  const cached = commandPathCache.get(command)
+  if (cached !== undefined) return cached
   // Windows PATH lookups resolve PATHEXT suffixes (.CMD/.EXE/...); probe each
   // candidate exactly like shell resolution does.
   const extensions = process.platform === 'win32'
     ? ['', ...(process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';')]
     : ['']
+  let found = false
   for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
     if (dir === '') continue
     for (const ext of extensions) {
       try {
         accessSync(path.join(dir, command + ext), constants.X_OK)
-        return true
+        found = true
+        break
       } catch {
         // keep scanning
       }
     }
+    if (found) break
   }
-  return false
+  commandPathCache.set(command, found)
+  return found
 }
 
 /** The language servers actually installed on this host: the LSP stack mounts
  * only when at least one of the defaults resolves. */
 function availableLspServers(): Record<string, { command: string; args: string[]; extensionToLanguage: Record<string, string> }> {
+  const envKey = pathEnvKey()
+  if (cachedLspServers?.env === envKey) return cachedLspServers.servers
   const servers: Record<string, { command: string; args: string[]; extensionToLanguage: Record<string, string> }> = {}
   for (const [id, server] of Object.entries(LSP_SERVERS)) {
     if (commandOnPath(server.command)) servers[id] = server
   }
+  cachedLspServers = { env: envKey, servers }
   return servers
 }
 

@@ -21,6 +21,8 @@ export interface ToolDefinition {
   readonly name: string
   readonly description: string
   readonly parameters: Record<string, Json>
+  readonly timeoutMs?: number
+  readonly isConcurrencySafe?: (args: unknown) => boolean
   readonly output: {
     readonly schema: Record<string, Json>
     readonly render: (args: unknown, value: Json) => Array<{ type: 'text'; text: string }>
@@ -36,8 +38,11 @@ export interface ToolContext {
 export const text = { type: 'string' } as const
 
 export function register(ctx: ToolContext, definition: Omit<ToolDefinition, 'output'>): void {
+  const { isConcurrencySafe, timeoutMs, ...rest } = definition
   ctx.tools.register({
-    ...definition,
+    ...rest,
+    ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    ...(isConcurrencySafe ? { isConcurrencySafe } : {}),
     redtrace: true,
     output: {
       schema: { type: 'object', additionalProperties: true },
@@ -57,6 +62,28 @@ export function taskFor(execution: ToolExecution, expected: TaskType | TaskType[
   return live
 }
 
+const API_TIMEOUT_MS = 60_000
+
+function apiSignal(signal?: AbortSignal): AbortSignal {
+  return signal ? AbortSignal.any([signal, AbortSignal.timeout(API_TIMEOUT_MS)]) : AbortSignal.timeout(API_TIMEOUT_MS)
+}
+
+async function parseApiResponse(response: Response): Promise<Json> {
+  const raw = await response.text()
+  let payload: Json | undefined
+  if (raw.length > 0) {
+    try { payload = JSON.parse(raw) as Json } catch { /* non-JSON body */ }
+  }
+  if (!response.ok) {
+    const detail = payload !== undefined ? JSON.stringify(payload) : (raw.trim() || response.statusText || 'empty response')
+    throw new Error(`RedTrace API ${response.status}: ${detail}`)
+  }
+  if (payload === undefined) {
+    throw new Error(`RedTrace API ${response.status}: ${raw.trim() || 'empty response'}`)
+  }
+  return payload
+}
+
 export async function request(
   server: string,
   path: string,
@@ -67,11 +94,9 @@ export async function request(
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
-    signal,
+    signal: apiSignal(signal),
   })
-  const payload = await response.json() as Json
-  if (!response.ok) throw new Error(`RedTrace API ${response.status}: ${JSON.stringify(payload)}`)
-  return payload
+  return parseApiResponse(response)
 }
 
 /** Read from the engine API with the RedTrace worker identity headers. */
@@ -86,11 +111,9 @@ export async function query(
       'X-RedTrace-Task': task.type,
       ...(task.intentId === undefined ? {} : { 'X-RedTrace-Intent': task.intentId }),
     },
-    signal,
+    signal: apiSignal(signal),
   })
-  const payload = await response.json() as Json
-  if (!response.ok) throw new Error(`RedTrace API ${response.status}: ${JSON.stringify(payload)}`)
-  return payload
+  return parseApiResponse(response)
 }
 
 export function serverOf(task: RuntimeTask): string {

@@ -120,9 +120,9 @@ test('native adapter rotates endpoints, fails over on 401, probes only the selec
   })
   const ctx = new Context(), config = configuration.resolve(configuration.read().raw)
   const mountAdapter = async () => { const adapter = ctx.plugin({ name: 'fixture-polling', apply }, { providers: providerProfiles(config).providers, polling: config.llmPolling, credentialSource: { root, filename: configuration.filename, revision: configuration.read().revision } }); await adapter.await(); return adapter }
-  const invoke = async () => {
+  const invoke = async (sessionId = 'polling-fixture') => {
     const prepared = await ctx.get('llm').prepareCall({ provider: 'a', model: 'shared' })
-    return collect(prepared.stream(Object.freeze(request({ ...prepared.config, sessionId: 'polling-fixture', messages: [{ role: 'user', content: [{ type: 'text', text: 'OK' }] }], signal: AbortSignal.timeout(5000) }))))
+    return collect(prepared.stream(Object.freeze(request({ ...prepared.config, sessionId, messages: [{ role: 'user', content: [{ type: 'text', text: 'OK' }] }], signal: AbortSignal.timeout(5000) }))))
   }
   try {
     await mount(ctx, 'vendor/deepseek-harness/packages/llm/llm/lib/index.js')
@@ -130,12 +130,16 @@ test('native adapter rotates endpoints, fails over on 401, probes only the selec
     const nativeEvents: any[] = []
     ctx.on('session/event', (_session: any, event: any) => nativeEvents.push(event))
     ctx.get('sessions').create('polling-fixture', { meta: { cwd: root } })
+    ctx.get('sessions').create('polling-fixture-2', { meta: { cwd: root } })
     let adapter = await mountAdapter()
-    assert.equal((await invoke()).at(-1).reason.kind, 'stop')
-    assert.equal((await invoke()).at(-1).reason.kind, 'stop')
-    assert.deepEqual(calls, ['a', 'b']); calls.length = 0; offline = true
-    assert.equal((await invoke()).at(-1).reason.kind, 'stop')
+    assert.equal((await invoke('polling-fixture')).at(-1).reason.kind, 'stop')
+    assert.equal((await invoke('polling-fixture')).at(-1).reason.kind, 'stop')
+    assert.equal((await invoke('polling-fixture-2')).at(-1).reason.kind, 'stop')
+    assert.deepEqual(calls, ['a', 'a', 'b']); calls.length = 0; offline = true
+    assert.equal((await invoke('polling-fixture')).at(-1).reason.kind, 'stop')
     assert.deepEqual(calls, ['a', 'b']); calls.length = 0
+    assert.equal((await invoke('polling-fixture')).at(-1).reason.kind, 'stop')
+    assert.deepEqual(calls, ['b']); calls.length = 0
     assert.ok(nativeEvents.some((event: any) => event.type === 'llm/polling' && event.data.provider === 'b'))
     assert.ok(nativeEvents.some((event: any) => event.type === 'llm/polling-failed' && event.data.provider === 'a'))
     await assert.rejects(probeModel(ctx, configuration, config, config.workers[0], AbortSignal.timeout(5000)), /401/)
@@ -171,4 +175,50 @@ test('partial responses veto native request retries, preserving the original fai
  assert.throws(()=>f.recover(error.reason.failure,()=>{throw Error('unsafe retry')}),(e:any)=>e.code==='PARTIAL_RESPONSE'&&e.failure===error.reason.failure)
  const untouched=finish('TIMEOUT').reason.failure
  assert.equal(f.recover(untouched,()=> 'native bounded retry'),'native bounded retry')
+})
+
+test('sessionId pins provider across turns while spreading distinct sessions round-robin', async () => {
+  const f = fixture({}, ['a', 'b', 'c'])
+  for (const sessionId of ['s1', 's1', 's2', 's2', 's3', 's1', 's4']) {
+    const out = await collect(f.llm.stream(request({ sessionId })))
+    if (sessionId === 's1') assert.deepEqual(out.at(-1).replayState, { response: 'opaque' })
+  }
+  assert.deepEqual(f.calls.map(c => c.provider), ['a', 'a', 'b', 'b', 'c', 'a', 'a'])
+  // Bounded sticky map evicts oldest entries past 512 capacity without unbounded growth.
+  const bounded = fixture({}, ['a', 'b'])
+  for (let i = 0; i < 514; i++) await collect(bounded.llm.stream(request({ sessionId: 'sess-' + i })))
+  bounded.calls.length = 0
+  await collect(bounded.llm.stream(request({ sessionId: 'sess-513' })))
+  assert.equal(bounded.calls[0].provider, 'b')
+})
+
+test('failover migrates session stickiness, skips cooling providers and falls back when all are cooling', async () => {
+  let failA = true, failB = false
+  const f = fixture({
+    a: () => failA ? [finish('RATE_LIMIT', 429)] : success,
+    b: () => failB ? [finish('SERVER', 503)] : success,
+  }, ['a', 'b'], { cooldownMs: 60_000 })
+  // s1 starts on a -> 429 -> fails over to b -> stickiness moves to b, a enters cooldown.
+  assert.equal((await collect(f.llm.stream(request({ sessionId: 's1' })))).at(-1).reason.kind, 'stop')
+  assert.deepEqual(f.calls.map(c => c.provider), ['a', 'b'])
+  f.calls.length = 0
+  // Next s1 turn stays on b; new s2 (allocated b) and s3 (allocated a, cooling) both try healthy b first.
+  await collect(f.llm.stream(request({ sessionId: 's1' })))
+  await collect(f.llm.stream(request({ sessionId: 's2' })))
+  await collect(f.llm.stream(request({ sessionId: 's3' })))
+  assert.deepEqual(f.calls.map(c => c.provider), ['b', 'b', 'b'])
+  f.calls.length = 0
+  // When both a and b fail (all cooling), requests still try cooling providers as fallback rather than skipping all.
+  failB = true
+  assert.equal((await collect(f.llm.stream(request({ sessionId: 's1' })))).at(-1).reason.kind, 'error')
+  assert.deepEqual(f.calls.map(c => c.provider), ['b', 'a'])
+  f.calls.length = 0
+  // Once a recovers while both are in cooldown, fallback succeeds on a and clears a's cooldown.
+  failA = false
+  assert.equal((await collect(f.llm.stream(request({ sessionId: 's1' })))).at(-1).reason.kind, 'stop')
+  assert.deepEqual(f.calls.map(c => c.provider), ['b', 'a'])
+  f.calls.length = 0
+  // s1 is now sticky on recovered a and b remains in cooldown.
+  await collect(f.llm.stream(request({ sessionId: 's1' })))
+  assert.deepEqual(f.calls.map(c => c.provider), ['a'])
 })

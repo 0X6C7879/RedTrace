@@ -116,7 +116,7 @@
 
 ## 六个角色的历史会话
 
-按[角色定义](../packages/redtrace-dsh/src/roles.ts)和历史记录的 `mode / task_type / phase` 分组。表中将历史模式名 `general` 显示为 `Standard`，保持 Benchmark 角色 `general` 不变。下表覆盖 12 个项目中使用现行角色名的 296 次运行。每个会话只取首条系统消息和首个工具列表，避免长会话获得更高权重。
+按[角色定义](../packages/redtrace-dsh/src/roles.ts)和历史记录的 `mode / task_type / phase` 分组。Benchmark 角色 `general` 与 Standard 模式无关。下表覆盖 12 个项目中使用现行角色名的 296 次运行。每个会话只取首条系统消息和首个工具列表，避免长会话获得更高权重。
 
 | 模式 | 角色 | 记录阶段 | 含上述优先级的会话 / 会话数 | 系统消息中位数 | 工具 Schema 中位数 | 工具数范围 |
 | --- | --- | --- | ---: | ---: | ---: | ---: |

@@ -11,7 +11,7 @@ import { ProjectEvidence } from './project-evidence.ts'
 export function reporterTools(context: TaskContext, finish: () => void): AgentTool[] {
   const { store, run, config } = context
   return [
-    { name: 'read_execution', label: 'read_execution', description: "按 run_id 列 producer Run/精简 Trace，query 定位；引用前以 run_id+event_id 核对完整原始命令/结果。Fact evidence.runId/toolCallId 定位证明，不补造缺失输出。", parameters: Type.Object({ run_id: Type.Optional(Type.String()), before: Type.Optional(Type.Integer({ minimum: 1 })), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })), query: Type.Optional(Type.String({ minLength: 1, maxLength: 300 })), event_id: Type.Optional(Type.Integer({ minimum: 1 })) }), executionMode: 'sequential',
+    { name: 'read_execution', label: 'read_execution', description: "按 run_id 列 producer Run/精简 Trace，query 定位；引用前以 run_id+event_id 核对完整原始命令/结果。Fact evidence.runId/toolCallId 定位证明，不补造缺失输出。", parameters: Type.Object({ run_id: Type.Optional(Type.String()), before: Type.Optional(Type.Integer({ minimum: 1 })), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })), query: Type.Optional(Type.String({ minLength: 1, maxLength: 300 })), event_id: Type.Optional(Type.Integer({ minimum: 1 })) }), executionMode: 'sequential', isConcurrencySafe: () => true,
       async execute(_id, args: { run_id?: string; before?: number; limit?: number; query?: string; event_id?: number }) {
         const limit = args.limit ?? 100, before = args.before ?? Number.MAX_SAFE_INTEGER
         let value: unknown

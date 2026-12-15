@@ -1,5 +1,5 @@
 import { executionRole, isReportStep, isGraphPlannerRole } from '../../redtrace-dsh/src/roles.ts'
-import { RECOVERABLE_MODEL_FAILURES, recoverableModelFailure, modelRecoveryDelay, recoveryWorker } from './model-recovery.ts'
+import { RECOVERABLE_MODEL_FAILURES, recoverableModelFailure, isPermanentCredentialFailure, modelRecoveryDelay, recoveryRoutes, recoveryWorker } from './model-recovery.ts'
 import { chatSlots } from './chat.ts'
 import { LegionStore } from './legion-store.ts'
 import { Store, ACTIVE_NODE_SQL } from './store.ts'
@@ -23,6 +23,17 @@ export function capacityFull(config:EngineConfig,worker:Pick<Worker,'name'|'maxR
   return null
 }
 
+function freezeSnapshot<T>(value: T): T {
+  const copy = structuredClone(value)
+  const freeze = (node: unknown) => {
+    if (!node || typeof node !== 'object' || Object.isFrozen(node)) return
+    Object.freeze(node)
+    for (const child of Object.values(node)) freeze(child)
+  }
+  freeze(copy)
+  return copy
+}
+
 export class Scheduler {
   maintenance = false
   private readonly legion: LegionStore
@@ -36,9 +47,9 @@ export class Scheduler {
   private cursor = 0
   private readonly changed = () => this.wake()
   private readonly selectWorker: SelectWorker
-  constructor(store: Store, config: EngineConfig, execute: RunTask, selectWorker: SelectWorker = worker => worker) { this.store = store; this.legion = new LegionStore(store); this.config = config; this.store.runFingerprint = config.runFingerprint; this.execute = execute; this.selectWorker = selectWorker; this.store.stepLimit = () => this.config.maxSteps }
+  constructor(store: Store, config: EngineConfig, execute: RunTask, selectWorker: SelectWorker = worker => worker) { this.store = store; this.legion = new LegionStore(store); this.config = freezeSnapshot(config); this.store.runFingerprint = this.config.runFingerprint; this.execute = execute; this.selectWorker = selectWorker; this.store.stepLimit = () => this.config.maxSteps }
   start() { if (!this.closed) return; this.closed = false; this.store.recover(); this.store.changes.on('change', this.changed); this.wake() }
-  update(config: EngineConfig) { this.config = config; this.store.runFingerprint = config.runFingerprint; this.wake() }
+  update(config: EngineConfig) { this.config = freezeSnapshot(config); this.store.runFingerprint = this.config.runFingerprint; this.wake() }
   get activeRuns() { return this.store.runsByStatus('running') }
   get commanderRunning() { return this.legion.campaigns().some(c=>c.status==='running') }
   wake() { if (this.closed || this.scheduled) return; this.scheduled = true; queueMicrotask(() => { this.scheduled = false; if (!this.closed) this.dispatch() }) }
@@ -46,7 +57,8 @@ export class Scheduler {
     const count = (name: string) => active.filter(r => r.worker === name).length+commands.filter(c=>c.workerName===name).length
     const previous=isGraphPlannerRole(step.role)?this.store.forGraph(step.projectId,step.graphId!).runs(step.projectId,{activity:'plan',limit:1})[0]:undefined
     const preferred=previous?.worker
-    return this.config.workers.map(w => this.selectWorker(w, isGraphPlannerRole(step.role)?'plan':'execute', step)).map(w => !w ? w : resume?.provider && this.config.providers?.[resume.provider]?.models.some(m=>m.id===resume.model) ? {...w, provider:resume.provider, model:resume.model} : previous?.status==='failed' && recoverableModelFailure(previous.failureCode) ? recoveryWorker(this.config,w,previous) : w).filter((w): w is Worker => !!w && w.enabled && (!step.nextWorker || w.name===step.nextWorker) && !!w.roles?.includes(executionRole(this.store.project(step.projectId).mode, step.role)) && (!resume || w.name === resume.worker && w.backend === resume.backend) && !capacityFull(this.config,w,undefined,active,commands))
+    const role=executionRole(this.store.project(step.projectId).mode, step.role)
+    return this.config.workers.map(w => this.selectWorker(w, isGraphPlannerRole(step.role)?'plan':'execute', step)).map(w => !w ? w : resume?.provider && this.config.providers?.[resume.provider]?.models.some(m=>m.id===resume.model) ? {...w, provider:resume.provider, model:resume.model} : previous?.status==='failed' && recoverableModelFailure(previous.failureCode) ? recoveryWorker(this.config,w,previous,role) : w).filter((w): w is Worker => !!w && w.enabled && (!step.nextWorker || w.name===step.nextWorker) && !!w.roles?.includes(role) && (!resume || w.name === resume.worker && w.backend === resume.backend) && !capacityFull(this.config,w,undefined,active,commands))
       .sort((a,b) => a.priority-b.priority || Number(b.name===preferred)-Number(a.name===preferred) || count(a.name)-count(b.name) || a.name.localeCompare(b.name))[0]
   }
   private dispatch() {
@@ -86,7 +98,14 @@ export class Scheduler {
           if(readyAt>Date.now()){nextWakeAt=Math.min(nextWakeAt,readyAt);continue}
           const resume=step.status==='paused'?runs.find(r=>isGraphPlannerRole(step.role)?r.activity==='plan'&&r.graphId===step.graphId:r.stepId===step.id):undefined
           const worker=this.select(resume,step,active,commands);if(!worker)continue
-          const run=isGraphPlannerRole(step.role)?this.store.forGraph(project.id,step.graphId!).claim(project.id,'plan',worker):this.store.claim(project.id,'execute',worker,step.id);active.push(run);this.launch(run,worker);progress=true;break
+          const run=isGraphPlannerRole(step.role)?this.store.forGraph(project.id,step.graphId!).claim(project.id,'plan',worker):this.store.claim(project.id,'execute',worker,step.id)
+          active.push(run);this.launch(run,worker);progress=true
+          if(project.mode==='benchmark'&&questionLimit!==null)activeQuestions.add(step.graphId)
+          if(!isGraphPlannerRole(step.role)&&!reserved){
+            const capacity=capacities.get(step.graphId)
+            if(capacity&&capacity.remainingSteps!==null)capacity.remainingSteps=Math.max(0,capacity.remainingSteps-1)
+          }
+          if((projects.length>1&&this.config.maxRunningProjects>1)||capacityFull(this.config,undefined,project.id,active,commands))break
         }
       }
       if(projects.length)this.cursor=(this.cursor+1)%projects.length
@@ -96,8 +115,9 @@ export class Scheduler {
   }
 
   private launch(run: Run, worker: Worker) {
-    const abort = new AbortController(), config = structuredClone(this.config)
-    run.provider = worker.provider; run.model = worker.model
+    const abort = new AbortController(), config = this.config
+    const workerSnapshot = Object.isFrozen(worker) ? worker : Object.freeze({ ...worker })
+    run.provider = workerSnapshot.provider; run.model = workerSnapshot.model
     if (run.workspaceRoot == null) {
       const title = run.graphId ? this.store.projectGraph(run.projectId, run.graphId).title : this.store.project(run.projectId).title
       const directory = title.replace(/[<>:"\/\\|?*\u0000-\u001f]/g, '_').replace(/^\.+$|[. ]+$/g, '_')
@@ -108,7 +128,7 @@ export class Scheduler {
     this.running.set(run.id, task)
     task.completion = (async () => {
       let status: RunStatus = 'succeeded', error: string | null = null
-      try { await this.execute({ store: run.graphId ? this.store.forGraph(run.projectId,run.graphId) : this.store.forProject(run.projectId), run, worker: structuredClone(worker), config, signal: abort.signal, currentMaxSteps: () => this.config.maxSteps }) }
+      try { await this.execute({ store: run.graphId ? this.store.forGraph(run.projectId,run.graphId) : this.store.forProject(run.projectId), run, worker: workerSnapshot, config, signal: abort.signal, currentMaxSteps: () => this.config.maxSteps }) }
       catch (reason) { status = 'failed'; error = reason instanceof Error ? reason.message : String(reason) }
       finally {
         try {
@@ -138,7 +158,7 @@ export class Scheduler {
     const projects=this.store.projects().filter(p=>p.status==='active')
     for(const project of projects)for(const row of this.store.db.prepare(`SELECT data FROM nodes WHERE project_id=? AND kind='step' AND status='parked' AND json_extract(data,'$.handoffPending')=1 AND ${ACTIVE_NODE_SQL} ORDER BY rowid`).all(project.id))this.resumeHandoff(project.id,{version:1,...JSON.parse(String(row.data))})
     const active=this.activeRuns
-    // The existing five-minute tactical threshold wakes a task Planner only once per idle interval.
+    // The configured tactical threshold wakes a task Planner only once per idle interval.
     for(const project of projects.filter(p=>p.mode==='benchmark')) {
       const graphs=this.store.projectGraphs(project.id).filter(g=>g.planner?.status==='pending'),graphIds=new Set(graphs.map(g=>g.id))
       const runs=active.filter(r=>r.projectId===project.id&&r.activity==='execute'&&!r.pendingTools.length&&graphIds.has(r.graphId!))
@@ -147,7 +167,7 @@ export class Scheduler {
       for(const graph of graphs) {
         for(const run of runs.filter(r=>r.graphId===graph.id)) {
           const last=String(activity.get(run.id)??run.startedAt)
-          if(Date.now()-Date.parse(last)<5*60_000||this.store.db.prepare("SELECT 1 FROM events WHERE project_id=? AND graph_id=? AND type='planner.stalled' AND json_extract(data,'$.runId')=? AND created_at>=? LIMIT 1").get(project.id,graph.id,run.id,last))continue
+          if(Date.now()-Date.parse(last)<this.store.tactics().tactical*60_000||this.store.db.prepare("SELECT 1 FROM events WHERE project_id=? AND graph_id=? AND type='planner.stalled' AND json_extract(data,'$.runId')=? AND created_at>=? LIMIT 1").get(project.id,graph.id,run.id,last))continue
           this.store.transaction(()=>this.store.forGraph(project.id,graph.id).event(project.id,'planner.stalled',null,{runId:run.id,reason:'No tool activity for the existing tactical interval'}))
         }
       }
@@ -157,9 +177,12 @@ export class Scheduler {
       const run=JSON.parse(String(row.data)) as Run
       const step=this.store.node<Step>(run.projectId,run.stepId!,'step')
       if(this.store.planningCapacity(run.projectId,this.config.maxSteps,step.graphId??undefined).remainingSteps===0||step.status!=='blocked'||this.store.latestRun(run.projectId,step.id)?.id!==run.id||this.legion.budget(Date.now(),run.projectId).phase==='ended')continue
+      const project=this.store.project(run.projectId)
+      const worker=this.config.workers.find(w=>w.name===run.worker)
+      const role=executionRole(project.mode,step.role)
+      if(project.mode==='standard'&&isPermanentCredentialFailure(run.failureCode)&&(step.failureCount??0)>=Math.max(1,recoveryRoutes(this.config,worker,run,role).length))continue
       this.store.transaction(()=>{
-        const worker=this.config.workers.find(w=>w.name===run.worker)
-        if(worker){const next=recoveryWorker(this.config,worker,run);run.provider=next.provider;run.model=next.model}
+        if(worker){const next=recoveryWorker(this.config,worker,run,role);run.provider=next.provider;run.model=next.model}
         step.failureCount=(step.failureCount??0)+1;run.status='paused';run.endedAt=null;run.error=null;delete run.failureCode
         step.status='paused';step.failure=null;step.endedAt=null;step.retryAfter=Date.now()+modelRecoveryDelay(step.failureCount)
         this.store.saveRun(run);this.store.saveNode(step)
