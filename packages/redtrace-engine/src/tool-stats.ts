@@ -47,3 +47,12 @@ export function toolStatistics(store: Store, url: URL, names: string[]) {
   return { stats, tools: tools.map(tool => ({ ...tool, share: tool.calls / stats.calls })), history: JSON.parse(String(row.history)) as Record<string, string | number | null>[],
     actions: counts.map(({ name, action, calls }) => ({ name, action, calls })), total: name ? byName.get(name)?.calls ?? 0 : stats.calls, offset, limit }
 }
+
+/** Per-Skill call counts from native `skill` tool calls; the Skill name travels in the call arguments. */
+export function skillStatistics(store: Store) {
+  return store.db.prepare(`SELECT skill,COUNT(*) AS calls,SUM(status='succeeded') AS succeeded,SUM(status='failed') AS failed,MAX(timestamp) AS last_call,COUNT(DISTINCT project_id) AS projects
+    FROM (SELECT status,timestamp,project_id,REPLACE(COALESCE(json_extract(a,'$.name'),json_extract(a,'$.skill')),'redtrace-capabilities:','') AS skill
+      FROM (SELECT c.status,c.timestamp,c.project_id,COALESCE(CASE WHEN json_valid(json_extract(s.data,'$.arguments')) THEN json_extract(s.data,'$.arguments') END,CASE WHEN json_valid(json_extract(e.data,'$.arguments')) THEN json_extract(e.data,'$.arguments') END) AS a
+        FROM tool_calls c LEFT JOIN audit_events s ON s.id=c.start_id LEFT JOIN audit_events e ON e.id=c.end_id WHERE c.name='skill'))
+    WHERE skill IS NOT NULL GROUP BY skill ORDER BY calls DESC,skill`).all() as { skill: string; calls: number; succeeded: number; failed: number; last_call: string | null; projects: number }[]
+}

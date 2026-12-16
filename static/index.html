@@ -8,14 +8,14 @@
 <link rel="stylesheet" href="/static/audit.css?v=20260825-dsh-agents-2">
 <link rel="stylesheet" href="/static/operations.css?v=20261015-c2-auth-1">
 <script src="/static/vendor/tailwindcss.js"></script>
-<link rel="stylesheet" href="/static/fgs-overview.css?v=20261212-overview-1">
+<link rel="stylesheet" href="/static/fgs-overview.css?v=20261215-ui-6">
 <script defer src="/static/audit.js?v=20261213-standard-1"></script>
-<script defer src="/static/capabilities.js?v=20261115-console-1"></script>
+<script defer src="/static/capabilities.js?v=20261215-ui-2"></script>
 <script defer src="/static/plugins.js?v=20261201-resource-1"></script>
 <script defer src="/static/operations.js?v=20261124-readpaths-1"></script>
 <script defer src="/static/console.js?v=20261201-resource-1"></script>
 <script defer src="/static/text-preview.js?v=20261215-1"></script>
-<script defer src="/static/workbench.js?v=20261213-standard-1"></script>
+<script defer src="/static/workbench.js?v=20261215-ui-3"></script>
 <script defer src="/static/vendor/alpine.min.js"></script>
 <style>
   dialog::backdrop { background: rgb(15 23 42 / 55%); }
@@ -80,28 +80,10 @@
     }
   }
 </script>
-<link rel="stylesheet" href="/static/redtrace-theme.css?v=20261213-desktop-1">
+<link rel="stylesheet" href="/static/redtrace-theme.css?v=20261215-ui-2">
   <link rel="stylesheet" href="/static/legion.css?v=20261115-artex-todo-1">
-<link rel="stylesheet" href="/static/workbench.css?v=20261213-task-tokens">
-<style>
-  /* Attack-surface audit view: low contrast. State is a small dot + a thin left bar, never a saturated fill. */
-  .atom-dot { display:inline-block; width:8px; height:8px; border-radius:9999px; flex:0 0 auto; }
-  .atom-row { border-left:2px solid transparent; }
-  /* neutral greys for leads; muted, desaturated hues only for distinct verdicts */
-  .st-untested  { background:#cbd5e1; }                                       .atom-untested  { border-left-color:#e2e8f0; }
-  .st-discovered{ background:#94a3b8; }                                       .atom-discovered{ border-left-color:#cbd5e1; }
-  .st-testing   { background:#93c5fd; }                                       .atom-testing   { border-left-color:#bfdbfe; } /* 柔蓝 */
-  .st-positive  { background:#6ee7b7; }                                       .atom-positive  { border-left-color:#a7f3d0; } /* 柔绿, gate-verified only */
-  .st-negative  { background:#e2e8f0; }                                       .atom-negative  { border-left-color:#eef2f6; }
-  .st-not-applicable { background:transparent; border:1px dashed #cbd5e1; }   .atom-not-applicable { border-left-color:#eef2f6; } /* 虚点 */
-  .st-blocked   { background:#fca5a5; }                                       .atom-blocked   { border-left-color:#fecaca; }
-  /* segmented per-goal coverage bar */
-  .cov-seg { display:flex; height:6px; width:100%; border-radius:9999px; overflow:hidden; background:#f1f5f9; }
-  .cov-seg > span { height:100%; }
-  .cov-claim { background:#eff6ff; color:#2563eb; border:1px solid #bfdbfe; }
-  #cyTopo { width:100%; height:100%; }
-</style>
-<link rel="stylesheet" href="/static/console.css?v=20261209-provider-card-1">
+<link rel="stylesheet" href="/static/workbench.css?v=20261215-ui-4">
+<link rel="stylesheet" href="/static/console.css?v=20261215-ui-2">
 </head>
 <body class="bg-slate-50 text-slate-800 h-screen overflow-hidden" :class="{ 'select-none cursor-col-resize': isResizingPanel }" x-data="redtraceApp()">
 <div class="app-shell flex h-full min-h-0" :class="{ 'app-shell-operations': appPage === 'webshell' || appPage === 'plugins' || appPage.startsWith('c2-') }">
@@ -197,14 +179,14 @@
     </div>
   </section>
   <section x-show="appPage==='workspace' && view==='benchmark'" x-cloak class="legion-console project-workbench" aria-label="Project 工作台">
-    <header class="wb-project-header"><button class="legion-button" @click="backToList()">← 任务</button><div><small x-text="workbench?.project.mode==='standard'?'STANDARD · 单任务':'BENCHMARK · 多题协作'"></small><h1 id="legion-title" x-text="legionProjectTitle(legionProjectId)"></h1></div><span class="legion-badge" x-text="commanderError() ? '调度失败' : legionStatus(workbench?.project.status)"></span><div class="wb-token-summary wb-time-summary" aria-label="运行时长" title="运行时长仅计进行中的时间"><small>运行</small><strong x-text="projectRunText(workbench?.project)"></strong><span x-show="legion?.campaign?.deadline" :data-phase="legion?.campaign?.phase"><small>剩余</small><strong x-text="deadlineText(legion?.campaign)"></strong></span></div><div class="wb-token-summary" aria-label="本任务 Token 消耗" title="本任务累计，含缓存，非费用"><small>TOKEN</small><template x-for="role in ['commander','main','general','planner','soldier','worker','reporter'].filter(role=>workbench?.usage?.[role])" :key="role"><span :class="'provider-'+role" :title="tokenDetail(workbench.usage.breakdown[role])"><b class="rt-role-token-name" x-text="legionRole(role)"></b><i class="rt-token-dot" :class="'provider-dot-'+role" aria-hidden="true"></i><strong x-text="formatTokens(workbench.usage[role])"></strong></span></template><span><b>共</b><strong x-text="formatTokens(workbench?.usage?.total)"></strong></span></div><div class="wb-project-actions"><button class="legion-button" x-show="workbench?.project.status==='active'&&!commanderError()" :disabled="legionPending['/v2/legion/pause']" @click="legionAction('/v2/legion/pause',{},'已停止执行')" x-text="legionPending['/v2/legion/pause']?'停止中…':'停止'"></button><button class="legion-button" x-show="workbench?.project.status==='stopped'||commanderError()" :disabled="legionPending['/v2/legion/resume']" @click="legionAction('/v2/legion/resume',{},'已核验并继续')" x-text="legionPending['/v2/legion/resume']?'恢复中…':'继续'"></button></div><button class="legion-button" @click="loadLegion()">刷新</button></header>
+    <header class="wb-project-header"><button class="legion-button" @click="backToList()">← 任务</button><div><small x-text="workbench?.project.mode==='standard'?'STANDARD · 单任务':'BENCHMARK · 多题协作'"></small><h1 id="legion-title" x-text="legionProjectTitle(legionProjectId)"></h1></div><span class="legion-badge" x-text="commanderError() ? '调度失败' : legionStatus(workbench?.project.status)"></span><div class="wb-token-summary wb-time-summary" aria-label="运行时长" title="运行时长仅计进行中的时间"><small>运行</small><strong x-text="projectRunText(workbench?.project)"></strong><span x-show="legion?.campaign?.deadline" :data-phase="legion?.campaign?.phase"><small>剩余</small><strong x-text="deadlineText(legion?.campaign)"></strong></span></div><div class="wb-token-summary" aria-label="本任务 Token 消耗" title="本任务累计，含缓存，非费用"><small>TOKEN</small><template x-for="g in tokenGroups(usageRows(workbench?.usage))" :key="g.key"><span :class="'provider-'+g.key" :title="g.title"><i class="rt-token-dot" :class="'provider-dot-'+g.key" aria-hidden="true"></i><strong x-text="formatTokens(g.total)"></strong></span></template><span><b>共</b><strong x-text="formatTokens(workbench?.usage?.total)"></strong></span></div><div class="wb-project-actions"><button class="legion-button" x-show="workbench?.project.status==='active'&&!commanderError()" :disabled="legionPending['/v2/legion/pause']" @click="legionAction('/v2/legion/pause',{},'已停止执行')" x-text="legionPending['/v2/legion/pause']?'停止中…':'停止'"></button><button class="legion-button" x-show="workbench?.project.status==='stopped'||commanderError()" :disabled="legionPending['/v2/legion/resume']" @click="legionAction('/v2/legion/resume',{},'已核验并继续')" x-text="legionPending['/v2/legion/resume']?'恢复中…':'继续'"></button></div><button class="legion-button" @click="loadLegion()">刷新</button></header>
     <p class="console-note wb-action-notice" role="status" x-show="legionNotice" x-text="legionNotice"></p>
     <nav class="wb-project-tabs" aria-label="Project 页面"><button :aria-pressed="legionPanel==='commander'" @click="legionPanel='commander';loadConversation()" >会话</button><button x-show="workbench?.project.mode==='benchmark'" :aria-pressed="legionPanel==='tasks'" @click="legionPanel='tasks'">题目总览</button><button x-show="workbench?.project.mode==='standard'" @click="openProject(legionProjectId,workbench.graphs[0].id)">FGS 图</button><button :aria-pressed="legionPanel==='findings'" @click="legionPanel='findings'">发现</button><button :aria-pressed="legionPanel==='knowledge'" @click="legionPanel='knowledge'" x-text="workbench?.project.mode==='standard'?'成果与复盘':'经验与复盘'"></button></nav>
     <p class="console-error" role="alert" x-show="legionError" x-text="legionError"></p>
     <p class="console-error" role="alert" x-show="commanderError()" x-text="'调度已停止：'+commanderError()"></p>
     <div x-show="legionPanel==='commander'" class="wb-layout">
       <aside class="wb-sessions" aria-label="Project 会话列表"><button class="wb-session wb-pinned" x-show="workbench?.project.mode==='standard'" :aria-current="conversationId==='chief'?'page':null" @click="selectConversation('chief')"><b>参谋长</b><small>项目主会话</small></button><button class="wb-session wb-pinned" :aria-current="conversationId==='commander'?'page':null" @click="selectConversation('commander')"><b x-text="workbench?.project.mode==='standard'?'Planner':'Commander'"></b><small x-text="workbench?.project.mode==='standard'?'只读 · FGS 与调度':'项目主会话'"></small></button><h2>Workers</h2><details class="wb-pending-group" x-show="workbench?.project.mode==='standard'&&workbench?.pendingAgents?.length"><summary x-text="'待领取 Step · '+(workbench?.pendingAgents?.length||0)"></summary><template x-for="agent in workbench?.pendingAgents||[]" :key="agent.stepId"><div class="wb-pending-agent"><b x-text="agent.title"></b><small x-text="agent.waitingReason"></small><p x-text="agent.mission"></p></div></template></details><input class="wb-search" x-model="conversationQuery" placeholder="搜索会话" aria-label="搜索 Worker 会话"><template x-for="c in workbenchConversations()" :key="c.id"><button class="wb-session" :aria-current="conversationId===c.id?'page':null" @click="selectConversation(c.id)"><span class="wb-session-title"><b x-text="c.title"></b><i x-show="c.running" class="wb-running" aria-label="执行中"></i></span><small class="wb-session-meta"><span x-show="sessionTaskTime(c)" x-text="'用时 '+sessionTaskTime(c)?.run"></span><span x-text="new Date(c.updatedAt).toLocaleTimeString()"></span></small><small class="wb-queue-status" x-show="pendingForConversation(c.graphId).length" x-text="pendingForConversation(c.graphId).map(a=>a.title+' · '+a.waitingReason).join('；')"></small></button></template><p class="wb-empty" x-show="!workbenchConversations().length">暂无 Worker 会话</p><button class="wb-history" x-show="workbench?.project.mode==='standard'&&workerHistoryCursor()!=null" :disabled="workerHistoryLoading" @click="loadWorkerHistory()">更早 Worker</button></aside>
-      <section class="wb-conversation" aria-label="会话消息流"><label class="wb-history-selector" x-show="conversationId==='commander'&&commanderSessions().length>1">会话历史<select aria-label="项目协调者历史会话" x-model="commanderLogSession" @change="selectCommanderHistory()"><option value="">当前会话</option><template x-for="(id,index) in commanderSessions()" :key="id"><option :value="id" x-text="'Session '+(index+1)+(id===legion?.campaign?.sessionId?' · 当前':' · 接力历史')"></option></template></select></label><header class="wb-conversation-heading"><div><h2 x-text="conversationTitle()"></h2><small x-show="conversationBenchmarkMetadata()" x-text="benchmarkMetadataText(conversationBenchmarkMetadata())+' · '+benchmarkPlatformStatus(conversationBenchmarkMetadata())"></small><span class="wb-task-state wb-task-chip" x-show="conversationTaskState()&&!conversationTaskState().reason&&!conversationTaskState().resume" x-text="conversationTaskState()?.label"></span><details class="wb-task-state" x-show="conversationTaskState()?.reason||conversationTaskState()?.resume"><summary x-text="conversationTaskState()?.label"></summary><p x-text="conversationTaskState()?.reason||''"></p><p x-show="conversationTaskState()?.resume" x-text="'恢复条件：'+conversationTaskState()?.resume"></p></details></div><div class="wb-token-summary" :aria-label="conversationId==='chief'?'项目协调者 Main 累计 Token':'当前会话 Token 消耗'" :title="conversationId==='chief'?'Main 项目累计，含缓存，非参谋长单次会话费用':'本题/当前角色累计，含缓存，非费用'"><small>TOKEN</small><template x-for="row in conversationTokenRows()" :key="row.role"><span :class="'provider-'+row.role" :title="tokenDetail(row)" tabindex="0"><b class="rt-role-token-name" x-text="legionRole(row.role)"></b><i class="rt-token-dot" :class="'provider-dot-'+row.role" aria-hidden="true"></i><strong x-text="formatTokens(row.total)"></strong></span></template><small x-show="!conversationTokenRows().length">暂无记录</small></div><button class="legion-button" x-show="conversationId!=='commander'&&conversationId!=='chief'" @click="openProject(legionProjectId,conversationGraphId())">打开 FGS</button></header>
+      <section class="wb-conversation" aria-label="会话消息流"><label class="wb-history-selector" x-show="conversationId==='commander'&&commanderSessions().length>1">会话历史<select aria-label="项目协调者历史会话" x-model="commanderLogSession" @change="selectCommanderHistory()"><option value="">当前会话</option><template x-for="(id,index) in commanderSessions()" :key="id"><option :value="id" x-text="'Session '+(index+1)+(id===legion?.campaign?.sessionId?' · 当前':' · 接力历史')"></option></template></select></label><header class="wb-conversation-heading"><div><h2 x-text="conversationTitle()"></h2><small x-show="conversationBenchmarkMetadata()" x-text="benchmarkMetadataText(conversationBenchmarkMetadata())+' · '+benchmarkPlatformStatus(conversationBenchmarkMetadata())"></small><span class="wb-task-state wb-task-chip" x-show="conversationTaskState()&&!conversationTaskState().reason&&!conversationTaskState().resume" x-text="conversationTaskState()?.label"></span><details class="wb-task-state" x-show="conversationTaskState()?.reason||conversationTaskState()?.resume"><summary x-text="conversationTaskState()?.label"></summary><p x-text="conversationTaskState()?.reason||''"></p><p x-show="conversationTaskState()?.resume" x-text="'恢复条件：'+conversationTaskState()?.resume"></p></details></div><div class="wb-token-summary" :aria-label="conversationId==='chief'?'项目协调者 Main 累计 Token':'当前会话 Token 消耗'" :title="conversationId==='chief'?'Main 项目累计，含缓存，非参谋长单次会话费用':'本题/当前角色累计，含缓存，非费用'"><small>TOKEN</small><template x-for="g in tokenGroups(conversationTokenRows())" :key="g.key"><span :class="'provider-'+g.key" :title="g.title" tabindex="0"><i class="rt-token-dot" :class="'provider-dot-'+g.key" aria-hidden="true"></i><strong x-text="formatTokens(g.total)"></strong></span></template><small x-show="!conversationTokenRows().length">暂无记录</small></div><button class="legion-button" x-show="conversationId!=='commander'&&conversationId!=='chief'" @click="openProject(legionProjectId,conversationGraphId())">打开 FGS</button></header>
         <p class="console-error" role="alert" x-show="inputErrors[workbench?.input?.id]||conversationError||workbench?.chief?.error" x-text="inputErrors[workbench?.input?.id]||conversationError||workbench?.chief?.error"></p>
         <div class="wb-messages" role="log" aria-label="Project 消息"><button class="wb-history" x-show="conversationId==='chief'?chiefHasMore:conversationId==='commander'&&!isPlannerConversation()?commanderHasMore:conversationHasMore" @click="loadConversation(true)" :disabled="conversationLoading">更多记录</button><p class="wb-empty" x-show="!conversationRows().length" x-text="conversationLoading?'读取中…':'暂无记录'"></p><div x-data="runtimeLog()" x-effect="setRuntimeEvents(conversationRows(),conversationWorkers(),legionProjectId+':'+conversationId+(conversationId==='commander'&&!isPlannerConversation()?':'+commanderSession:''),legionProjectId,conversationGraphId(),workbench?.project?.mode)"><div class="runtime-log-controls"><label class="runtime-context-toggle" x-show="!completeHistory"><input type="checkbox" x-model="showRuntimeContext">系统上下文</label><div class="runtime-role-filters"><button type="button" @click="selectedProvider='all'" :aria-pressed="selectedProvider==='all'">全部</button><template x-for="role in runtimeRoles()" :key="role"><button type="button" @click="selectedProvider=role" :aria-pressed="selectedProvider===role" :class="providerClass(role)" x-text="providerLabel(role)"></button></template></div><select x-model="selectedRun" aria-label="筛选成员"><option value="all">全部成员</option><template x-for="run in runs" :key="run.id"><option :value="run.id" x-text="(run.label||run.worker)+' · '+runStatusLabel(run.status)"></option></template></select></div></div></div>
         <div class="rt-todo-bar" x-show="conversationTodos()!==null"><details class="rt-todo rt-todo-up" x-effect="conversationId;legionProjectId;$el.open=false" @click.outside="$el.open=false" @keydown.escape.prevent.stop="$el.open=false">
@@ -481,7 +463,7 @@
     <div class="flex shrink-0 items-center gap-2 text-[11px] text-slate-400 tabular-nums"
       title="全局累计用量：按历史会话角色汇总；不代表当前上下文压力">
       <span class="font-medium uppercase tracking-[0.12em] text-slate-400">Token</span>
-      <template x-for="role in ['commander','main','general','planner','soldier','worker','reporter'].filter(role=>globalUsage?.[role])" :key="role"><span class="flex items-center gap-1" :class="'provider-'+role" :title="globalUsage?.breakdown?.[role]?tokenDetail(globalUsage.breakdown[role]):role"><b class="rt-role-token-name" x-text="legionRole(role)"></b><span class="h-1.5 w-1.5 rounded-full" :class="'provider-dot-'+role"></span><span x-text="formatTokens(globalUsage?.[role])"></span></span></template>
+      <template x-for="g in tokenGroups(usageRows(globalUsage))" :key="g.key"><span class="flex items-center gap-1" :class="'provider-'+g.key" :title="g.title"><span class="h-1.5 w-1.5 rounded-full" :class="'provider-dot-'+g.key"></span><span x-text="formatTokens(g.total)"></span></span></template>
       <span class="flex items-center gap-1 font-semibold text-slate-600" title="总计">
         共 <span x-text="formatTokens(globalUsage?.total)"></span>
       </span>
@@ -507,16 +489,15 @@
       <button type="button"
         @click="stopAllActiveProjects()"
         :disabled="!hasActiveProjects() || isStoppingAllProjects"
-        class="h-7 px-2.5 rounded-lg border border-amber-200 text-xs text-amber-700 hover:bg-amber-50 transition inline-flex items-center gap-1.5 shrink-0 disabled:cursor-not-allowed disabled:opacity-40"
-        title="停止所有进行中的项目；不关闭控制台服务，项目协调者也会随项目停止">
-        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></svg>
-        <span x-text="isStoppingAllProjects ? '停止中…' : '全停'"></span>
+        class="h-7 w-7 rounded-lg border border-amber-200 text-amber-700 hover:bg-amber-50 transition inline-flex items-center justify-center shrink-0 disabled:cursor-not-allowed disabled:opacity-40"
+        aria-label="全部停止" :aria-busy="isStoppingAllProjects"
+        title="全部停止：停止所有进行中的项目；不关闭控制台服务，项目协调者也会随项目停止">
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" :class="isStoppingAllProjects&&'animate-pulse'"><path d="M6 6h12v12H6z"/></svg>
       </button>
     </div>
     <div class="flex items-center gap-1.5">
-      <button @click="showNewProject = true" class="h-7 px-2.5 rounded-lg border border-brand-200 text-xs text-brand-600 hover:bg-brand-50 transition inline-flex items-center gap-1.5">
+      <button @click="showNewProject = true" aria-label="新建项目" title="新建项目" class="h-7 w-7 rounded-lg border border-brand-200 text-brand-600 hover:bg-brand-50 transition inline-flex items-center justify-center">
         <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
-        新建
       </button>
     </div>
   </header>
@@ -672,7 +653,7 @@
     <div class="flex-1"></div>
     <div class="flex shrink-0 items-center gap-2.5 text-xs tabular-nums"
       title="当前 FGS 累计用量">
-      <template x-for="role in (project?.project.mode==='standard'?['planner','worker']:['general','soldier','reporter'])" :key="role"><span class="flex items-center gap-1" :class="'provider-'+role" :title="role.charAt(0).toUpperCase()+role.slice(1)"><span class="h-1.5 w-1.5 rounded-full" :class="'provider-dot-'+role"></span><span x-text="formatTokens(tokenUsage?.[role])"></span></span></template>
+      <template x-for="g in tokenGroups(usageRows(tokenUsage))" :key="g.key"><span class="flex items-center gap-1" :class="'provider-'+g.key" :title="g.title"><span class="h-1.5 w-1.5 rounded-full" :class="'provider-dot-'+g.key"></span><span x-text="formatTokens(g.total)"></span></span></template>
       <span class="font-medium text-slate-500" title="总计">
         共 <span x-text="formatTokens(tokenUsage?.total)"></span>
       </span>
@@ -717,17 +698,17 @@
 
   <div class="fgs-native flex-1 flex overflow-hidden" id="graphLayout" :class="{'fgs-panel-open': fgsPanelOpen}">
     <!-- Graph -->
-    <div class="flex-1 relative min-w-0">
-      <div class="absolute top-3 left-3 z-10 flex items-center gap-1.5 fgs-toolbar">
-        <template x-if="fgs?.attackSurface"><div class="cov-toggle inline-flex rounded-lg border border-slate-200 bg-white/90 backdrop-blur p-0.5 text-xs shadow-sm">
-          <button type="button" @click="setFgsMode('graph')" :aria-pressed="fgsMode==='graph'" :class="fgsMode==='graph'?'bg-brand-500 text-white':'text-slate-500'" class="rounded px-2 py-1">图</button>
-          <button type="button" @click="setFgsMode('coverage')" :aria-pressed="fgsMode==='coverage'" :class="fgsMode==='coverage'?'bg-brand-500 text-white':'text-slate-500'" class="rounded px-2 py-1">攻击面</button>
-          <button type="button" @click="setFgsMode('topology')" :aria-pressed="fgsMode==='topology'" :class="fgsMode==='topology'?'bg-brand-500 text-white':'text-slate-500'" class="rounded px-2 py-1">内网拓扑</button>
-          <button type="button" @click="setFgsMode('overview')" :aria-pressed="fgsMode==='overview'" :class="fgsMode==='overview'?'bg-brand-500 text-white':'text-slate-500'" class="rounded px-2 py-1">3D 总览</button>
+    <div class="fgs-stage flex min-w-0 flex-1 flex-col">
+      <div class="fgs-bar fgs-toolbar">
+        <template x-if="fgs?.attackSurface"><div class="rt-seg" role="group" aria-label="图视图">
+          <button type="button" @click="setFgsMode('graph')" :aria-pressed="fgsMode==='graph'">图</button>
+          <button type="button" @click="setFgsMode('coverage')" :aria-pressed="fgsMode==='coverage'">攻击面</button>
+          <button type="button" @click="setFgsMode('topology')" :aria-pressed="fgsMode==='topology'">内网拓扑</button>
+          <button type="button" @click="setFgsMode('overview')" :aria-pressed="fgsMode==='overview'">3D 总览</button>
         </div></template>
         <template x-if="fgs?.nodes && fgsMode==='graph'"><div class="flex items-center gap-2">
-          <select aria-label="聚焦目标" :value="fgsFocusGoal" @change="focusFgsGoal($event.target.value)" class="max-w-40 rounded border px-2 py-1 text-xs"><option value="">完整图</option><template x-for="goal in fgs.goals" :key="goal.id"><option :value="goal.id" x-text="`${goal.id} · ${goal.description.slice(0, 16)}`"></option></template></select>
-          <button type="button" @click="fgsPanelOpen = !fgsPanelOpen" class="fgs-drawer-toggle rounded border px-2 py-1 text-xs" aria-label="切换图详情">详情 / 执行</button>
+          <select aria-label="聚焦目标" :value="fgsFocusGoal" @change="focusFgsGoal($event.target.value)" class="fgs-select"><option value="">完整图</option><template x-for="goal in fgs.goals" :key="goal.id"><option :value="goal.id" x-text="`${goal.id} · ${goal.description.slice(0, 16)}`"></option></template></select>
+          <button type="button" @click="fgsPanelOpen = !fgsPanelOpen" class="fgs-drawer-toggle fgs-chip-btn" aria-label="切换图详情">详情 / 执行</button>
           <details class="rt-todo" x-effect="selectedProjectId;selectedGraphId;$el.open=false" @click.outside="$el.open=false" @keydown.escape.prevent.stop="$el.open=false">
           <summary aria-label="查看阶段计划" title="查看最近 Todo"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><path d="m1 4 1 1 2-2M6 4h8M1 8l1 1 2-2M6 8h8M1 12l1 1 2-2M6 12h8"/></svg>Todo</summary>
           <div class="rt-todo-panel" role="region" aria-label="当前任务阶段计划" tabindex="0">
@@ -738,157 +719,90 @@
           </div>
         </details>
         </div></template>
-        <button @click="fitGraph()" class="h-7 w-7 bg-white/90 backdrop-blur rounded-lg shadow-sm border border-slate-200/60 text-slate-500 hover:text-slate-700 hover:bg-white transition inline-flex items-center justify-center" title="适配" aria-label="适配">
+        <template x-if="fgs?.nodes && fgsMode==='overview'"><span class="fgs-bar-meta" x-text="`${fgs.nodes.length} 个节点 · ${fgs.edges.length} 条关系`"></span></template>
+        <div class="flex-1"></div>
+        <button type="button" x-show="fgsMode==='overview'" @click="freezeOverview()" :aria-pressed="overviewFrozen" class="fgs-chip-btn" x-text="overviewFrozen?'恢复布局':'固定布局'"></button>
+        <button @click="fitGraph()" class="fgs-icon-btn" title="适配全图" aria-label="适配全图">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
         </button>
       </div>
 
-
+      <div class="fgs-views relative min-h-0 flex-1">
       <div x-show="fgs?.nodes && fgsMode==='graph'" class="absolute bottom-2 left-3 z-10 text-[10px] text-slate-400">实线：产出 / 支撑 / 验收　虚线：范围 / 目标归属 / 执行中</div>
-      <div id="cy" x-show="fgsMode==='graph'" role="img" :aria-label="`FGS 图：${fgs.nodes.length} 个节点，${fgs.edges.length} 条关系`" class="relative z-0 flex-1 h-full"></div>
+      <div id="cy" x-show="fgsMode==='graph'" role="img" :aria-label="`FGS 图：${fgs.nodes.length} 个节点，${fgs.edges.length} 条关系`" class="absolute inset-0 z-0"></div>
       <!-- Global explore view: the same complete FGS projection, including folded Facts. -->
-      <section x-show="fgsMode==='overview'" x-cloak class="fgs-overview absolute inset-0 z-0 flex flex-col" aria-label="FGS 3D 总览">
-        <header class="fgs-overview-heading">
-          <div><h3>全局探索 <span class="ml-1 text-slate-400 font-normal">/ Explore</span></h3><p x-text="`${fgs.nodes.length} 个节点 · ${fgs.edges.length} 条关系 · Web 与内网来源贯通`"></p></div>
-          <div class="fgs-overview-actions"><button type="button" @click="freezeOverview()" :aria-pressed="overviewFrozen" x-text="overviewFrozen?'恢复布局':'固定布局'"></button><button type="button" @click="fitOverview()">适配全图</button></div>
-        </header>
-        <div class="fgs-overview-stage">
-          <p x-show="overviewMessage" role="status" class="absolute inset-0 grid place-items-center text-sm text-slate-200" x-text="overviewMessage"></p>
-          <div id="fgsOverview" role="img" tabindex="0" :aria-label="`可旋转的 FGS 空间图：${fgs.nodes.length} 个节点，${fgs.edges.length} 条关系`" aria-describedby="fgsOverviewHelp" @keydown.home.prevent="fitOverview()"></div>
-          <div class="fgs-overview-search">
-            <label for="fgsOverviewSearch" class="sr-only">查找总览节点</label>
-            <input id="fgsOverviewSearch" type="search" x-model="overviewQuery" placeholder="搜索节点 ID 或名称…" autocomplete="off" @keydown.escape="overviewQuery=''" @keydown.enter.prevent="if(overviewSearchResults().length){focusOverviewNode(overviewSearchResults()[0].id);overviewQuery=''}">
-            <div x-show="overviewQuery.trim()" x-cloak class="fgs-overview-results" aria-label="总览节点搜索结果">
-              <template x-for="node in overviewSearchResults()" :key="node.id"><button type="button" @click="focusOverviewNode(node.id);overviewQuery=''"><strong x-text="node.id+' · '+node.nodeType"></strong><span x-text="node.label"></span></button></template>
-              <p x-show="!overviewSearchResults().length" role="status">没有匹配的节点</p>
-            </div>
+      <section x-show="fgsMode==='overview'" x-cloak class="fgs-overview absolute inset-0 z-0" aria-label="FGS 3D 总览">
+        <div id="fgsOverview" role="img" tabindex="0" :aria-label="`可旋转的 FGS 空间图：${fgs.nodes.length} 个节点，${fgs.edges.length} 条关系`" aria-describedby="fgsOverviewHelp" @keydown.home.prevent="fitOverview()"></div>
+        <p x-show="overviewMessage" role="status" class="fgs-empty" x-text="overviewMessage"></p>
+        <div class="fgs-hud fgs-overview-search">
+          <label for="fgsOverviewSearch" class="sr-only">查找总览节点</label>
+          <input id="fgsOverviewSearch" type="search" x-model="overviewQuery" placeholder="搜索节点 ID 或名称…" autocomplete="off" @keydown.escape="overviewQuery=''" @keydown.enter.prevent="if(overviewSearchResults().length){focusOverviewNode(overviewSearchResults()[0].id);overviewQuery=''}">
+          <div x-show="overviewQuery.trim()" x-cloak class="fgs-overview-results" aria-label="总览节点搜索结果">
+            <template x-for="node in overviewSearchResults()" :key="node.id"><button type="button" @click="focusOverviewNode(node.id);overviewQuery=''"><strong x-text="node.id+' · '+node.nodeType"></strong><span x-text="node.label"></span></button></template>
+            <p x-show="!overviewSearchResults().length" role="status">没有匹配的节点</p>
           </div>
-          <div class="fgs-overview-legend">
-            <div class="fgs-overview-legend-row"><template x-for="item in overviewTypes" :key="item.type"><span><i class="atom-dot" :style="{background:item.color}"></i><span x-text="item.label"></span></span></template></div>
-            <div class="fgs-overview-legend-row"><span>观测状态</span><template x-for="item in overviewStates" :key="item.state"><span><i class="atom-dot" :style="{background:item.color}"></i><span x-text="surfaceStateLabel(item.state)"></span></span></template></div>
-            <div class="fgs-overview-legend-row"><span>目标 / 执行</span><template x-for="item in overviewStatuses" :key="item.status"><span><i class="atom-dot" :style="{background:item.color}"></i><span x-text="item.label"></span></span></template></div>
-            <p id="fgsOverviewHelp" class="fgs-overview-help">拖动空白旋转 · 滚轮缩放 · 右键拖动平移 · 点击节点或关系查看证据 · Home 适配全图<br>箭头沿执行来源 → 产出 / 事实 → 发现；观测颜色表示该 Fact 的记录，阳性仅来自验收门。</p>
+        </div>
+        <div class="fgs-hud fgs-overview-legend" x-data="{more:false}">
+          <div class="fgs-legend-row"><template x-for="item in overviewTypes" :key="item.type"><span><i class="atom-dot" :style="{background:item.color}"></i><span x-text="item.label"></span></span></template><button type="button" class="fgs-legend-more" @click="more=!more" :aria-expanded="more" x-text="more?'收起':'状态 / 帮助'"></button></div>
+          <div x-show="more" x-cloak>
+            <div class="fgs-legend-row"><b>观测状态</b><template x-for="item in overviewStates" :key="item.state"><span><i class="atom-dot" :style="{background:item.color}"></i><span x-text="surfaceStateLabel(item.state)"></span></span></template></div>
+            <div class="fgs-legend-row"><b>目标 / 执行</b><template x-for="item in overviewStatuses" :key="item.status"><span><i class="atom-dot" :style="{background:item.color}"></i><span x-text="item.label"></span></span></template></div>
+            <p id="fgsOverviewHelp" class="fgs-legend-help">拖动空白旋转 · 滚轮缩放 · 右键拖动平移 · 点击节点或关系查看证据 · Home 适配全图<br>箭头沿执行来源 → 产出 / 事实 → 发现；观测颜色表示该 Fact 的记录，阳性仅来自验收门。</p>
           </div>
         </div>
       </section>
-      <!-- Attack-surface audit view (replaces the old coverage matrix): per-goal coverage bar + frontier list -->
-      <div x-show="fgsMode==='coverage'" x-cloak class="cov-surface absolute inset-0 z-0 flex flex-col overflow-hidden bg-slate-50/60">
+      <!-- Attack surface: goal → handle → (action · hypothesis) atoms laid out as a radial graph, coloured by verdict. -->
+      <section x-show="fgsMode==='coverage'" x-cloak class="fgs-surface absolute inset-0 z-0" aria-label="攻击面覆盖图">
         <template x-if="fgs?.attackSurface">
-        <div class="flex min-h-0 flex-1 flex-col">
-          <div class="shrink-0 border-b border-slate-200/70 bg-white/80 px-4 pt-12 pb-3">
-            <div class="flex items-center gap-3 flex-wrap">
-              <span class="text-[11px] font-semibold uppercase tracking-widest text-slate-500" x-text="fgs.attackSurface.mode==='benchmark'?'Benchmark · 全覆盖收敛 (∀)':'通用 · 命中目标 (∃)'"></span>
-              <span class="rounded-full px-2 py-0.5 text-[10px] font-semibold"
-                :class="(fgs.attackSurface.mode==='benchmark'?fgs.attackSurface.converged:fgs.attackSurface.hit)?'bg-emerald-50 text-emerald-700':'bg-slate-100 text-slate-500'"
-                x-text="fgs.attackSurface.mode==='benchmark'?(fgs.attackSurface.converged?'已收敛':'未收敛'):(fgs.attackSurface.hit?'已命中':'未命中')"></span>
-              <span x-show="fgs.attackSurface.goalAchieved" class="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">目标已验收</span>
-              <span x-show="fgs.attackSurface.activeSteps" class="rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700" x-text="`${fgs.attackSurface.activeSteps} 执行进行中`"></span>
-              <span x-show="fgs.attackSurface.claims" class="cov-claim rounded-full px-2 py-0.5 text-[10px] font-semibold" x-text="`${fgs.attackSurface.claims} 待验收声明`"></span>
-              <span class="ml-auto text-[11px] text-slate-400">阳性仅由验收门置位 · Max Step 由调度器兜底</span>
+        <div class="absolute inset-0">
+          <div id="cySurface" class="absolute inset-0" role="img" :aria-label="`攻击面覆盖图：${fgs.attackSurface.total} 个原子，${surfaceGoals().length} 个目标，终态 ${fgs.attackSurface.terminal}`"></div>
+          <p x-show="!fgs.attackSurface.total" class="fgs-empty">尚无覆盖观测。Worker 通过 submit_fact 的 observation（subject + condition{identity / method / payloadClass} + outcome + leavesUntested）记录测试结果后，这里按目标展开成 目标 → 对象 → (action · hypothesis) 原子图，颜色表示测试结论。</p>
+          <div class="fgs-hud fgs-surface-summary" x-show="fgs.attackSurface.total">
+            <div class="fgs-surface-head">
+              <span x-text="fgs.attackSurface.mode==='benchmark'?'Benchmark · 全覆盖收敛':'通用 · 命中目标'"></span>
+              <span class="fgs-pill" :data-tone="(fgs.attackSurface.mode==='benchmark'?fgs.attackSurface.converged:fgs.attackSurface.hit)?'ok':'idle'" x-text="fgs.attackSurface.mode==='benchmark'?(fgs.attackSurface.converged?'已收敛':'未收敛'):(fgs.attackSurface.hit?'已命中':'未命中')"></span>
+              <span x-show="fgs.attackSurface.goalAchieved" class="fgs-pill" data-tone="ok">目标已验收</span>
+              <span x-show="fgs.attackSurface.activeSteps" class="fgs-pill" data-tone="run" x-text="`${fgs.attackSurface.activeSteps} 执行进行中`"></span>
+              <span x-show="fgs.attackSurface.claims" class="fgs-pill" data-tone="claim" x-text="`${fgs.attackSurface.claims} 待验收声明`"></span>
             </div>
-            <div class="mt-2 flex items-center gap-3">
-              <div class="cov-seg flex-1">
-                <span class="st-positive" :style="`width:${Math.round(fgs.attackSurface.convergence*100)}%`"></span>
-              </div>
-              <span class="text-xs tabular-nums text-slate-500" x-text="`收敛 ${Math.round(fgs.attackSurface.convergence*100)}% · 终态 ${fgs.attackSurface.terminal} / 共 ${fgs.attackSurface.total}`"></span>
-            </div>
-            <div class="mt-2 flex flex-wrap items-center gap-2 text-[10px]">
-              <template x-for="st in ['untested','discovered','testing','positive','negative','not-applicable','blocked']" :key="st">
-                <span class="inline-flex items-center gap-1"><span class="atom-dot" :class="'st-'+st"></span><span class="text-slate-500" x-text="surfaceStateLabel(st)+' '+(fgs.attackSurface.counts[st]||0)"></span></span>
-              </template>
-            </div>
+            <div class="fgs-surface-meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="Math.round(fgs.attackSurface.convergence*100)"><span :style="`width:${Math.round(fgs.attackSurface.convergence*100)}%`"></span></div>
+            <p class="fgs-surface-sub" x-text="`收敛 ${Math.round(fgs.attackSurface.convergence*100)}% · 终态 ${fgs.attackSurface.terminal} / 共 ${fgs.attackSurface.total} · 阳性仅由验收门置位`"></p>
           </div>
-          <div class="min-h-0 flex-1 overflow-auto p-4 space-y-3">
-            <template x-if="!fgs.attackSurface.total">
-              <p class="rounded-xl border border-dashed border-slate-200 bg-white/70 px-4 py-10 text-center text-sm text-slate-400">尚无覆盖观测。Worker 通过 submit_fact 的 observation(subject + condition{identity / method / payloadClass} + outcome + leavesUntested)记录测试结果后，这里按目标折叠成每个 (handle · action · hypothesis) 原子，未测与测试中的前沿置顶、终态折叠。</p>
-            </template>
-            <template x-for="goal in surfaceGoals()" :key="goal.id">
-              <section class="rounded-xl border border-slate-200 bg-white/80 p-3">
-                <div class="flex items-center gap-3">
-                  <div class="min-w-0 flex-1">
-                    <p class="truncate text-xs font-semibold text-slate-700" :title="goal.description" x-text="`${goal.id} · ${goal.description||'目标'}`"></p>
-                    <div class="mt-1.5 cov-seg">
-                      <template x-for="seg in surfaceSegments(goal)" :key="seg.state">
-                        <span :class="'st-'+seg.state" :style="`width:${seg.pct}%`" :title="surfaceStateLabel(seg.state)+' '+seg.pct+'%'"></span>
-                      </template>
-                    </div>
-                  </div>
-                  <span class="shrink-0 text-[11px] tabular-nums text-slate-400" x-text="`${goal.terminal||0}/${goal.total||0} 终态`"></span>
-                </div>
-                <ul class="mt-2.5 space-y-1">
-                  <template x-for="atom in surfaceVisibleAtoms(goal)" :key="atom.key">
-                    <li>
-                      <button type="button" @click="selectSurfaceAtom(atom)"
-                        class="atom-row flex w-full items-center gap-2 rounded px-2 py-1 text-left hover:bg-slate-50"
-                        :class="['atom-'+atom.state, surfaceAtom&&surfaceAtom.key===atom.key?'bg-slate-50':'']"
-                        :aria-label="`${atom.handle} · ${atom.action} · ${atom.hypothesis}: ${surfaceStateLabel(atom.state)}`">
-                        <span class="atom-dot shrink-0" :class="'st-'+atom.state"></span>
-                        <span class="min-w-0 flex-1 truncate text-xs text-slate-700" x-text="atom.handle"></span>
-                        <span class="shrink-0 font-mono text-[10px] text-slate-400" x-text="atom.action"></span>
-                        <span class="hidden shrink-0 truncate text-[10px] text-slate-400 sm:block sm:max-w-[9rem]" x-text="atom.hypothesis"></span>
-                        <span x-show="atom.claim==='positive'" class="cov-claim shrink-0 rounded px-1.5 py-0.5 text-[9px] font-semibold">待验收</span>
-                        <span class="shrink-0 text-[10px] text-slate-400" x-text="surfaceStateLabel(atom.state)"></span>
-                      </button>
-                    </li>
-                  </template>
-                  <template x-if="surfaceHiddenCount(goal)">
-                    <li>
-                      <button type="button" @click="toggleSurfaceGoal(goal.id)" class="px-2 py-1 text-[11px] text-slate-400 hover:text-slate-600"
-                        x-text="surfaceGoalOpened(goal.id)?'收起终态':`展开 ${surfaceHiddenCount(goal)} 条终态原子`"></button>
-                    </li>
-                  </template>
-                </ul>
-              </section>
+          <div class="fgs-hud fgs-surface-legend" x-show="fgs.attackSurface.total" role="group" aria-label="按测试结论筛选">
+            <template x-for="st in surfaceStates" :key="st">
+              <button type="button" x-show="fgs.attackSurface.counts[st]" @click="toggleSurfaceState(st)" :aria-pressed="!surfaceHidden[st]"><i class="atom-dot" :style="{background:surfaceColor(st)}"></i><span x-text="surfaceStateLabel(st)"></span><b x-text="fgs.attackSurface.counts[st]"></b></button>
             </template>
           </div>
-          <div x-show="surfaceAtom" x-cloak class="shrink-0 border-t border-slate-200/70 bg-white px-4 py-3">
-            <div class="flex items-center gap-2">
-              <span class="atom-dot" :class="surfaceAtom?'st-'+surfaceAtom.state:''"></span>
-              <span class="min-w-0 flex-1 truncate text-xs font-semibold text-slate-700" x-text="surfaceAtom?`${surfaceAtom.handle} · ${surfaceAtom.action} · ${surfaceAtom.hypothesis} · ${surfaceStateLabel(surfaceAtom.state)}`:''"></span>
-              <span x-show="surfaceAtom&&surfaceAtom.claim==='positive'" class="cov-claim rounded px-1.5 py-0.5 text-[9px] font-semibold">阳性声明 · 待验收门确认</span>
-              <button type="button" @click="surfaceAtom=null" class="ml-auto text-slate-400 hover:text-slate-600" aria-label="关闭">×</button>
-            </div>
-            <p class="mt-1 text-[11px] text-slate-400">产生该原子的 FGS 事件（点击下钻到 Fact 及其 evidence_ref）：</p>
-            <div class="mt-1.5 flex flex-wrap gap-1.5">
-              <template x-for="fid in (surfaceAtom?.factIds||[])" :key="fid">
-                <button type="button" @click="setFgsMode('graph');selectFgsNode('fact',fid)" class="rounded border border-sky-200 bg-sky-50/60 px-2 py-1 font-mono text-[10px] text-sky-700 hover:bg-sky-100" x-text="factDisplayId(fid)"></button>
-              </template>
-            </div>
-          </div>
+          <div class="fgs-tip" x-show="surfaceTip" x-cloak :style="surfaceTip?`left:${surfaceTip.x}px;top:${surfaceTip.y}px`:''" x-text="surfaceTip?.text"></div>
         </div>
         </template>
-      </div>
+      </section>
       <!-- Internal-asset topology: principal→principal reachability view (Cytoscape) -->
-      <div x-show="fgsMode==='topology'" x-cloak class="absolute inset-0 z-0 flex flex-col overflow-hidden bg-slate-50/60">
+      <section x-show="fgsMode==='topology'" x-cloak class="fgs-surface absolute inset-0 z-0" aria-label="内网资产拓扑">
         <template x-if="fgs?.topology">
-        <div class="flex min-h-0 flex-1 flex-col">
-          <div class="shrink-0 border-b border-slate-200/70 bg-white/80 px-4 pt-12 pb-3">
-            <div class="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
-              <span class="font-semibold uppercase tracking-widest">内网资产拓扑</span>
-              <span class="inline-flex items-center gap-1"><span class="atom-dot" style="background:#93c5fd"></span>已控主体 <span class="tabular-nums" x-text="(fgs.topology.controlled||[]).length"></span></span>
-              <span class="inline-flex items-center gap-1"><span class="atom-dot" style="background:#fca5a5"></span>目标主体 <span class="tabular-nums" x-text="(fgs.topology.targets||[]).length"></span></span>
-              <span class="inline-flex items-center gap-1"><span class="inline-block h-px w-5 border-t border-dashed border-slate-300"></span>未探索边</span>
-            </div>
+        <div class="absolute inset-0">
+          <p x-show="!(fgs.topology.nodes||[]).length" class="fgs-empty">尚无可达关系。Worker 用 observation.condition.payloadClass='reachability' 记录 主体→主体 的可达边后（增量 2 的 probe 枚举会批量补齐），这里重组为最短路径拓扑：从 attacker/origin/self 出发沿已探索边传播控制，红色为尚未被控的汇点目标。</p>
+          <div id="cyTopo" x-show="(fgs.topology.nodes||[]).length" class="absolute inset-0"></div>
+          <div class="fgs-hud fgs-surface-summary" x-show="(fgs.topology.nodes||[]).length">
+            <div class="fgs-surface-head"><span>内网资产拓扑</span></div>
+            <div class="fgs-legend-row"><span><i class="atom-dot" style="background:#83b7dd"></i>已控主体 <b x-text="(fgs.topology.controlled||[]).length"></b></span><span><i class="atom-dot" style="background:#d59797"></i>目标主体 <b x-text="(fgs.topology.targets||[]).length"></b></span><span><i class="fgs-dash"></i>未探索边</span></div>
           </div>
-          <template x-if="!(fgs.topology.nodes||[]).length">
-            <p class="m-4 rounded-xl border border-dashed border-slate-200 bg-white/70 px-4 py-10 text-center text-sm text-slate-400">尚无可达关系。Worker 用 observation.condition.payloadClass='reachability' 记录 主体→主体 的可达边后（增量 2 的 probe 枚举会批量补齐），这里重组为最短路径拓扑：从 attacker/origin/self 出发沿已探索边传播控制，红色为尚未被控的汇点目标。</p>
-          </template>
-          <div id="cyTopo" x-show="(fgs.topology.nodes||[]).length" class="min-h-0 flex-1"></div>
-          <div x-show="(fgs.topology.chains||[]).length" x-cloak class="shrink-0 border-t border-slate-200/70 bg-white px-4 py-3">
-            <p class="text-[11px] font-semibold text-slate-500">最短路径链（按未探索跳数升序）</p>
-            <ul class="mt-1.5 space-y-1">
+          <div x-show="(fgs.topology.chains||[]).length" x-cloak class="fgs-hud fgs-surface-card">
+            <p class="fgs-card-kind">最短路径链 · 按未探索跳数升序</p>
+            <ul class="fgs-chain-list">
               <template x-for="chain in (fgs.topology.chains||[]).slice(0,6)" :key="chain.target">
-                <li class="flex items-center gap-2 text-[11px]">
-                  <span class="atom-dot" style="background:#fca5a5"></span>
-                  <span class="truncate text-slate-600" x-text="chain.target"></span>
-                  <span class="text-slate-400" x-text="`${chain.length} 跳`"></span>
-                  <span x-show="chain.unexplored" class="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] text-slate-500" x-text="`${chain.unexplored} 未探索`"></span>
+                <li>
+                  <i class="atom-dot" style="background:#d59797"></i>
+                  <span class="truncate" x-text="chain.target"></span>
+                  <span class="fgs-muted" x-text="`${chain.length} 跳`"></span>
+                  <span x-show="chain.unexplored" class="fgs-pill" data-tone="idle" x-text="`${chain.unexplored} 未探索`"></span>
                 </li>
               </template>
             </ul>
           </div>
         </div>
         </template>
+      </section>
       </div>
     </div>
 
@@ -912,11 +826,27 @@
 
       <!-- Detail -->
       <div x-show="sideTab === 'detail'" class="flex-1 overflow-y-auto p-4 space-y-4 bg-slate-50/40">
-        <template x-if="fgs?.nodes && !fgsSelectionRecord() && !fgsEdgeSelection">
+        <template x-if="fgs?.nodes && !fgsSelectionRecord() && !fgsEdgeSelection && !(fgsMode==='coverage' && surfaceFocus)">
           <div class="rounded-2xl border border-dashed border-slate-200 bg-white/80 px-5 py-10 text-center shadow-sm">
             <p class="text-sm text-slate-400">点击图中节点或边</p>
           </div>
         </template>
+        <template x-if="fgsMode==='coverage' && surfaceFocus">
+            <section class="fgs-focus-card" data-testid="surface-detail">
+              <div class="fgs-card-head">
+                <i class="atom-dot" :style="{background:surfaceFocus.color}"></i>
+                <span class="fgs-card-kind" x-text="surfaceFocus.kind"></span>
+                <span x-show="surfaceFocus.claim==='positive'" class="fgs-pill" data-tone="claim">阳性声明 · 待验收门确认</span>
+                <button type="button" @click="clearSurfaceFocus()" class="fgs-card-close" aria-label="关闭">×</button>
+              </div>
+              <p class="fgs-card-title" x-text="surfaceFocus.title"></p>
+              <dl class="fgs-card-meta"><template x-for="row in surfaceFocus.rows" :key="row[0]"><div><dt x-text="row[0]"></dt><dd x-text="row[1]"></dd></div></template></dl>
+              <div x-show="surfaceFocus.factIds?.length" class="fgs-card-facts">
+                <p>产生该原子的 FGS 事件，点击下钻到 Fact 及其 evidence_ref</p>
+                <div><template x-for="fid in (surfaceFocus.factIds||[])" :key="fid"><button type="button" @click="setFgsMode('graph');selectFgsNode('fact',fid)" x-text="factDisplayId(fid)"></button></template></div>
+              </div>
+            </section>
+            </template>
         <template x-if="fgs?.nodes && fgsSelectionRecord()">
           <section data-testid="fgs-node-detail" class="rounded-2xl border bg-white shadow-sm overflow-hidden" :class="{
             'border-rose-200': fgsSelection?.type === 'goal',
@@ -1676,7 +1606,7 @@
   <div class="flex h-full min-h-0 flex-col">
     <header class="flex h-[53px] shrink-0 items-center gap-3 border-b border-slate-200/70 bg-white/85 px-5 backdrop-blur-xl">
       <div class="min-w-0 flex-1">
-        <div class="flex items-center gap-2"><h1 class="text-[15px] font-semibold tracking-tight text-slate-800">Skills</h1><span class="rounded-full bg-teal-50 px-2 py-0.5 text-[10px] font-semibold text-teal-700" x-text="`${enabledCount}/${items.filter(item=>!item.nested).length} 已启用`"></span></div>
+        <div class="flex items-center gap-2"><h1 class="text-[15px] font-semibold tracking-tight text-slate-800">Skills</h1><span class="rounded-full bg-teal-50 px-2 py-0.5 text-[10px] font-semibold text-teal-700" x-text="`${enabledCount}/${items.filter(item=>!item.nested).length} 已启用`"></span><span class="skill-total-chip" x-show="totalCalls" x-text="`累计调用 ${totalCalls} 次`"></span></div>
         <p class="mt-0.5 truncate text-[10px] text-slate-400" x-text="status?.skillsDir || '加载共享目录…'"></p>
       </div>
       <button type="button" @click="load()" :disabled="loading" class="capability-press inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-400 hover:bg-slate-50 hover:text-slate-600 disabled:opacity-40" title="刷新">
@@ -1686,41 +1616,21 @@
         <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>新建 Skill
       </button>
     </header>
-    <details class="mx-5 mt-3 shrink-0 rounded-xl border border-slate-200/70 bg-white" x-show="verbs">
-      <summary class="flex cursor-pointer select-none list-none items-center gap-2 px-4 py-2.5 text-xs font-medium text-slate-600">
-        能力动词<span class="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-normal text-slate-500" x-text="`${(verbs?.verbs || []).length} 项`"></span>
-        <svg class="ml-auto h-3.5 w-3.5 text-slate-300 transition-transform" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
-      </summary>
-      <div class="max-h-52 overflow-y-auto border-t border-slate-100 px-4 py-2">
-        <table class="w-full text-left text-[11px]">
-          <thead><tr class="text-slate-400"><th class="py-1 pr-3 font-medium">动词</th><th class="py-1 pr-3 font-medium">风险</th><th class="py-1 pr-3 font-medium">适配器</th><th class="py-1 font-medium">可用通道</th></tr></thead>
-          <tbody>
-            <template x-for="verb in (verbs?.verbs || [])" :key="verb.id">
-              <tr class="border-t border-slate-50" :class="verb.available ? 'text-slate-600' : 'text-slate-300'">
-                <td class="py-1.5 pr-3 font-mono" x-text="verb.id"></td>
-                <td class="py-1.5 pr-3" x-text="verb.risk"></td>
-                <td class="py-1.5 pr-3" x-text="verb.adapters.join(', ')"></td>
-                <td class="py-1.5" x-text="verb.available ? verb.channels : '—'"></td>
-              </tr>
-            </template>
-          </tbody>
-        </table>
-      </div>
-    </details>
     <div class="flex min-h-0 flex-1 flex-col lg:flex-row">
       <aside class="flex h-[45%] w-full shrink-0 flex-col border-b border-slate-200/70 bg-white lg:h-auto lg:w-72 lg:border-b-0 lg:border-r">
-        <div class="p-3">
+        <div class="space-y-2 p-3">
           <label class="relative block">
             <svg class="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-300" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg>
             <input x-model="query" placeholder="搜索 Skills" class="h-8 w-full rounded-lg border border-slate-200 bg-slate-50/70 pl-8 pr-3 text-xs text-slate-600 outline-none transition focus:border-brand-300 focus:bg-white focus:ring-2 focus:ring-brand-50">
           </label>
+          <div class="rt-seg w-full" data-n="2" role="group" aria-label="排序"><button type="button" @click="sortBy='name'" :aria-pressed="sortBy==='name'">按名称</button><button type="button" @click="sortBy='calls'" :aria-pressed="sortBy==='calls'">按调用次数</button></div>
         </div>
         <div x-show="message" class="mx-3 mb-1 break-all rounded-lg px-3 py-2 text-[10px] leading-relaxed" :class="messageType === 'error' ? 'bg-red-50 text-red-600' : 'bg-teal-50 text-teal-600'" x-text="message"></div>
         <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
           <template x-for="skill in filteredItems" :key="skill.key">
             <button type="button" @click="select(skill)" class="capability-press mb-1 flex w-full items-start gap-2.5 rounded-xl py-2.5 pr-3 text-left" :class="[selectedName === skill.key ? 'bg-brand-50 text-brand-700' : 'text-slate-600 hover:bg-slate-50', skill.nested ? 'pl-7' : 'pl-3']">
               <span class="mt-1 h-2 w-2 shrink-0 rounded-full" :class="skill.nested ? 'bg-sky-400' : (skill.enabled ? 'bg-teal-500 shadow-[0_0_0_3px_rgba(20,184,166,.10)]' : 'bg-slate-300')"></span>
-              <span class="min-w-0 flex-1"><span class="flex items-center gap-1.5"><span class="min-w-0 flex-1 truncate text-xs font-semibold" x-text="skill.name"></span><span x-show="skill.nested" class="rounded bg-sky-50 px-1.5 py-0.5 text-[9px] font-medium text-sky-600">包内文档</span><span x-show="!skill.nested" class="rounded px-1.5 py-0.5 text-[9px] font-medium" :class="skill.trust === 'trusted' ? 'bg-teal-50 text-teal-600' : (skill.trust === 'retired' ? 'bg-slate-100 text-slate-400' : 'bg-amber-50 text-amber-600')" x-text="skill.trust || 'trusted'"></span></span><span class="mt-1 block line-clamp-2 text-[10px] leading-relaxed text-slate-400" x-text="skill.description || skill.path || '暂无描述'"></span></span>
+              <span class="min-w-0 flex-1"><span class="flex items-center gap-1.5"><span class="min-w-0 flex-1 truncate text-[13px] font-semibold" x-text="skill.name"></span><span x-show="skill.nested" class="rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-600">包内文档</span><span x-show="!skill.nested" class="skill-count" :data-zero="!usageOf(skill.name).calls" :title="`累计调用 ${usageOf(skill.name).calls} 次`" x-text="usageOf(skill.name).calls"></span></span><span class="mt-1 block line-clamp-2 text-[11px] leading-relaxed text-slate-400" x-text="skill.description || skill.path || '暂无描述'"></span><span x-show="!skill.nested" class="skill-bar" aria-hidden="true"><i :style="`width:${usageOf(skill.name).calls/maxCalls*100}%`"></i></span></span>
             </button>
           </template>
           <div x-show="!loading && filteredItems.length === 0" class="px-4 py-12 text-center text-xs leading-relaxed text-slate-400">没有匹配的 Skill。<br>根目录 Skills 由 DSH 原生加载。</div>
@@ -1751,8 +1661,14 @@
               <button type="button" @click="rollback()" :disabled="!rollbackVersion || saving" class="capability-press h-7 rounded-lg border border-slate-200 bg-white px-2.5 font-medium text-slate-600 hover:bg-slate-100 disabled:opacity-40">回滚</button>
             </div>
           </div>
-          <div class="skill-usage"><details><summary x-text="skillCalls.length+' 次真实 skill 调用 · 点击查看记录'"></summary><ul><template x-for="call in skillCalls" :key="call.runId+':'+call.callId"><li><span x-text="new Date(call.timestamp).toLocaleString()+' · '+call.projectId+' · '+call.runId+' · '+call.status"></span><code x-text="call.callId"></code></li></template></ul><p x-show="!skillCalls.length">没有已留存的原生 skill 调用；文件浏览不计入调用统计。</p></details></div>
-          <div class="min-h-0 flex-1 flex"><aside x-show="!isNew &amp;&amp; !draft.nested" class="skill-files" aria-label="Skill 文件树"><template x-for="entry in fileTree" :key="entry.path"><button @click="entry.directory ? (folders[entry.path]=folders[entry.path]===false) : selectFile(entry.path)" :aria-pressed="filePath===entry.path" :style="'padding-left:'+(10+entry.depth*12)+'px'" :title="entry.path" x-text="(entry.directory?(folders[entry.path]===false?'▸ ':'▾ '):'· ')+entry.name"></button></template></aside><div class="min-h-0 min-w-0 flex-1 p-4"><textarea x-show="filePath!=='SKILL.md'" :value="fileContent" readonly spellcheck="false" class="capability-editor h-full w-full resize-none rounded-xl border p-4 font-mono text-[12px] leading-6" aria-label="Skill 文件内容"></textarea>
+          <div class="skill-usage" x-show="!isNew && !draft.nested">
+            <div><b x-text="usageOf(draft.name).calls"></b><span>累计调用</span></div>
+            <div><b x-text="usageOf(draft.name).succeeded"></b><span>成功</span></div>
+            <div><b x-text="usageOf(draft.name).failed" :data-warn="usageOf(draft.name).failed>0"></b><span>失败</span></div>
+            <div><b x-text="usageOf(draft.name).projects"></b><span>涉及任务</span></div>
+            <div class="skill-usage-last"><b x-text="lastCallText(usageOf(draft.name))"></b><span>最近调用</span></div>
+          </div>
+          <div class="min-h-0 flex-1 flex"><aside x-show="!isNew &amp;&amp; !draft.nested" class="skill-files" aria-label="Skill 文件树"><template x-for="entry in fileTree" :key="entry.path"><button @click="entry.directory ? (folders[entry.path]=folders[entry.path]===false) : selectFile(entry.path)" :aria-pressed="filePath===entry.path" :aria-expanded="entry.directory ? folders[entry.path]!==false : null" :style="'padding-left:'+(10+entry.depth*14)+'px'" :title="entry.path"><i class="skill-glyph" :data-kind="entry.directory?'dir':'file'" :data-open="entry.directory && folders[entry.path]!==false" aria-hidden="true"></i><span x-text="entry.name"></span></button></template></aside><div class="min-h-0 min-w-0 flex-1 p-4"><textarea x-show="filePath!=='SKILL.md'" :value="fileContent" readonly spellcheck="false" class="capability-editor h-full w-full resize-none rounded-xl border p-4 font-mono text-[12px] leading-6" aria-label="Skill 文件内容"></textarea>
             <textarea x-show="filePath==='SKILL.md'" x-model="draft.content" :readonly="draft.nested" spellcheck="false" class="capability-editor h-full w-full resize-none rounded-xl border border-slate-200 bg-slate-950 p-4 font-mono text-[12px] leading-6 text-slate-200 outline-none transition focus:border-brand-400 focus:ring-2 focus:ring-brand-50" aria-label="SKILL.md"></textarea>
           </div></div>
           <div class="flex h-9 shrink-0 items-center border-t border-slate-100 px-5 text-[10px] text-slate-400"><span :class="{ 'text-red-500': messageType === 'error', 'text-teal-600': messageType === 'success' }" x-text="message"></span></div>
@@ -2523,8 +2439,9 @@
   <span x-text="toast.message"></span>
 </div>
 
-<script src="/static/fgs-view.js?v=20261129-fgs-labels-2"></script>
-<script src="/static/fgs-overview.js?v=20261213-overview-3"></script>
+<script src="/static/fgs-view.js?v=20261215-ui-6"></script>
+<script src="/static/fgs-overview.js?v=20261215-ui-5"></script>
+<script src="/static/fgs-surface.js?v=20261215-ui-3"></script>
 <script>
 // Common-env row drag reordering. Module-level state keeps the per-frame hot
 // path (1:1 pointer tracking, gap transforms, spring settle) off Alpine's
@@ -2568,6 +2485,7 @@ function redtraceApp() {
     dshPollTimer: null,
     ...window.redtraceFgsView,
     ...window.redtraceOverview,
+    ...window.redtraceSurface,
     ...window.redtraceWorkbench,
     ...window.redtraceTextPreview,
     legion: null, legionPanel:'commander', legionQuery:'', legionResults:[], legionPreview:'', legionPreviewItem:null, legionPreviewMeta:null,
@@ -2582,8 +2500,6 @@ function redtraceApp() {
     view: 'list',
     fgsMode: 'graph',
     fgsLoadMessage: '',
-    surfaceGoalOpen: {},
-    surfaceAtom: null,
     _topoCy: null,
     _topoRef: null,
     projects: [],
@@ -2818,6 +2734,7 @@ function redtraceApp() {
         if (page !== 'workspace') { this.pauseOverview(); return; }
         if (this.view === 'graph') this.$nextTick(() => {
           if (this.fgsMode === 'overview') this.renderOverview();
+          else if (this.fgsMode === 'coverage') this.renderSurface();
           else if (!this.cy) this.initGraph();
         });
       });
@@ -2973,7 +2890,7 @@ function redtraceApp() {
       return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : m ? `${m}m` : '<1m';
     },
     projectRunText(p) { const ms = this.projectRunMs(p); return ms > 0 ? this.spanText(ms) : '—'; },
-    deadlineText(c) { const left = c.deadline - this.nowMs; return left > 0 ? this.spanText(left) : '已截止'; },
+    deadlineText(c) { if (!c?.deadline) return ''; const left = c.deadline - this.nowMs; return left > 0 ? this.spanText(left) : '已截止'; },
     sessionTaskTime(c) {
       const p = this.legion?.projects?.find(x => x.id === this.legionProjectId), taskKey = p?.graphs.find(g => g.id === c.graphId)?.taskKey;
       return taskKey ? this.taskTime(p, { taskKey, status: c.running ? 'running' : '' }) : null;
@@ -4031,7 +3948,7 @@ function redtraceApp() {
       this.project = null; this.fgs = null;
       this.graphWorkerRuns=[];this.fgsRunId='';this.fgsRunEvents=[];
       this.sideTab='detail';this.fgsPanelOpen=true;
-      this.fgsMode='graph';this.surfaceAtom=null;this.surfaceGoalOpen={};this._topoRef=null;if(this._topoCy){this._topoCy.destroy();this._topoCy=null;}
+      this.fgsMode='graph';this.resetSurface();this._topoRef=null;if(this._topoCy){this._topoCy.destroy();this._topoCy=null;}
       const graphHash='/projects/'+id+(this.selectedGraphId?'/graphs/'+this.selectedGraphId:'');if(location.hash!=='#'+graphHash)location.hash=graphHash;
       await Promise.all([this.loadGraphCanvas(id, graphId), this.loadGraphWorkerRuns()]);
     },
@@ -4108,6 +4025,8 @@ function redtraceApp() {
       rawCy.on('tap', 'node', e => self.selectFgsNode(e.target.data('nodeType'), e.target.id()));
       rawCy.on('tap', 'edge', e => self.selectFgsEdge(e.target.data()));
       rawCy.on('tap', e => { if (e.target === rawCy) self.clearSelection(); });
+      this._fitPending = true;
+      ['wheel', 'pointerdown'].forEach(type => container.addEventListener(type, () => { this._fitPending = false; }, { passive: true, once: true }));
       this.setupAutoFit();
       this.fitGraph();
     },
@@ -4117,44 +4036,21 @@ function redtraceApp() {
     updateGraph() {
       if (!this.fgs || this.fgsLoadMessage) return;
       if (this.fgsMode === 'overview') { this.$nextTick(() => this.renderOverview()); return; }
+      if (this.fgsMode === 'coverage') this.$nextTick(() => this.renderSurface());
       if (this.cy) this.updateFgsGraph();
       else this.$nextTick(() => this.initGraph());
     },
 
-    fitGraph() { if (this.fgsMode === 'overview') this.fitOverview(); else if (this.cy) this.cy.fit(undefined, 50); },
+    fitGraph() { if (this.fgsMode === 'overview') this.fitOverview(); else if (this.fgsMode === 'coverage') this.fitSurface(); else if (this.fgsMode === 'topology') { this._topoCy?.resize(); this._topoCy?.fit(undefined, 48); } else if (this.cy) { this.cy.resize(); this.cy.fit(undefined, 50); } },
     setFgsMode(mode) {
       if (this.fgsMode === 'overview' && mode !== 'overview') { this.pauseOverview(); if (this.cy) this.updateFgsGraph(); }
       this.fgsMode = mode;
       if (mode === 'graph') this.$nextTick(() => { this.cy?.resize(); this.fitGraph(); });
-      if (mode === 'topology') this.$nextTick(() => this.renderTopology());
+      // x-show flushes after $nextTick callbacks, so wait one frame for the view to have a size.
+      if (mode === 'topology') this.$nextTick(() => requestAnimationFrame(() => this.renderTopology()));
+      if (mode === 'coverage') this.$nextTick(() => requestAnimationFrame(() => this.renderSurface()));
       if (mode === 'overview') return this.openOverview();
     },
-    // --- Attack-surface (frontier) view ---
-    surfaceGoals() { return this.fgs?.attackSurface?.goals || []; },
-    surfaceGoalOpened(id) { return !!this.surfaceGoalOpen[id]; },
-    toggleSurfaceGoal(id) { this.surfaceGoalOpen = { ...this.surfaceGoalOpen, [id]: !this.surfaceGoalOpen[id] }; },
-    // visible atoms for a goal: leads (untested/discovered) and testing on top, terminal folded until expanded
-    surfaceVisibleAtoms(goal) {
-      const open = this.surfaceGoalOpened(goal.id);
-      const lead = a => a.state === 'untested' || a.state === 'discovered' || a.state === 'testing';
-      const atoms = goal.atoms || [];
-      return open ? atoms : atoms.filter(lead);
-    },
-    surfaceHiddenCount(goal) {
-      const lead = a => a.state === 'untested' || a.state === 'discovered' || a.state === 'testing';
-      return (goal.atoms || []).filter(a => !lead(a)).length;
-    },
-    // segmented coverage bar: one span per state, width by share
-    surfaceSegments(goal) {
-      const order = ['positive','negative','not-applicable','blocked','testing','discovered','untested'];
-      const counts = goal.counts || {};
-      const total = order.reduce((n, s) => n + (counts[s] || 0), 0) || 1;
-      return order.filter(s => counts[s]).map(s => ({ state: s, pct: Math.round((counts[s] / total) * 100) }));
-    },
-    surfaceStateLabel(state) {
-      return { untested:'未测', discovered:'已发现未测', testing:'测试中', positive:'阳性', negative:'否定', 'not-applicable':'不适用', blocked:'受阻' }[state] || state;
-    },
-    selectSurfaceAtom(atom) { this.surfaceAtom = atom; },
     // --- Internal-asset topology (Cytoscape) ---
     renderTopology() {
       const topo = this.fgs?.topology;
@@ -4171,11 +4067,11 @@ function redtraceApp() {
         container, elements: [...nodes, ...edges], pixelRatio: 2, minZoom: 0.1, maxZoom: 3,
         layout: { name: 'dagre', rankDir: 'LR', nodeSep: 30, rankSep: 90, padding: 40, fit: true, animate: false },
         style: [
-          { selector: 'node', style: { 'label': 'data(label)', 'font-size': 10, 'color': '#334155', 'text-valign': 'center', 'text-halign': 'center', 'width': 'label', 'height': 22, 'padding': '6px', 'shape': 'round-rectangle', 'background-color': '#f1f5f9', 'border-width': 1, 'border-color': '#cbd5e1' } },
-          { selector: 'node[kind="controlled"]', style: { 'background-color': '#dbeafe', 'border-color': '#93c5fd' } },
-          { selector: 'node[kind="target"]', style: { 'background-color': '#fee2e2', 'border-color': '#fca5a5' } },
-          { selector: 'edge', style: { 'label': 'data(label)', 'font-size': 8, 'color': '#94a3b8', 'curve-style': 'bezier', 'width': 1.4, 'line-color': '#cbd5e1', 'target-arrow-color': '#cbd5e1', 'target-arrow-shape': 'triangle', 'arrow-scale': 0.8, 'text-rotation': 'autorotate' } },
-          { selector: 'edge[explored="0"]', style: { 'line-style': 'dashed', 'line-color': '#e2e8f0', 'target-arrow-color': '#e2e8f0' } },
+          { selector: 'node', style: { label: 'data(label)', 'font-family': 'system-ui, -apple-system, sans-serif', 'font-size': 12, color: '#f0f0f0', 'text-valign': 'center', 'text-halign': 'center', width: 'label', height: 32, padding: '11px', shape: 'round-rectangle', 'background-color': '#111113', 'border-width': 1, 'border-color': 'rgba(255,255,255,.22)', 'overlay-opacity': 0 } },
+          { selector: 'node[kind="controlled"]', style: { 'border-color': '#83b7dd', 'border-width': 2 } },
+          { selector: 'node[kind="target"]', style: { 'border-color': '#d59797', 'border-width': 2 } },
+          { selector: 'edge', style: { label: 'data(label)', 'font-size': 10, color: '#b3b3b3', 'curve-style': 'bezier', width: 1.4, 'line-color': 'rgba(255,255,255,.34)', 'target-arrow-color': 'rgba(255,255,255,.34)', 'target-arrow-shape': 'triangle', 'arrow-scale': .8, 'text-rotation': 'autorotate', 'text-background-color': '#000', 'text-background-opacity': .7, 'text-background-padding': 2 } },
+          { selector: 'edge[explored="0"]', style: { 'line-style': 'dashed', 'line-color': 'rgba(255,255,255,.16)', 'target-arrow-color': 'rgba(255,255,255,.16)' } },
         ],
       });
       this._topoCy.on('tap', 'node', e => self.selectFgsNode && self.clearSelection && self.clearSelection());
@@ -4196,6 +4092,8 @@ function redtraceApp() {
               this.saveSidePanelWidth();
             }
             this.cy.resize();
+            // Until the reader pans or zooms, a late size change (first layout, drawer) must still fill the stage.
+            if (this._fitPending && this.fgsMode === 'graph') this.cy.fit(undefined, 50);
           }
         }, 200);
       });

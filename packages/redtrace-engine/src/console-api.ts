@@ -1,6 +1,6 @@
 import { domainAction, TOOL_DOMAINS } from '../../redtrace-dsh/src/tool-domains.ts'
 import { FIXED_ROLES, MODE_ROLES, type FixedRole } from '../../redtrace-dsh/src/roles.ts'
-import { toolStatistics } from './tool-stats.ts'
+import { skillStatistics, toolStatistics } from './tool-stats.ts'
 import { createHash } from 'node:crypto'
 import { Type } from 'typebox'
 import { body } from './http.ts'
@@ -54,6 +54,7 @@ export function consoleRoutes(router: Router, store: Store, configuration: Confi
     const names = c.url.searchParams.has('names') ? c.url.searchParams.getAll('names').filter(Boolean) : [...new Set((await runtime(true)).tools.map(tool => tool.name))]
     return {...toolStatistics(store,c.url,names),projects:store.projects().map(p=>({id:p.id,title:p.title,mode:p.mode}))}
   })
+  router.add('GET', '/console/skill-usage', () => skillStatistics(store))
   router.add('GET', '/console/tools', async () => {
     const live = await runtime()
     const {raw, revision} = configuration.resolvedSnapshot()
