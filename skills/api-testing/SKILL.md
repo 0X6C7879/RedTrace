@@ -1,6 +1,6 @@
 ---
 name: api-testing
-description: "REST/GraphQL API 测试：端点/文档发现、JWT/Token、BOLA/BFLA 越权、mass assignment、动词篡改、introspection 及限流。"
+description: "REST/GraphQL API 测试：端点/文档发现、API 层 JWT/Token 鉴权、BOLA/BFLA 越权、mass assignment、动词篡改、introspection 及限流（登录/SSO/OAuth 流程见 auth-access-control）。"
 ---
 
 # API 安全测试

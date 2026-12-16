@@ -1,6 +1,6 @@
 ---
 name: auth-access-control
-description: "认证与访问控制：登录/重置/验证码/OAuth/SSO/2FA/JWT、前端路由守卫绕过、水平/垂直越权与多租户隔离。"
+description: "认证与访问控制：登录/重置/验证码/OAuth/SSO/2FA 及会话鉴权、前端路由守卫绕过、水平/垂直越权与多租户隔离（纯 API 层 Token/JWT 鉴权见 api-testing）。"
 ---
 
 # auth-access-control — 认证授权与越权专项深度挖掘
