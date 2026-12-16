@@ -5,7 +5,11 @@ const require = createRequire(import.meta.url)
 let loaded: {rewriteToolNames(text: string): string} | undefined
 const native = () => loaded ??= require('../../redtrace-engine/src/native/redtrace_native.node') as {rewriteToolNames(text: string): string}
 
-/** Domain aggregation changes model-facing names; original action bodies retain their contracts. */
+/** Domain aggregation changes model-facing names; original action bodies retain their contracts.
+ * Single-purpose top-level tools (`ingest_scan`, `sync_step`, `finish_step`, `update_finding_report`,
+ * `legion_state`, `legion_handoff`, `legion_deadline`, `legion_stop`, `legion_finish`) are
+ * intentionally non-domained (有意不域化) because their input shapes and side-effect contracts do not
+ * belong to a multi-action domain. */
 export const TOOL_DOMAINS: Record<string, Record<string,string>> = JSON.parse(readFileSync(new URL('../../redtrace-engine/src/native/src/runtime/domain-catalog.json', import.meta.url), 'utf8'))
 const domainActions = new Map(Object.entries(TOOL_DOMAINS).flatMap(([domain, actions]) => Object.entries(actions).map(([action, original]) => [original, {domain, action}] as const)))
 export const domainAction = (name:string) => {

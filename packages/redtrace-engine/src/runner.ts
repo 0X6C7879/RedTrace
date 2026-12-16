@@ -133,6 +133,7 @@ export function graphTools(context: TaskContext, finish: (error?: string) => voi
       tool('submit_finding', standard
         ? "仅注册本目标已触发且验证的漏洞，不凭版本/CVE/猜测。title 名称、type 类别、description 摘要，severity/assetIds/factIds 保留。仅按 Planner 请求在原 Worker Session 写报告，不自动建报告 Agent；新 Finding 经 FGS 增量通知调度者。"
         : "仅注册本目标已触发且验证的漏洞，不凭版本/CVE/猜测。title 名称、type 类别、description 摘要，severity/assetIds/factIds 保留。仅存结构化 Finding，经 FGS 增量通知调度者。", Type.Object({ title: Type.String(), description: Type.String(), type: Type.String(), severity: Type.Union(['critical','high','medium','low'].map(v => Type.Literal(v))), assetIds: Type.Array(Type.String()), factIds: refs }), args => store.addFinding(run.projectId, { ...args, creator: worker.name, runId: run.id })),
+      // Intentionally non-domained (omitted from domain-catalog.json): standalone scanner file-ingestion tool.
       tool('ingest_scan', "摄取工作目录内扫描器输出（nmap-xml / bbot-jsonl）：仅解析 typed 字段并按 Project scope 过滤；in-scope 资产按 handle 约定发为 candidate Fact，out-of-scope 与非资产/banner/PTR 仅作惰性引用情报不成原子；拒收 ..、绝对路径及符号/硬链接。", Type.Object({ format: Type.Union([Type.Literal('nmap-xml'), Type.Literal('bbot-jsonl')]), path: Type.String({ minLength: 1 }) }, { additionalProperties: false }), args => {
         const workspaceRoot = run.workspaceRoot ?? path.join(config.workspaceRoot ?? path.join(os.tmpdir(), 'redtrace-workspaces'), run.projectId)
         const originId = run.graphId ? store.projectGraph(run.projectId, run.graphId).originId : 'origin'
