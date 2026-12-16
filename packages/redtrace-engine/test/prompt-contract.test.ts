@@ -2,9 +2,13 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync, readdirSync} from 'node:fs'
 import {legionMission, reportWorkflowPrompt} from '../src/legion-missions.ts'
+import {legionTools} from '../src/legion-tools.ts'
+import {graphTools} from '../src/runner.ts'
+import {Store} from '../src/store.ts'
 import {executorRole, plannerRole} from '../../redtrace-dsh/src/roles.ts'
 import {domainTools} from '../../redtrace-dsh/src/tool-domains.ts'
 import {frontmatter} from '../src/capabilities.ts'
+import type {EngineConfig, Worker} from '../src/types.ts'
 
 for (const role of ['general','soldier'] as const) test(`${role}: localized Benchmark evidence and recovery contract`, () => {
   const text = legionMission(role, 'benchmark')
@@ -67,5 +71,48 @@ test('enabled Skill catalog descriptions are Chinese; local workflow examples st
     assert.doesNotMatch(text,/仅 General 可通过 legion_task \(action=spawn\)|没有既有证据分类的题目保持未分配|Goal 是否达成由 Commander/,entry.name)
     assert.doesNotMatch(text,/fgs_publish\(\{action:"fact",description|fgs_publish\(\{action:"finding",title,description/,entry.name)
     assert.doesNotMatch(text,/\.\.\/(?:shared|creds|ad-recon)\/|scripts\/install_ctf_tools\.sh|\/(?:post|creds|edr-bypass|k8s|ad-recon|ctf-misc|ctf-ai-ml|ctf-malware|ctf-osint)\b/,entry.name)
+  }
+})
+
+test('Benchmark and Standard tool descriptions stay mode-isolated without cross-mode leaks', () => {
+  const store = new Store(':memory:')
+  const worker: Worker = { name: 'fixture', backend: 'mock', provider: 'mock', model: 'mock', enabled: true, maxRunning: 4, priority: 0 }
+  const config = { workspaceRoot: '/tmp/mode-isolation', maxSteps: 2 } as EngineConfig
+  try {
+    const std = store.createProject({ mode: 'standard', title: 'std', origin: 'local', goal: 'verify' }).project
+    const stdGraph = store.projectGraphs(std.id)[0]
+    const stdScoped = store.forGraph(std.id, stdGraph.id)
+    const stdMainTools = legionTools(store, 'commander', std.id, 2, () => {}, config)
+    const stdPlanRun = stdScoped.claim(std.id, 'plan', worker)
+    const stdPlanTools = graphTools({ store: stdScoped, run: stdPlanRun, worker, config, signal: new AbortController().signal }, () => {})
+    const stdStep = stdScoped.addStep(std.id, { role: 'worker', taskKey: 't', description: 'work', sourceIds: [stdGraph.originId] })
+    const stdWorkerRun = store.claim(std.id, 'execute', worker, stdStep.id)
+    const stdWorkerTools = graphTools({ store: stdScoped, run: stdWorkerRun, worker, config, signal: new AbortController().signal }, () => {})
+
+    for (const list of [stdMainTools, stdPlanTools, stdWorkerTools]) {
+      const joined = list.map(t => `${t.name}: ${t.description}`).join('\n')
+      assert.doesNotMatch(joined, /Commander|Soldier|Benchmark|实例清理|平台完成后/)
+    }
+
+    const bm = store.createProject({ mode: 'benchmark', title: 'bm', origin: 'local', goal: 'verify' }).project
+    const bmGraph = store.createGraph(bm.id, { taskKey: 'T', title: 'T', origin: 'local', goal: 'verify' })
+    const bmScoped = store.forGraph(bm.id, bmGraph.id)
+    store.addPlanner(bm.id, bmGraph.id, { description: 'plan', sourceIds: [bmGraph.originId] })
+    const bmCmdTools = legionTools(store, 'commander', bm.id, 2, () => {}, config)
+    const bmGenRun = bmScoped.claim(bm.id, 'plan', worker)
+    const bmGenTools = graphTools({ store: bmScoped, run: bmGenRun, worker, config, signal: new AbortController().signal }, () => {})
+    const bmStep = bmScoped.addStep(bm.id, { role: 'soldier', taskKey: 'T', description: 'work', sourceIds: [bmGraph.originId] })
+    const bmSolRun = store.claim(bm.id, 'execute', worker, bmStep.id)
+    const bmSolTools = graphTools({ store: bmScoped, run: bmSolRun, worker, config, signal: new AbortController().signal }, () => {})
+
+    for (const list of [bmCmdTools, bmGenTools, bmSolTools]) {
+      const joined = list.map(t => `${t.name}: ${t.description}`).join('\n')
+      assert.doesNotMatch(joined, /Standard|写报告|report-only/)
+    }
+    assert.ok(!bmGenTools.some(t => t.name === 'legion_report'))
+    assert.ok(stdPlanTools.some(t => t.name === 'legion_report'))
+    assert.ok(!stdMainTools.some(t => ['legion_wait', 'legion_board', 'legion_deadline', 'legion_reassign', 'legion_spawn'].includes(t.name)))
+  } finally {
+    store.close()
   }
 })

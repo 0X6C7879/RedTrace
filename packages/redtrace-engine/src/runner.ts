@@ -41,10 +41,11 @@ export function graphTools(context: TaskContext, finish: (error?: string) => voi
   const evidenceRoot = path.join(run.workspaceRoot ?? path.join(config.workspaceRoot ?? path.join(os.tmpdir(), 'redtrace-workspaces'), run.projectId), '.redtrace-output', 'evidence')
   const step = store.assignment(run)
   if (step?.role === 'scout') return []
+  const standard = store.project(run.projectId).mode === 'standard'
   const planning = !!step && taskTodoOwner(step,store)
   const capacity = () => planning ? {planningCapacity:store.planningCapacity(run.projectId,maxSteps()),acknowledgementBoundary:store.acknowledgementBoundary(run.id)} : {}
   const kinds = ['fact', 'goal', 'step', 'finding', 'hint', 'observation'] as const
-  const readGraph = tool('read_graph', "无 id 读 title 索引，支撑 Fact 折叠到 Finding（活动 Step 依赖除外）；有 id 读节点/关联 Fact 摘要；detail=doc 展开供 project_evidence_read 使用的引用。Hint/observation 未验证，分页有界。Soldier 默认只读所属 SubGoal 的 Fact/Finding/Step 切片；给 goalId 可指定某子目标子树，规划/协调角色读全量图。", Type.Object({ id: Type.Optional(Type.String()), detail: Type.Optional(Type.Union([Type.Literal('summary'), Type.Literal('doc')])), offset: Type.Optional(Type.Integer({ minimum: 0 })), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })), order:Type.Optional(Type.Union([Type.Literal('oldest'),Type.Literal('newest')])), kinds: Type.Optional(Type.Array(Type.Union(kinds.map(k => Type.Literal(k))), { uniqueItems: true })), goalId: Type.Optional(Type.String()) }, { additionalProperties: false }), async args => {
+  const readGraph = tool('read_graph', `无 id 读 title 索引，支撑 Fact 折叠到 Finding（活动 Step 依赖除外）；有 id 读节点/关联 Fact 摘要；detail=doc 展开供 project_evidence_read 使用的引用。Hint/observation 未验证，分页有界。${standard ? 'Worker' : 'Soldier'} 默认只读所属 SubGoal 的 Fact/Finding/Step 切片；给 goalId 可指定某子目标子树，规划/协调角色读全量图。`, Type.Object({ id: Type.Optional(Type.String()), detail: Type.Optional(Type.Union([Type.Literal('summary'), Type.Literal('doc')])), offset: Type.Optional(Type.Integer({ minimum: 0 })), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })), order:Type.Optional(Type.Union([Type.Literal('oldest'),Type.Literal('newest')])), kinds: Type.Optional(Type.Array(Type.Union(kinds.map(k => Type.Literal(k))), { uniqueItems: true })), goalId: Type.Optional(Type.String()) }, { additionalProperties: false }), async args => {
     if (args.id) return { ...store.readNode(run.projectId, args.id, args.detail), ...capacity() }
     const offset = args.offset ?? 0, limit = args.limit ?? 100, selected = new Set(args.kinds ?? kinds)
     const goalScope = args.goalId ?? (step && !isReportStep(step) && !isGraphPlannerRole(step.role) ? step.goalId : undefined)
@@ -115,7 +116,7 @@ export function graphTools(context: TaskContext, finish: (error?: string) => voi
     const content = `Evidence ${args.id} | byte ${offset}-${offset + chunk.length}/${totalBytes} | nextOffset=${nextOffset ?? 'none'}\n${chunk.toString('utf8')}`
     return { content: [{ type: 'text', text: content }], details: { id: args.id, offset, bytes: chunk.length, totalBytes, nextOffset } }
   } } as unknown as AgentTool)
-  tools.push(...reporterTools({ ...context, store }, finish).filter(t => reporting || t.name === 'read_execution' || store.project(run.projectId).mode==='standard'&&step?.role===executorRole('standard')))
+  tools.push(...reporterTools({ ...context, store }, finish).filter(t => reporting || t.name === 'read_execution' || standard && step?.role === executorRole('standard')))
   if (!reporting && !isGraphPlannerRole(step?.role)) {
 
     tools.push(tool('sync_step', "先读 planVersion，再在安全边界同步最新 Step；返回 Goal/活动依赖，旧调用树仍禁用，按新契约生成下一动作。", Type.Object({ planVersion: Type.Integer({ minimum: 1 }) }), args => store.syncStep(run.id, args.planVersion)))
@@ -129,7 +130,9 @@ export function graphTools(context: TaskContext, finish: (error?: string) => voi
         const doc = args.doc ? { artifactId: storage.publish(run.projectId, Buffer.from(args.doc), { description: args.title+' — doc', runId: run.id }).id, description: args.title+' — doc', runId: run.id } : undefined
         return store.addFact(run.projectId, args.description, { title: args.title, doc, runId: run.id, evidence, creator: worker.name, observation: args.observation })
       }),
-      tool('submit_finding', "仅注册本目标已触发且验证的漏洞，不凭版本/CVE/猜测。title 名称、type 类别、description 摘要，severity/assetIds/factIds 保留。Benchmark 仅存结构化 Finding；Standard 仅按 Planner 请求在原 Worker Session 写报告，不自动建报告 Agent。新 Finding 经 FGS 增量通知调度者。", Type.Object({ title: Type.String(), description: Type.String(), type: Type.String(), severity: Type.Union(['critical','high','medium','low'].map(v => Type.Literal(v))), assetIds: Type.Array(Type.String()), factIds: refs }), args => store.addFinding(run.projectId, { ...args, creator: worker.name, runId: run.id })),
+      tool('submit_finding', standard
+        ? "仅注册本目标已触发且验证的漏洞，不凭版本/CVE/猜测。title 名称、type 类别、description 摘要，severity/assetIds/factIds 保留。仅按 Planner 请求在原 Worker Session 写报告，不自动建报告 Agent；新 Finding 经 FGS 增量通知调度者。"
+        : "仅注册本目标已触发且验证的漏洞，不凭版本/CVE/猜测。title 名称、type 类别、description 摘要，severity/assetIds/factIds 保留。仅存结构化 Finding，经 FGS 增量通知调度者。", Type.Object({ title: Type.String(), description: Type.String(), type: Type.String(), severity: Type.Union(['critical','high','medium','low'].map(v => Type.Literal(v))), assetIds: Type.Array(Type.String()), factIds: refs }), args => store.addFinding(run.projectId, { ...args, creator: worker.name, runId: run.id })),
       tool('ingest_scan', "摄取工作目录内扫描器输出（nmap-xml / bbot-jsonl）：仅解析 typed 字段并按 Project scope 过滤；in-scope 资产按 handle 约定发为 candidate Fact，out-of-scope 与非资产/banner/PTR 仅作惰性引用情报不成原子；拒收 ..、绝对路径及符号/硬链接。", Type.Object({ format: Type.Union([Type.Literal('nmap-xml'), Type.Literal('bbot-jsonl')]), path: Type.String({ minLength: 1 }) }, { additionalProperties: false }), args => {
         const workspaceRoot = run.workspaceRoot ?? path.join(config.workspaceRoot ?? path.join(os.tmpdir(), 'redtrace-workspaces'), run.projectId)
         const originId = run.graphId ? store.projectGraph(run.projectId, run.graphId).originId : 'origin'
@@ -141,7 +144,7 @@ export function graphTools(context: TaskContext, finish: (error?: string) => voi
     if (!planning) tools.push(
       tool('finish_step', '结束所分配的 Step：默认 succeeded，须有真实 Fact；模型/API/工具故障且无目标证据时传 status=failed，summary 保留故障原因，不伪造 Fact。Goal 由 Planner 验收。', Type.Object({ summary: Type.String({minLength:1}), status: Type.Optional(Type.Union([Type.Literal('succeeded'),Type.Literal('failed')])) }), args => {
           const current = store.node<Step>(run.projectId, run.stepId!, 'step')
-          if (args.status !== 'failed' && !current.factIds.length) throw new Error('Legion Worker must submit at least one Fact before finishing')
+          if (args.status !== 'failed' && !current.factIds.length) throw new Error(`Legion ${standard ? 'Worker' : 'Soldier'} must submit at least one Fact before finishing`)
           store.runEvent(run.id, 'step.summary', json(args)); finish(args.status === 'failed' ? args.summary : undefined); return { saved: true, status: args.status ?? 'succeeded' }
         }, true),
     )
@@ -149,8 +152,7 @@ export function graphTools(context: TaskContext, finish: (error?: string) => voi
   if (!reporting && !isGraphPlannerRole(step?.role) && hasOfflineKnowledge(config, run.projectId)) tools.push(...knowledgeTools(evidenceRoot, context))
   const roleToolNames = new Set(roleTools.map(t => t.name))
   const plannerTools = new Set(['read_graph','read_graph_delta','read_frontier','evidence_read','project_evidence_read', ...roleToolNames])
-  const standard = store.project(run.projectId).mode === 'standard'
-  return tools.filter(t => !isGraphPlannerRole(step?.role) || plannerTools.has(t.name)).map(t => ({ ...t, description:standard?t.description.replaceAll('Commander','Main').replaceAll('Soldier','Worker').replaceAll('Sapper','FGS'):t.description, execute: async (...args) => {
+  return tools.filter(t => !isGraphPlannerRole(step?.role) || plannerTools.has(t.name)).map(t => ({ ...t, execute: async (...args) => {
     if (!roleToolNames.has(t.name)) validateToolArguments(t.name, t.parameters, args[1])
     if (!efficiencyToolAvailable(context, t.name)) throw new Error('Efficiency tool plugin is disabled')
     if (signal.aborted || store.run(run.id).status !== 'running') throw new Error('Activity has stopped')
