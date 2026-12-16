@@ -126,3 +126,29 @@ test('an empty graph is a valid, convergence-zero view', () => {
   assert.equal(view.converged, false)
   assert.equal(view.hit, false)
 })
+
+test('candidate-only asset seeds enter frontier as discovered atoms with empty action without changing non-candidate behavior', () => {
+  const view = projectFrontier(graph('standard', [
+    fact('f1', { subject: 'host:10.0.0.5', outcome: 'inconclusive', candidate: true }),
+    fact('f2', { subject: 'service:10.0.0.5:443/tcp', outcome: 'confirmed', candidate: true }),
+    fact('f3', { subject: 'endpoint:https://x/login', condition: { identity: 'anon', payloadClass: 'auth-bypass' }, outcome: 'inconclusive', candidate: true }),
+    fact('f4', { subject: 'cred:admin@10.0.0.5', outcome: 'inconclusive', candidate: true }),
+  ]))
+  assert.equal(view.total, 4)
+  assert.equal(view.counts.discovered, 4)
+  assert.equal(view.claims, 0)
+  assert.equal(view.hit, false)
+  const hostAtom = atomOf(view, 'host:10.0.0.5', '')
+  assert.equal(hostAtom.state, 'discovered')
+  assert.equal(hostAtom.action, '')
+  assert.equal(hostAtom.hypothesis, '')
+  assert.equal(hostAtom.key, atomKey('host:10.0.0.5', '', ''))
+  const svcAtom = atomOf(view, 'service:10.0.0.5:443/tcp', '')
+  assert.equal(svcAtom.state, 'discovered')
+  assert.equal(svcAtom.action, '')
+  assert.equal(svcAtom.claim, undefined)
+  const epAtom = atomOf(view, 'endpoint:https://x/login', 'auth-bypass')
+  assert.equal(epAtom.state, 'discovered')
+  assert.equal(epAtom.action, '')
+  assert.equal(atomOf(view, 'cred:admin@10.0.0.5', '').state, 'discovered')
+})
