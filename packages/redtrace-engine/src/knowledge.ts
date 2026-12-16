@@ -8,6 +8,7 @@ import path from 'node:path'
 import { Type } from 'typebox'
 import { parse as parseYaml } from 'yaml'
 import type { AgentTool } from './tool-types.ts'
+import type { EngineConfig } from './types.ts'
 import type { TaskContext } from './scheduler.ts'
 import { knowledgeData, knowledgeEnvironment, readVulnerability, vulnerabilitySearch } from './knowledge-vuln.ts'
 import type { VulnerabilityQuery } from './knowledge-vuln.ts'
@@ -163,15 +164,15 @@ async function readyIndex(root: string, filename: string, sources: string[], wor
   return opened.db
 }
 
-export function knowledgeTools(_evidenceRoot: string, context: TaskContext): AgentTool[] {
-  const repository = context.config.workspaceRoot ? path.resolve(context.config.workspaceRoot, '..') : path.join(os.tmpdir(), 'redtrace-knowledge-test', context.run.projectId)
-  const environment = knowledgeEnvironment(context.config)
+function resolveKnowledgeLayout(config: EngineConfig, fallbackId = 'engine') {
+  const repository = config.workspaceRoot ? path.resolve(config.workspaceRoot, '..') : path.join(os.tmpdir(), 'redtrace-knowledge-test', fallbackId)
+  const environment = knowledgeEnvironment(config)
   let generation: string | undefined
-  try { const data = knowledgeData(context.config); if (data.database) generation = path.dirname(data.database) } catch {}
+  try { const data = knowledgeData(config); if (data.database) generation = path.dirname(data.database) } catch {}
   const dataRoot = environment.REDTRACE_DATA_DIR ?? '/opt/redtrace/data'
   const nucleiPaths = [generation && path.join(generation, 'nuclei-templates'), path.join(dataRoot, 'nuclei-templates'), 'tools/wordlists/nuclei-templates', 'tools/poc/nuclei-templates', '/opt/redtrace/data/nuclei-templates', path.join(os.homedir(), 'nuclei-templates'), path.join(os.homedir(), '.nuclei-templates')].filter((value): value is string => !!value)
-  for (const config of [path.join(repository, '.redtrace/config/nuclei/.templates-config.json'), path.join(os.homedir(), 'Library/Application Support/nuclei/.templates-config.json'), path.join(environment.XDG_STATE_HOME ?? path.join(os.homedir(), '.local/state'), 'nuclei/templates.json'), path.join(os.homedir(), '.config/nuclei/.templates-config.json')]) {
-    try { const state = JSON.parse(readFileSync(config, 'utf8')); const root = state['nuclei-templates-directory'] ?? state.templatesDirectory; if (typeof root === 'string') nucleiPaths.push(root) } catch {}
+  for (const cfg of [path.join(repository, '.redtrace/config/nuclei/.templates-config.json'), path.join(os.homedir(), 'Library/Application Support/nuclei/.templates-config.json'), path.join(environment.XDG_STATE_HOME ?? path.join(os.homedir(), '.local/state'), 'nuclei/templates.json'), path.join(os.homedir(), '.config/nuclei/.templates-config.json')]) {
+    try { const state = JSON.parse(readFileSync(cfg, 'utf8')); const root = state['nuclei-templates-directory'] ?? state.templatesDirectory; if (typeof root === 'string') nucleiPaths.push(root) } catch {}
   }
   const directory = (name: string, variable: string, paths: string[], child?: string) => localDirectory(repository, name, variable, paths, child, environment)
   const resources = [
@@ -188,6 +189,57 @@ export function knowledgeTools(_evidenceRoot: string, context: TaskContext): Age
   const sources = [...new Set(resources.filter(item => item.path && item.name !== 'seclists' && item.name !== 'exploitdb' && !(generation && item.name === 'nuclei-templates')).map(item => item.path!))]
   const wordlists = resources.filter(item => item.name === 'seclists' && item.path).map(item => item.path!)
   const index = path.join(repository, '.redtrace', 'knowledge.sqlite')
+  return { repository, generation, dataRoot, resources, nucleiRoot, sources, wordlists, index }
+}
+
+export interface OfflineTemplateMatch {
+  id: string
+  name: string
+  templateId?: string
+  cves: string[]
+  protocol?: string
+  severity?: string
+  path: string
+}
+
+/** Offline-only template metadata match for engine-side auto-enrich; never executes nuclei templates. */
+export async function matchOfflineTemplates(config: EngineConfig, query: { query: string; component?: string; version?: string; protocol?: string; limit?: number }): Promise<OfflineTemplateMatch[]> {
+  const layout = resolveKnowledgeLayout(config)
+  if (!layout.sources.length) return []
+  const terms = tokenize([query.component, query.version, query.query].filter(Boolean).join(' '))
+  if (!terms.length) return []
+  const db = await readyIndex(layout.repository, layout.index, layout.sources, layout.wordlists, layout.nucleiRoot)
+  const expression = terms.map(term => `"${term.replaceAll('"', '""')}"`).join(' OR ')
+  const limit = Math.min(20, Math.max(1, query.limit ?? 10))
+  const rows = db.prepare('SELECT id,path,body FROM docs WHERE docs MATCH ? ORDER BY bm25(docs),path LIMIT ?').all(expression, limit * 3) as { id: string; path: string; body: string }[]
+  const matches: OfflineTemplateMatch[] = []
+  const seen = new Set<string>()
+  for (const row of rows) {
+    if (matches.length >= limit) break
+    const metadata = cachedMetadataFor(sourceFile(layout.repository, row.path, layout.nucleiRoot), row.body, layout.nucleiRoot, row.id)
+    if (metadata.kind !== 'nuclei-template' || metadata.parseError) continue
+    // Same conservative field mismatch guard as knowledge_match: reject known mismatches.
+    if (query.component && metadata.component && normalized(metadata.component) !== normalized(query.component)) continue
+    if (query.version && metadata.version && normalized(metadata.version) !== normalized(query.version)) continue
+    if (query.protocol && metadata.protocols.length && !metadata.protocols.some(p => normalized(p) === normalized(query.protocol!))) continue
+    const primaryId = metadata.cves[0] ?? metadata.templateId
+    if (!primaryId || seen.has(primaryId)) continue
+    seen.add(primaryId)
+    matches.push({
+      id: primaryId,
+      name: metadata.name ?? primaryId,
+      templateId: metadata.templateId,
+      cves: metadata.cves,
+      protocol: metadata.protocols[0],
+      severity: metadata.severity,
+      path: row.path,
+    })
+  }
+  return matches
+}
+
+export function knowledgeTools(_evidenceRoot: string, context: TaskContext): AgentTool[] {
+  const { repository, generation, dataRoot, resources, nucleiRoot, sources, wordlists, index } = resolveKnowledgeLayout(context.config, context.run.projectId)
   return [
     { name: 'knowledge_search', label: 'knowledge_search', description: `离线查 CVE/组件/版本情报；vendor/cpe 区分产品。目录 ${dataRoot}；SQLite ${generation ? path.join(generation, 'vuln.sqlite') : '缺失，先导入'}。无需目标/证据；不下载、扫描或自动执行 PoC。offset/limit 分页，knowledge_read 读 CVE/源 ID 原文；匹配不是漏洞证据。`, parameters: Type.Object({ query: Type.Optional(Type.String({ minLength: 2, maxLength: 300 })), component: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })), version: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })), vendor: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })), cpe: Type.Optional(Type.String({ minLength: 1, maxLength: 4096 })), version_scheme: Type.Optional(Type.Union(['intdot', 'openssl', 'semver', 'pypi', 'maven', 'debian', 'rpm'].map(value => Type.Literal(value)))), offset: Type.Optional(Type.Integer({ minimum: 0 })), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 50 })), include_excluded: Type.Optional(Type.Boolean()) }), executionMode: 'sequential', isConcurrencySafe: () => true, execute: async (_id: string, args: VulnerabilityQuery) => {
       const vulnerabilities = await vulnerabilitySearch(_evidenceRoot, context, args)

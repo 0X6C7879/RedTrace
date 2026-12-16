@@ -111,6 +111,7 @@ export class Store {
   private stepNotifications = new Set<string>()
   private notificationScheduled = false
   private pendingAudit: { projectId: string; data: Json }[] = []
+  private pendingFacts: Fact[] = []
   stmt(sql: string): StatementSync {
     let statement = this.statements.get(sql)
     if (!statement) {
@@ -411,7 +412,7 @@ export class Store {
       result = fn()
       if (result instanceof Promise) throw new Error('SQLite transactions must be synchronous')
       this.db.exec('COMMIT')
-    } catch (error) { this.db.exec('ROLLBACK'); this.pending.clear(); this.pendingSteps.clear(); this.pendingAudit = []; this.fingerprintedRuns.clear(); throw error }
+    } catch (error) { this.db.exec('ROLLBACK'); this.pending.clear(); this.pendingSteps.clear(); this.pendingAudit = []; this.pendingFacts.length = 0; this.fingerprintedRuns.clear(); throw error }
     finally { this.depth-- }
     for (const id of this.pending) this.notifications.add(id)
     for (const key of this.pendingSteps) this.stepNotifications.add(key)
@@ -428,6 +429,8 @@ export class Store {
     }
     const audit = this.pendingAudit; this.pendingAudit = []
     for (const entry of audit) queueMicrotask(() => this.changes.emit('audit', entry.projectId, entry.data))
+    const facts = this.pendingFacts.splice(0)
+    for (const fact of facts) queueMicrotask(() => this.changes.emit('fact.added', fact))
     return result!
   }
   private next(scope: string, kind: string, prefix: string) {
@@ -968,7 +971,9 @@ export class Store {
         stepId: step?.id ?? null, ...(options.runId?{producerRunId:options.runId}:{}),creator: options.creator ?? 'execute', evidence, createdAt: now(), ...(options.observation ? { observation: options.observation } : {}) }
       this.saveNode(fact)
       if (step) { step.factIds.push(fact.id); this.saveNode(step) }
-      this.event(id, 'fact.added', fact, fact); return fact
+      this.event(id, 'fact.added', fact, fact)
+      this.pendingFacts.push(fact)
+      return fact
     })
   }
   addFinding(id: string, input: { title: string; description: string; type?: string; factIds: string[]; details?: Json; severity?: Finding['severity']; assetIds?: string[]; creator?: string; runId?: string }): Finding {
