@@ -57,9 +57,24 @@ export interface GoalFrontier {
   terminalFolded: number // terminal atoms not included in `atoms` (folded away)
 }
 
+export interface HandleFrontier {
+  handle: string
+  counts: Record<AtomState, number>
+  total: number
+  terminal: number
+  convergence: number // terminal / total, 0..1
+  claims: number
+  goalIds: string[]
+  atoms: Atom[] // non-terminal first, then folded terminal, capped at TOP_K
+  terminalFolded: number
+}
+
 export interface FrontierView {
   mode: Graph['project']['mode']
   goals: GoalFrontier[]
+  byHandle: HandleFrontier[] // lowest convergence first, capped at TOP_K
+  totalHandles: number
+  handlesFolded: number
   counts: Record<AtomState, number>
   total: number
   terminal: number
@@ -74,7 +89,8 @@ export interface FrontierView {
 }
 
 const UNK = '—'
-const TOP_K = 200 // per-goal payload cap; non-terminal atoms are always kept, terminal are folded past this
+export const FRONTIER_TOP_K = 200
+const TOP_K = FRONTIER_TOP_K // per-goal / per-handle payload cap; non-terminal atoms first, terminal folded past this
 const ACTIVE_STEP_STATUSES = ['pending', 'running', 'paused', 'blocked']
 
 // outcome → atom state. `confirmed` is a worker CLAIM, not a verdict, so it lands in the frontier as testing.
@@ -186,6 +202,34 @@ export function projectFrontier(graph: Graph): FrontierView {
   // most-open goals first: least converged, then more atoms
   goals.sort((a, b) => a.convergence - b.convergence || b.total - a.total || a.goalId.localeCompare(b.goalId))
 
+  const byHandleMap = new Map<string, Atom[]>()
+  for (const atom of atoms.values()) { const list = byHandleMap.get(atom.handle) ?? []; list.push(atom); byHandleMap.set(atom.handle, list) }
+  const allHandles: HandleFrontier[] = []
+  for (const [handle, list] of byHandleMap) {
+    const counts = emptyCounts()
+    for (const a of list) counts[a.state]++
+    const terminal = list.filter(isTerminal).length
+    list.sort(order)
+    const nonTerminal = list.filter(a => !isTerminal(a))
+    const terminalAtoms = list.filter(isTerminal)
+    const keepTerminal = Math.max(0, TOP_K - nonTerminal.length)
+    const kept = [...nonTerminal, ...terminalAtoms.slice(0, keepTerminal)].slice(0, TOP_K)
+    const keptTerminal = kept.filter(isTerminal).length
+    allHandles.push({
+      handle, counts, total: list.length, terminal,
+      convergence: list.length ? terminal / list.length : 0,
+      claims: list.filter(a => a.claim).length,
+      goalIds: [...new Set(list.map(a => a.goalId))].sort(),
+      atoms: kept,
+      terminalFolded: terminalAtoms.length - keptTerminal,
+    })
+  }
+  // least-converged handles first, then more atoms, then deterministic handle order
+  allHandles.sort((a, b) => a.convergence - b.convergence || b.total - a.total || a.handle.localeCompare(b.handle))
+  const byHandle = allHandles.slice(0, TOP_K)
+  const totalHandles = allHandles.length
+  const handlesFolded = totalHandles - byHandle.length
+
   const all = [...atoms.values()]
   const terminal = all.filter(isTerminal).length
   const total = all.length
@@ -194,6 +238,9 @@ export function projectFrontier(graph: Graph): FrontierView {
   return {
     mode: graph.project.mode,
     goals,
+    byHandle,
+    totalHandles,
+    handlesFolded,
     counts: totalCounts,
     total, terminal,
     convergence: total ? terminal / total : 0,
