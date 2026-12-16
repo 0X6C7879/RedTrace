@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { projectFrontier, atomKey } from '../src/coverage.ts'
+import { projectFrontier, atomKey, FRONTIER_TOP_K } from '../src/coverage.ts'
 import type { Fact, Graph, Observation, Project, Step } from '../src/types.ts'
 
 const project = (mode: Project['mode']): Project => ({
@@ -151,4 +151,61 @@ test('candidate-only asset seeds enter frontier as discovered atoms with empty a
   assert.equal(epAtom.state, 'discovered')
   assert.equal(epAtom.action, '')
   assert.equal(atomOf(view, 'cred:admin@10.0.0.5', '').state, 'discovered')
+})
+
+test('byHandle aggregates atoms across goals, computes convergence per handle, and keeps byGoal intact', () => {
+  const goals: Graph['goals'] = [
+    { id: 'root', projectId: 'p', kind: 'goal', description: 'root', parentId: null, status: 'open', evidenceIds: [], creator: 'x', createdAt: '2026-01-01' },
+    { id: 'g1', projectId: 'p', kind: 'goal', description: 'sqli', parentId: 'root', status: 'open', evidenceIds: [], creator: 'x', createdAt: '2026-01-01' },
+    { id: 'g2', projectId: 'p', kind: 'goal', description: 'xss', parentId: 'root', status: 'open', evidenceIds: [], creator: 'x', createdAt: '2026-01-01' },
+  ]
+  const view = projectFrontier(graph('standard', [
+    fact('f1', { subject: 'service:10.0.0.5:443/tcp', condition: { identity: 'anon', method: 'POST', payloadClass: 'SQLi' }, outcome: 'denied-for-identity' }, { stepId: 's1' }),
+    fact('f2', { subject: 'service:10.0.0.5:443/tcp', condition: { identity: 'anon', method: 'GET', payloadClass: 'XSS' }, outcome: 'inconclusive', candidate: true }, { stepId: 's2' }),
+    fact('f3', { subject: 'host:10.0.0.6', outcome: 'inconclusive', candidate: true }, { stepId: 's2' }),
+    fact('f4', { subject: 'host:10.0.0.7', condition: { identity: 'anon', payloadClass: 'SSH' }, outcome: 'not-applicable' }, { stepId: 's1' }),
+  ], [step('s1', 'done', 'g1'), step('s2', 'running', 'g2')], false, goals))
+
+  // byGoal stays intact
+  assert.equal(view.goals.length, 2)
+  // byHandle merges across goals and sorts lowest convergence first
+  assert.equal(view.totalHandles, 3)
+  assert.equal(view.handlesFolded, 0)
+  assert.deepEqual(view.byHandle.map(h => h.handle), ['host:10.0.0.6', 'service:10.0.0.5:443/tcp', 'host:10.0.0.7'])
+  const svc = view.byHandle[1]
+  assert.equal(svc.total, 2)
+  assert.equal(svc.terminal, 1)
+  assert.equal(svc.convergence, 0.5)
+  assert.equal(svc.counts.negative, 1)
+  assert.equal(svc.counts.discovered, 1)
+  assert.deepEqual(svc.goalIds, ['g1', 'g2'])
+})
+
+test('byHandle stays bounded at FRONTIER_TOP_K with lowest-convergence handles prioritized and terminal atoms folded', () => {
+  const facts: Fact[] = []
+  // 250 fully converged handles + 5 uncovered handles
+  for (let i = 0; i < 250; i++) {
+    facts.push(fact(`done-${i}`, { subject: `host:10.0.1.${i}`, condition: { identity: 'anon', payloadClass: 'scan' }, outcome: 'not-applicable' }))
+  }
+  for (let i = 0; i < 5; i++) {
+    facts.push(fact(`open-${i}`, { subject: `host:10.0.2.${i}`, outcome: 'inconclusive', candidate: true }))
+  }
+  // plus one handle with 230 terminal atoms and 2 discovered atoms
+  for (let i = 0; i < 230; i++) {
+    facts.push(fact(`many-term-${i}`, { subject: 'service:10.0.9.9:80/tcp', condition: { identity: 'anon', method: 'GET', payloadClass: `p${i}` }, outcome: 'not-applicable' }))
+  }
+  facts.push(fact('many-open-1', { subject: 'service:10.0.9.9:80/tcp', outcome: 'inconclusive', candidate: true }))
+  facts.push(fact('many-open-2', { subject: 'service:10.0.9.9:80/tcp', condition: { identity: 'anon', payloadClass: 'rce' }, outcome: 'inconclusive', candidate: true }))
+
+  const view = projectFrontier(graph('standard', facts))
+  assert.equal(view.totalHandles, 256)
+  assert.equal(view.byHandle.length, FRONTIER_TOP_K)
+  assert.equal(view.handlesFolded, 256 - FRONTIER_TOP_K)
+  // The 5 uncovered handles (convergence 0) must come first, then the partially covered service
+  assert.deepEqual(view.byHandle.slice(0, 5).map(h => h.handle), ['host:10.0.2.0', 'host:10.0.2.1', 'host:10.0.2.2', 'host:10.0.2.3', 'host:10.0.2.4'])
+  const dense = view.byHandle[5]
+  assert.equal(dense.handle, 'service:10.0.9.9:80/tcp')
+  assert.equal(dense.atoms.length, FRONTIER_TOP_K)
+  assert.equal(dense.terminalFolded, 230 - (FRONTIER_TOP_K - 2))
+  assert.equal(dense.atoms.filter(a => a.state === 'discovered').length, 2)
 })
