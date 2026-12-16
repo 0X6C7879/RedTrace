@@ -19,6 +19,7 @@ import { knowledgeTools } from './knowledge.ts'
 import { validateToolArguments } from './tool-validation.ts'
 import { HttpError } from './types.ts'
 import { nodeContent } from './graph-content.ts'
+import { FRONTIER_TOP_K, readFrontierRollup } from './coverage.ts'
 import { reporterTools } from './reporter.ts'
 
 const json = (value: unknown): Json => JSON.parse(JSON.stringify(value))
@@ -59,6 +60,9 @@ export function graphTools(context: TaskContext, finish: (error?: string) => voi
   const reporting = isReportStep(step)
   const roleTools = !reporting && step?.role ? legionTools(store, run.id, run.projectId, maxSteps(), finish, config, undefined, () => ({...config,maxSteps:maxSteps()})) : []
   const tools: AgentTool[] = [readGraph, ...roleTools]
+  if (isGraphPlannerRole(step?.role)) {
+    tools.push(tool('read_frontier', "仅规划角色可读的攻击面定长视图：默认按 handle 聚合返回全局计数与最低 convergence 的 top-K handle 摘要（不含全量原子）；指定 handle 可按需分页拉取该 handle 的原子明细。", Type.Object({ handle: Type.Optional(Type.String({ minLength: 1 })), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: FRONTIER_TOP_K })), offset: Type.Optional(Type.Integer({ minimum: 0 })) }, { additionalProperties: false }), args => ({ ...readFrontierRollup(store.graph(run.projectId), args), ...capacity() }), false, () => true))
+  }
   tools.push(tool('project_evidence_read', "分页读本 Project hash 校验的证据，不依赖 producer Run/Session；encoding=base64 时按其解码。", Type.Object({ artifact_id: Type.String({ pattern: '^artifact-[a-f0-9]{64}$' }), offset: Type.Optional(Type.Integer({ minimum: 0 })), length: Type.Optional(Type.Integer({ minimum: 1, maximum: 7600 })) }), (args, callSignal) => new ProjectEvidence(store, config.workspaceRoot).readPage(run.projectId, args.artifact_id, args.offset, args.length, callSignal ? AbortSignal.any([signal, callSignal]) : signal), false, () => true))
   tools.push(tool('read_graph_delta', "分页读变化元数据/当前 title；历史 Fact 仍可按 ID 读，沿 cursor 至 hasMore=false。读取不确认处理。", Type.Object({ after: Type.Optional(Type.Integer({ minimum: 0 })), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })) }), args => ({ ...store.graphDelta(run.projectId, args.after ?? store.run(run.id).deliveredGraphCursor ?? 0, args.limit ?? 100, run.id), ...capacity() }), false, () => true))
   tools.push({ name: 'evidence_read', label: 'evidence_read', description: "按 byte offset、1-based line 或 query 读大型结果，每页≤7.6 KiB；仅本 Project，其他 producer 指定 run_id，按需续读。", parameters: Type.Object({ run_id: Type.Optional(Type.String({ minLength: 1, maxLength: 96 })), id: Type.String({ pattern: '^ev-[a-f0-9]{64}$' }), offset: Type.Optional(Type.Integer({ minimum: 0 })), line: Type.Optional(Type.Integer({ minimum: 1 })), query: Type.Optional(Type.String({ minLength: 1, maxLength: 300 })), length: Type.Optional(Type.Integer({ minimum: 1, maximum: 7600 })) }), executionMode: 'sequential', isConcurrencySafe: () => true, execute: async (_toolId: string, args: { run_id?: string; id: string; offset?: number; line?: number; query?: string; length?: number }, callSignal?: AbortSignal) => {
@@ -135,7 +139,7 @@ export function graphTools(context: TaskContext, finish: (error?: string) => voi
   }
   if (!reporting && !isGraphPlannerRole(step?.role)) tools.push(...knowledgeTools(evidenceRoot, context))
   const roleToolNames = new Set(roleTools.map(t => t.name))
-  const plannerTools = new Set(['read_graph','read_graph_delta','evidence_read','project_evidence_read', ...roleToolNames])
+  const plannerTools = new Set(['read_graph','read_graph_delta','read_frontier','evidence_read','project_evidence_read', ...roleToolNames])
   const standard = store.project(run.projectId).mode === 'standard'
   return tools.filter(t => !isGraphPlannerRole(step?.role) || plannerTools.has(t.name)).map(t => ({ ...t, description:standard?t.description.replaceAll('Commander','Main').replaceAll('Soldier','Worker').replaceAll('Sapper','FGS'):t.description, execute: async (...args) => {
     if (!roleToolNames.has(t.name)) validateToolArguments(t.name, t.parameters, args[1])
@@ -254,7 +258,7 @@ export function plannerContext(store: Store, run: Run, maxSteps: number | null, 
   const progress=store.project(run.projectId).mode==='standard'?undefined:benchmarkPlatformView(store,run.projectId)[graph.taskKey!]
   return {...(progress?{platformProgress:`${progress.correct_flag_count??'?'}/${progress.flag_count??'?'} (platform, not local submissions)`}:{}),projectId:run.projectId,graphId:graph.id,step:undefined,dependencies:undefined,hints:undefined,taskPlanner:undefined,...(!incremental ? {scope:{id:graph.originId,description:scoped.node<Fact>(run.projectId,graph.originId,'fact').description},goal:{id:goal.id,description:goal.description,status:goal.status,version:goal.version}} : {}),planningCapacity:scoped.planningCapacity(run.projectId,maxSteps),...(!incremental ? taskPlanningContext(scoped,planner) : {planningTodos:new CommanderTodos(scoped,run.projectId).list(graph.id).filter(t=>t.status!=='completed')}),plannerRound:{state:planner.handoff??'',
     triggers:{...changes,events:changes.events.map(e=>({id:e.id,type:e.type,nodeId:e.nodeId,payload:e.payload,...(e.message?{message:e.message}:{}),...(!e.graphId?{projectEvent:true}:{})}))},
-    ...(incremental ? {frontier:{goals:scoped.nodes<Goal>(run.projectId,['goal'],{statuses:['open'],limit:20}).map(compact),changedNodes:[...new Set(changes.events.map(e=>e.nodeId).filter((id):id is string=>!!id))].slice(0,40).map(id=>scoped.readNode(run.projectId,id))}} : {overview:{goals:page('goal',20),steps:page('step',40),facts:page('fact',24),findings:page('finding',24),hints:page('hint',12)}}),
+    ...(incremental ? {frontier:{goals:scoped.nodes<Goal>(run.projectId,['goal'],{statuses:['open'],limit:20}).map(compact),changedNodes:[...new Set(changes.events.map(e=>e.nodeId).filter((id):id is string=>!!id))].slice(0,40).map(id=>scoped.readNode(run.projectId,id)).filter(node=>!(node.kind==='fact'&&(node as {observation?:{candidate?:boolean}}).observation?.candidate===true))}} : {overview:{goals:page('goal',20),steps:page('step',40),facts:page('fact',24),findings:page('finding',24),hints:page('hint',12)}}),
     activeSteps:active.map(r=>({stepId:r.stepId,runId:r.id,status:r.status})),
     queue:{ids:queued.map(s=>s.id),total:queueTotal,nextOffset:queueTotal>40?40:null},
     workers:runs.map(r=>({id:r.id,stepId:r.stepId,status:r.status,error:r.error,failureCode:r.failureCode})),totalRuns:scoped.runCount(run.projectId,'execute')}}

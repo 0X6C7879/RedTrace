@@ -26,9 +26,14 @@ export function graphContent(graph: Graph, fold = true) {
 }
 
 // Project-local IN sets are materialized once, not scanned once per Fact. IDs are Project-unique.
-export const CONTEXT_FACT_SQL = `(kind!='fact' OR id NOT IN (
-  SELECT ref.value FROM nodes finding, json_each(finding.data,'$.factIds') ref
-  WHERE finding.project_id=? AND finding.kind='finding'
+// Candidate-only seed Facts (discovered attack-surface atoms) stay out of full-graph context reads and
+// SubGoal slices unless referenced by an active Step; planners inspect them via read_frontier.
+export const CONTEXT_FACT_SQL = `(kind!='fact' OR (
+  COALESCE(json_extract(data,'$.observation.candidate'),0)=0
+  AND id NOT IN (
+    SELECT ref.value FROM nodes finding, json_each(finding.data,'$.factIds') ref
+    WHERE finding.project_id=? AND finding.kind='finding'
+  )
 ) OR id IN (
   SELECT ref.value FROM nodes step, json_each(step.data,'$.sourceIds') ref
   WHERE step.project_id=? AND step.kind='step'

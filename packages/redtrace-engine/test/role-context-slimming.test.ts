@@ -83,3 +83,63 @@ test('read_graph leaves a graph planner unscoped: whole-graph Fact index across 
  assert(whole.includes('evidence under A')&&whole.includes('evidence under B'),'planner sees facts from every SubGoal')
  }finally{store.close()}
 })
+
+test('read_frontier is planner-only and returns bounded byHandle rollup; candidate seeds never leak into read_graph or soldier slices',async()=>{
+ const store=new Store(':memory:'),worker={name:'fixture',backend:'mock' as const,provider:'mock',model:'mock',enabled:true,maxRunning:4,priority:0},config={workspaceRoot:'/tmp/frontier-read-test',maxSteps:4} as EngineConfig
+ try{
+ const p=store.createProject({mode:'benchmark',title:'fixture',origin:'scope',goal:'root goal',bootstrap:false}).project
+ const g=store.createGraph(p.id,{taskKey:'task',title:'task',origin:'task scope',goal:'task goal'}),s=store.forGraph(p.id,g.id)
+ store.addPlanner(p.id,g.id,{description:'general',sourceIds:[g.originId]})
+ const goalA=s.addGoal(p.id,'subgoal A',g.goalId)
+ const specialist={name:'specialist',responsibilities:'proof',capabilities:['shell'],scope:'local' as const}
+ const stepA=s.addStep(p.id,{role:'soldier',taskKey:'task',description:'work on A',sourceIds:[g.originId],goalId:goalA.id,specialist})
+ s.addFact(p.id,'real finding evidence',{stepId:stepA.id,evidence:[{description:'A src'}]})
+
+ // Measure planner and soldier read_graph before seeding 300 candidate atoms
+ const planRun=s.claim(p.id,'plan',worker),planTools=graphTools({store:s,run:planRun,worker,config,signal:new AbortController().signal},()=>{})
+ const solRun=store.claim(p.id,'execute',worker,stepA.id),solTools=graphTools({store:s,run:solRun,worker,config,signal:new AbortController().signal},()=>{})
+ assert(planTools.some(t=>t.name==='read_frontier'),'planner gets read_frontier')
+ assert(!solTools.some(t=>t.name==='read_frontier'),'soldier must not get read_frontier')
+ const planBefore=(await planTools.find(t=>t.name==='read_graph')!.execute('before',{}) as any).content[0].text
+ const solBefore=(await solTools.find(t=>t.name==='read_graph')!.execute('before',{}) as any).content[0].text
+
+ // Seed 300 candidate-only asset atoms + 1 tested non-candidate observation on host:10.0.0.1
+ let sampleSeedId=''
+ for(let i=0;i<300;i++){
+  const f=s.addFact(p.id,`discovered host 10.0.${Math.floor(i/256)}.${i%256}`,{evidence:[{description:'seed'}],observation:{subject:`host:10.0.${Math.floor(i/256)}.${i%256}`,outcome:'inconclusive',candidate:true}})
+  if(i===1)sampleSeedId=f.id
+ }
+ s.addFact(p.id,'tested host 10.0.0.1',{stepId:stepA.id,evidence:[{description:'probe'}],observation:{subject:'host:10.0.0.1',condition:{identity:'anon',method:'GET',payloadClass:'http-title'},outcome:'not-applicable'}})
+
+ // Planner and soldier read_graph must not grow linearly with the 300 candidate seeds
+ const planAfterRes=await planTools.find(t=>t.name==='read_graph')!.execute('after',{}) as any
+ const planAfter=JSON.parse(planAfterRes.content[0].text)
+ const solAfterRes=await solTools.find(t=>t.name==='read_graph')!.execute('after',{}) as any
+ const solAfter=JSON.parse(solAfterRes.content[0].text)
+ // Only +1 non-candidate tested fact added; none of the 300 candidate seeds leaked
+ assert.equal(planAfter.facts.length,JSON.parse(planBefore).facts.length+1)
+ assert.equal(solAfter.facts.length,JSON.parse(solBefore).facts.length+1)
+ assert(!planAfter.facts.some((f:any)=>f.observation?.candidate===true))
+ assert(!solAfter.facts.some((f:any)=>f.observation?.candidate===true))
+ // Individual seed fact remains readable on demand by ID
+ const byId=(await planTools.find(t=>t.name==='read_graph')!.execute('byId',{id:sampleSeedId}) as any).details
+ assert.equal(byId.id,sampleSeedId)
+
+ // read_frontier returns compact bounded rollup by default
+ const readFrontier=planTools.find(t=>t.name==='read_frontier')!
+ const rollup=(await readFrontier.execute('rollup',{}) as any).details
+ assert.equal(rollup.totalHandles,300)
+ assert.equal(rollup.handles.length,20)
+ assert.equal(rollup.handlesFolded,280)
+ assert.equal(rollup.counts.discovered,300)
+ assert.equal(rollup.counts['not-applicable'],1)
+ assert(!('atoms' in rollup.handles[0]),'rollup entries stay compact without atom dumps')
+ // On-demand pull for a specific handle returns its atoms and convergence
+ const detail=(await readFrontier.execute('detail',{handle:'host:10.0.0.1'}) as any).details
+ assert.equal(detail.found,true)
+ assert.equal(detail.total,2)
+ assert.equal(detail.terminal,1)
+ assert.equal(detail.convergence,0.5)
+ assert.equal(detail.atoms.length,2)
+ }finally{store.close()}
+})
