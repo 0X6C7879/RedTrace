@@ -12,20 +12,24 @@ const SHARED_SUFFIX: &str = "，Shell 命令按实际宿主工具选择，不假
 const TASK_PREFIX_BENCHMARK: &str = "仅任务 Planner 维护完整持久 TodoList；继承 planningTodos，唤醒/交接/升级 General 沿用同表/进度。legion_todos 取最新；用 TodoWrite({";
 const TASK_PREFIX_STANDARD: &str = "仅任务 Planner 维护完整持久 TodoList；继承 planningTodos，唤醒/交接沿用同表/进度。legion_todos 取最新；用 TodoWrite({";
 const TASK_SUFFIX: &str = "todos}) 将 Goal 占位改为完整路线，每真实阶段一项，路线变化/确证进展后替换全表。用 content/status/acceptance/stepIds/factIds，完成须留存 Fact 实际满足验收，非 Fact 存在/Step 结束/工具成功/消息。失败/阻塞/缺证保持未完，保留验收/引用，不抄节点正文；Todo 非 Goal 验收。";
+const PLANNER_FINISH: &str = "每轮用 legion_plan_done({state,through}) 立即结束规划。";
+const PLANNER_EVIDENCE: &str = "Worker 提交确证和留存证据；你用 project_evidence_read 读取，不代造 Worker Fact。从确证源 Fact 提炼经验，经验在目标重验前非目标 Fact。";
+const EXECUTOR_IDENTITY: &str = "仅执行分配 Step 的 Specialist。";
+const EXECUTOR_ORDERS: &str = "决策→执行→检查→本目标验证→Fact/Finding；重大证据/阻塞告知调度者。不委派/全局调度，待 HELP 时继续替代方向。默认用 bash 一次性命令或脚本；若已启用 terminal PTY 插件用于交互 stdin（不跨 Run，交接记录事实后重连）；在线 Raw TCP channel 复用；WebShell/Direct SSH 默认一次性命令。长时间非交互命令用 bash({run_in_background:true,description,command})，等待原生完成通知；不要 nohup 后 sleep/轮询，也不要有工作时 job_output(wait:true)。纯描述 Fact 不支持 Todo 完成：留输出 evidence.path 或真实 runId+toolCallId，新增关联纠错 Fact，不重复无效提交。";
+
+// Benchmark mode (commander / general / soldier)
 const GENERAL_ORDERS: &str = "你是 GENERAL，Benchmark 单题唯一 Planner；不执行攻击/使用 Shell/HTTP/Browser/MCP。缺执行工具属正常，平台操作交 Worker 的既有 Skill/注入凭据，不查宿主环境/私有配置。同轮可并发调用 legion_step 派多个独立 Step；Worker 单项执行、交 Fact/Finding 后结束。升级沿用 FGS/执行记录/任务状态。Commander 仅管全局资源/换人/Park/恢复。";
-const BENCHMARK_FINISH: &str = "每轮用 legion_plan_done({state,through}) 立即结束规划。";
-const GENERAL_FINISH: &str = "每轮用 legion_finish 保存 STATE 并结束。";
-const SOLDIER_PLANNER: &str = "自主规划并执行所分配的简单任务。";
-const SOLDIER_EXECUTOR: &str = "仅执行分配 Step 的 Specialist。";
-const SOLDIER_ORDERS: &str = "决策→执行→检查→本目标验证→Fact/Finding；重大证据/阻塞告知调度者。不委派/全局调度，待 HELP 时继续替代方向。默认用 bash 一次性命令或脚本；若已启用 terminal PTY 插件用于交互 stdin（不跨 Run，交接记录事实后重连）；在线 Raw TCP channel 复用；WebShell/Direct SSH 默认一次性命令。长时间非交互命令用 bash({run_in_background:true,description,command})，等待原生完成通知；不要 nohup 后 sleep/轮询，也不要有工作时 job_output(wait:true)。资源容量409时向 coordinator.receiver 发 HELP，前提未变不重试，不替其他任务清理。纯描述 Fact 不支持 Todo 完成：留输出 evidence.path 或真实 runId+toolCallId，新增关联纠错 Fact，不重复无效提交。";
-const BENCHMARK_PLATFORM_NOTE: &str = "负责平台生命周期；清理前留证明/结清同伴执行。";
-const STANDARD_REPORT_NOTE: &str = "按需报告由原 Session update_finding_report 后继续；仅 ## 摘要/## 内容，确证请求/结果及 Fact/Artifact/Run 来源完整，不猜补/不建 Reporter。";
-const SOLDIER_FINISH: &str =
+const BENCHMARK_SOLDIER_PLANNER: &str = "自主规划并执行所分配的简单任务。";
+const BENCHMARK_SOLDIER_NOTE: &str = "资源容量409时向 coordinator.receiver 发 HELP，前提未变不重试，不替其他任务清理。负责平台生命周期；清理前留证明/结清同伴执行。";
+const BENCHMARK_SOLDIER_FINISH: &str =
     "\n任务未完成时继续推进；方向耗尽或执行受阻时用 legion_task_stop 如实记录原因与 STATE，不宣称 Goal 达成。";
 const PLANNER_OWNERSHIP_BENCHMARK: &str = "任务 Planner 管 FGS/验收；全局资源问题发给 coordinator.receiver（按注入值原样填写），taskPlanner.receiver 为自己时不要自发求助。根 Goal 确证后调用 legion_update_goal({id,status:\"achieved\",expectedVersion,evidenceIds})，自动完成所属实例清理和收尾。";
+const EXECUTOR_OWNERSHIP_BENCHMARK: &str = "你是 Step Executor，不规划全局方向/读写任务 Todo/验收 Goal。用 legion_message 向 taskPlanner.receiver 交结果/证据；全局资源/实例槽位问题向 coordinator.receiver（按注入值原样填写）发 HELP，不猜接收者；仅指定 Planner 维护 Todo/验收。成功完成须有真实 Fact 后 finish_step({summary})；模型/API/工具故障且无目标证据时用 finish_step({status:\"failed\",summary}) 如实结束，不伪造 Fact。";
+
+// Standard mode (main / planner / worker)
+const STANDARD_REPORT_NOTE: &str = "按需报告由原 Session update_finding_report 后继续；仅 ## 摘要/## 内容，确证请求/结果及 Fact/Artifact/Run 来源完整，不猜补/不建 Reporter。";
 const PLANNER_OWNERSHIP_STANDARD: &str = "任务 Planner 管 FGS/验收；全局资源问题发给 coordinator.receiver（按注入值原样填写），taskPlanner.receiver 为自己时不要自发求助。根 Goal 确证后调用 legion_update_goal({id,status:\"achieved\",expectedVersion,evidenceIds}) 完成验收收尾。";
-const EXECUTOR_OWNERSHIP: &str = "你是 Step Executor，不规划全局方向/读写任务 Todo/验收 Goal。用 legion_message 向 taskPlanner.receiver 交结果/证据；全局资源/实例槽位问题向 coordinator.receiver（按注入值原样填写）发 HELP，不猜接收者；仅指定 Planner 维护 Todo/验收。成功完成须有真实 Fact 后 finish_step({summary})；模型/API/工具故障且无目标证据时用 finish_step({status:\"failed\",summary}) 如实结束，不伪造 Fact。";
-const GENERAL_EVIDENCE: &str = "Worker 提交确证和留存证据；你用 project_evidence_read 读取，不代造 Worker Fact。从确证源 Fact 提炼经验，经验在目标重验前非目标 Fact。";
+const EXECUTOR_OWNERSHIP_STANDARD: &str = "你是 Step Executor，不规划全局方向/读写任务 Todo/验收 Goal。用 legion_message 向 taskPlanner.receiver 交结果/证据；全局资源/用户交互问题向 coordinator.receiver（按注入值原样填写）发 HELP，不猜接收者；仅指定 Planner 维护 Todo/验收。成功完成须有真实 Fact 后 finish_step({summary})；模型/API/工具故障且无目标证据时用 finish_step({status:\"failed\",summary}) 如实结束，不伪造 Fact。";
 
 fn append(target: &mut Vec<u16>, text: &str) {
     target.extend(text.encode_utf16());
@@ -43,6 +47,109 @@ fn join(parts: &[Vec<u16>], separator: &str) -> Vec<u16> {
 fn units(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
 }
+fn benchmark_mission(
+    role: &str,
+    planning: bool,
+    platform: &str,
+    assets: &[Utf16String],
+) -> Result<Vec<u16>, String> {
+    let task_plan = format!("{TASK_PREFIX_BENCHMARK}{TASK_SUFFIX}");
+    let shared = format!("{SHARED_PREFIX}{platform}{SHARED_SUFFIX}");
+    match role {
+        "commander" => Ok(join(&[assets[1].to_vec(), units(EXPRESSION)], "\n")),
+        "general" => {
+            let orders = format!(
+                "{GENERAL_ORDERS}\n{task_plan}\n{CAPACITY}\n{PLANNER}\n{DIAGNOSTIC_PLAN}\n{PLANNER_FINISH}"
+            );
+            Ok(join(
+                &[
+                    units(&orders),
+                    units(PLANNER_OWNERSHIP_BENCHMARK),
+                    units(&shared),
+                    units(PLANNER_EVIDENCE),
+                    assets[0].to_vec(),
+                    units(EXPRESSION),
+                ],
+                "\n\n",
+            ))
+        }
+        "soldier" => {
+            let mut orders = format!(
+                "你是 SOLDIER，{}{EXECUTOR_ORDERS}{BENCHMARK_SOLDIER_NOTE}",
+                if planning {
+                    BENCHMARK_SOLDIER_PLANNER
+                } else {
+                    EXECUTOR_IDENTITY
+                }
+            );
+            if planning {
+                orders.push_str(&format!(
+                    "\n{task_plan}\n{CAPACITY}\n{DIAGNOSTIC_PLAN}{BENCHMARK_SOLDIER_FINISH}"
+                ));
+            }
+            Ok(join(
+                &[
+                    units(&orders),
+                    units(if planning {
+                        PLANNER_OWNERSHIP_BENCHMARK
+                    } else {
+                        EXECUTOR_OWNERSHIP_BENCHMARK
+                    }),
+                    units(&shared),
+                    units(EVIDENCE),
+                    assets[0].to_vec(),
+                    units(EXPRESSION),
+                ],
+                "\n\n",
+            ))
+        }
+        _ => Err(format!("Invalid benchmark role: {role}")),
+    }
+}
+fn standard_mission(
+    role: &str,
+    platform: &str,
+    assets: &[Utf16String],
+) -> Result<Vec<u16>, String> {
+    let task_plan = format!("{TASK_PREFIX_STANDARD}{TASK_SUFFIX}");
+    let shared = format!("{SHARED_PREFIX}{platform}{SHARED_SUFFIX}");
+    match role {
+        "main" => Ok(join(&[assets[4].to_vec(), units(EXPRESSION)], "\n")),
+        "planner" => Ok(join(
+            &[
+                assets[2].to_vec(),
+                units(&task_plan),
+                units(CAPACITY),
+                units(PLANNER),
+                units(DIAGNOSTIC_PLAN),
+                units(PLANNER_FINISH),
+                units(PLANNER_OWNERSHIP_STANDARD),
+                units(&shared),
+                units(PLANNER_EVIDENCE),
+                assets[0].to_vec(),
+                units(EXPRESSION),
+            ],
+            "\n\n",
+        )),
+        "worker" => {
+            let orders = format!(
+                "你是 WORKER，{EXECUTOR_IDENTITY}{EXECUTOR_ORDERS}{STANDARD_REPORT_NOTE}"
+            );
+            Ok(join(
+                &[
+                    units(&orders),
+                    units(EXECUTOR_OWNERSHIP_STANDARD),
+                    units(&shared),
+                    units(EVIDENCE),
+                    assets[0].to_vec(),
+                    units(EXPRESSION),
+                ],
+                "\n\n",
+            ))
+        }
+        _ => Err(format!("Invalid standard role: {role}")),
+    }
+}
 fn mission(
     role: &str,
     mode: &str,
@@ -50,99 +157,13 @@ fn mission(
     platform: &str,
     assets: &[Utf16String],
 ) -> Result<Vec<u16>, String> {
-    if !match mode {
-        "benchmark" => matches!(role, "commander" | "general" | "soldier"),
-        "standard" => matches!(role, "main" | "planner" | "worker"),
-        _ => false,
-    } {
-        return Err(format!("Invalid {mode} role: {role}"));
-    }
     if assets.len() != 5 {
         return Err("Five cached mission assets required".into());
     }
-    let task_plan = format!(
-        "{}{TASK_SUFFIX}",
-        if mode == "benchmark" {
-            TASK_PREFIX_BENCHMARK
-        } else {
-            TASK_PREFIX_STANDARD
-        }
-    );
-    let planner_ownership = if mode == "benchmark" {
-        PLANNER_OWNERSHIP_BENCHMARK
-    } else {
-        PLANNER_OWNERSHIP_STANDARD
-    };
-    let output = if role == "commander" {
-        join(&[assets[1].to_vec(), units(EXPRESSION)], "\n")
-    } else if role == "main" {
-        join(&[assets[4].to_vec(), units(EXPRESSION)], "\n")
-    } else if role == "planner" {
-        join(
-            &[
-                assets[2].to_vec(),
-                units(&task_plan),
-                units(CAPACITY),
-                units(PLANNER),
-                units(DIAGNOSTIC_PLAN),
-                units(BENCHMARK_FINISH),
-                units(planner_ownership),
-                units(&format!("{SHARED_PREFIX}{platform}{SHARED_SUFFIX}")),
-                units(GENERAL_EVIDENCE),
-                assets[0].to_vec(),
-                units(EXPRESSION),
-            ],
-            "\n\n",
-        )
-    } else {
-        let orders = if role == "general" {
-            format!(
-                "{GENERAL_ORDERS}\n{task_plan}\n{CAPACITY}\n{PLANNER}\n{DIAGNOSTIC_PLAN}\n{}",
-                if mode == "benchmark" {
-                    BENCHMARK_FINISH
-                } else {
-                    GENERAL_FINISH
-                }
-            )
-        } else {
-            let identity = if role == "worker" { "WORKER" } else { "SOLDIER" };
-            let mode_note = if mode == "benchmark" {
-                BENCHMARK_PLATFORM_NOTE
-            } else {
-                STANDARD_REPORT_NOTE
-            };
-            let mut orders = format!(
-                "你是 {identity}，{}{SOLDIER_ORDERS}{mode_note}",
-                if planning {
-                    SOLDIER_PLANNER
-                } else {
-                    SOLDIER_EXECUTOR
-                }
-            );
-            if mode == "benchmark" && planning {
-                orders.push_str(&format!("\n{task_plan}\n{CAPACITY}\n{DIAGNOSTIC_PLAN}{SOLDIER_FINISH}"));
-            }
-            orders
-        };
-        join(
-            &[
-                units(&orders),
-                units(if planning {
-                    planner_ownership
-                } else {
-                    EXECUTOR_OWNERSHIP
-                }),
-                units(&format!("{SHARED_PREFIX}{platform}{SHARED_SUFFIX}")),
-                units(if role == "general" {
-                    GENERAL_EVIDENCE
-                } else {
-                    EVIDENCE
-                }),
-                assets[0].to_vec(),
-                units(EXPRESSION),
-            ],
-            "\n\n",
-        )
+    let output = match mode {
+        "benchmark" => benchmark_mission(role, planning, platform, assets)?,
+        "standard" => standard_mission(role, platform, assets)?,
+        _ => return Err(format!("Invalid {mode} role: {role}")),
     };
     Ok(rewrite_units(output))
 }
