@@ -20,6 +20,7 @@ import { validateToolArguments } from './tool-validation.ts'
 import { HttpError } from './types.ts'
 import { nodeContent } from './graph-content.ts'
 import { FRONTIER_TOP_K, readFrontierRollup } from './coverage.ts'
+import { ingestScanFile } from './scan-ingest.ts'
 import { reporterTools } from './reporter.ts'
 
 const json = (value: unknown): Json => JSON.parse(JSON.stringify(value))
@@ -128,6 +129,13 @@ export function graphTools(context: TaskContext, finish: (error?: string) => voi
         return store.addFact(run.projectId, args.description, { title: args.title, doc, runId: run.id, evidence, creator: worker.name, observation: args.observation })
       }),
       tool('submit_finding', "仅注册本目标已触发且验证的漏洞，不凭版本/CVE/猜测。title 名称、type 类别、description 摘要，severity/assetIds/factIds 保留。Benchmark 仅存结构化 Finding；Standard 仅按 Planner 请求在原 Worker Session 写报告，不自动建报告 Agent。新 Finding 经 FGS 增量通知调度者。", Type.Object({ title: Type.String(), description: Type.String(), type: Type.String(), severity: Type.Union(['critical','high','medium','low'].map(v => Type.Literal(v))), assetIds: Type.Array(Type.String()), factIds: refs }), args => store.addFinding(run.projectId, { ...args, creator: worker.name, runId: run.id })),
+      tool('ingest_scan', "摄取工作目录内扫描器输出（nmap-xml / bbot-jsonl）：仅解析 typed 字段并按 Project scope 过滤；in-scope 资产按 handle 约定发为 candidate Fact，out-of-scope 与非资产/banner/PTR 仅作惰性引用情报不成原子；拒收 ..、绝对路径及符号/硬链接。", Type.Object({ format: Type.Union([Type.Literal('nmap-xml'), Type.Literal('bbot-jsonl')]), path: Type.String({ minLength: 1 }) }, { additionalProperties: false }), args => {
+        const workspaceRoot = run.workspaceRoot ?? path.join(config.workspaceRoot ?? path.join(os.tmpdir(), 'redtrace-workspaces'), run.projectId)
+        const originId = run.graphId ? store.projectGraph(run.projectId, run.graphId).originId : 'origin'
+        const scopeText = store.node<Fact>(run.projectId, originId, 'fact').description
+        const benchmarkHosts = store.project(run.projectId).benchmarkHosts
+        return ingestScanFile(store, run.projectId, { workspaceRoot, format: args.format, filePath: args.path, scopeText, benchmarkHosts, runId: run.id, creator: worker.name })
+      }),
     )
     if (!planning) tools.push(
       tool('finish_step', '结束所分配的 Step：默认 succeeded，须有真实 Fact；模型/API/工具故障且无目标证据时传 status=failed，summary 保留故障原因，不伪造 Fact。Goal 由 Planner 验收。', Type.Object({ summary: Type.String({minLength:1}), status: Type.Optional(Type.Union([Type.Literal('succeeded'),Type.Literal('failed')])) }), args => {
