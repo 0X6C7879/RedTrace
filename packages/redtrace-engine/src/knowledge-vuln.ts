@@ -94,7 +94,7 @@ function queryServer(database: string, config: EngineConfig): QueryServer {
 }
 function python(config: EngineConfig) { return knowledgeEnvironment(config).REDTRACE_KNOWLEDGE_PYTHON ?? path.join(installRoot, '.redtrace/runtime/knowledge', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python') }
 
-export async function vulnerabilitySearch(_evidenceRoot: string, context: TaskContext, args: VulnerabilityQuery): Promise<VulnerabilityPage> {
+export async function vulnerabilitySearch(_evidenceRoot: string, context: Pick<TaskContext, 'store' | 'config' | 'signal'>, args: VulnerabilityQuery): Promise<VulnerabilityPage> {
   let data: ReturnType<typeof knowledgeData>
   try { data = knowledgeData(context.config) } catch (error) { return { results: [], total: 0, nextOffset: null, diagnostics: [{ status: 'corrupt', error: String(error) }] } }
   const location = { dataRoot: data.root, ...(data.database ? { database: data.database } : {}) }

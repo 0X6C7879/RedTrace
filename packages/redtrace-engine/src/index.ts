@@ -29,8 +29,9 @@ import type { RuntimeCatalog } from './console-api.ts'
 import { dshUpdateRoutes } from './dsh-update.ts'
 import { ProbeRegistry, ProbeRunner, defaultRegistry } from './probe.ts'
 import { probeRoutes } from './probe-api.ts'
+import { AutoEnricher } from './enrich.ts'
 
-export { Store, Scheduler, Configuration, Router, LegionStore, ProjectEvidence, ProbeRegistry, ProbeRunner, defaultRegistry }
+export { Store, Scheduler, Configuration, Router, LegionStore, ProjectEvidence, ProbeRegistry, ProbeRunner, defaultRegistry, AutoEnricher }
 export type { Probe, AtomDraft, Handle, OperationTaskSpec } from './probe.ts'
 export type * from './types.ts'
 export type { ProbeModel, DiscoverModels } from './config-api.ts'
@@ -58,6 +59,8 @@ export async function createEngine(options: { root: string; database?: string; c
     } finally { operations.releaseRunLeases(context.run.id) }
   }
   const scheduler = new Scheduler(store,config,runTask,options.selectWorker), router = new Router()
+  const enricher = new AutoEnricher(store, () => configuration.resolvedSnapshot().config)
+  enricher.start()
   store.stepLimit = () => configuration.resolvedSnapshot().config.maxSteps
   store.tactics = () => configuration.resolvedSnapshot().config.tactics!
   const experience = new LegionExperience(store,configuration.workspaceRoot)
@@ -127,7 +130,7 @@ export async function createEngine(options: { root: string; database?: string; c
     send(res, { detail: 'Not Found' }, 404)
   }
   if (options.autoStart !== false) scheduler.start()
-  return { store, legion, chats, evidence, scheduler, configuration, capabilities, operations, deletion, router, handler, async close() { watcher.close(); await dshUpdate.close(); await scheduler.close(); await operations.close(); await deletion.settle(); store.close() } }
+  return { store, legion, chats, evidence, scheduler, enricher, configuration, capabilities, operations, deletion, router, handler, async close() { watcher.close(); await enricher.close(); await dshUpdate.close(); await scheduler.close(); await operations.close(); await deletion.settle(); store.close() } }
 }
 export async function serveEngine(options: Parameters<typeof createEngine>[0] & { host?: string; port?: number }) {
   const engine = await createEngine(options)
