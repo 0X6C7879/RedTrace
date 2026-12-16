@@ -145,14 +145,14 @@ test('tool statistics fold immutable legacy names into domain/action without rew
 test('domain validation reports only the chosen action while preserving nested and action contracts',async()=>{
  const {validateToolArguments}=await import('../src/tool-validation.ts')
  const tools=domainTools([
-  {name:'legion_accept',description:'Accept proof',parameters:{type:'object',properties:{expectedVersion:{type:'integer',minimum:1},evidenceIds:{type:'array',items:{type:'string'},minItems:1}},required:['expectedVersion','evidenceIds'],additionalProperties:false},execute:()=>{}},
+  {name:'legion_update_goal',description:'Update or accept goal',parameters:{type:'object',properties:{id:{type:'string'},expectedVersion:{type:'integer',minimum:1},evidenceIds:{type:'array',items:{type:'string'},minItems:1}},required:['id','expectedVersion','evidenceIds'],additionalProperties:false},execute:()=>{}},
   {name:'legion_goal',description:'Create stage',parameters:{type:'object',properties:{description:{type:'string',minLength:1}},required:['description'],additionalProperties:false},execute:()=>{}}
  ])
- const tool=tools[0],valid={action:'accept',expectedVersion:1,evidenceIds:['f1']}
+ const tool=tools[0],valid={action:'update_goal',id:'goal',expectedVersion:1,evidenceIds:['f1']}
  validateToolArguments(tool.name,tool.parameters,valid)
- assert.throws(()=>validateToolArguments(tool.name,tool.parameters,{...valid,id:'goal'}),error=>{assert.match(String(error),/legion_plan.accept/);assert(!String(error).includes('description'));return true})
+ assert.throws(()=>validateToolArguments(tool.name,tool.parameters,{...valid,extra:'bad'}),error=>{assert.match(String(error),/legion_plan.update_goal/);assert(!String(error).includes('description'));return true})
  for(const args of [{...valid,evidenceIds:[42]},{...valid,expectedVersion:0},{...valid,action:'unknown'},{action:'goal',description:''}])assert.throws(()=>validateToolArguments(tool.name,tool.parameters,args),/Invalid tool arguments/)
- assert.match(tool.description,/accept\(expectedVersion,evidenceIds\)/)
+ assert.match(tool.description,/update_goal\(id,expectedVersion,evidenceIds\)/)
 })
 
 test('delivery and scheduler share one deliverable-event filter: audit bookkeeping is recorded but never delivered',()=>{
@@ -185,7 +185,8 @@ test('read-only RedTrace tools declare isConcurrencySafe, domainTools forwards i
   const g=store.createGraph(p.id,{taskKey:'A',title:'A',origin:'local',goal:'verify'}),scoped=store.forGraph(p.id,g.id)
   const step=scoped.addStep(p.id,{role:'soldier',taskKey:'A',description:'work',sourceIds:[g.originId]}),run=scoped.claim(p.id,'execute',worker,step.id)
   const ctx={store,run,worker:{...worker,roles:['soldier' as const]},config,signal:new AbortController().signal},runtime={operations:ops}
-  const all=[...graphTools(ctx,()=>{}),...resourceTools(ctx,runtime),...verbTools(ctx,runtime)]
+  const {knowledgeTools}=await import('../src/knowledge.ts')
+  const all=[...graphTools(ctx,()=>{}),...knowledgeTools('',ctx),...resourceTools(ctx,runtime),...verbTools(ctx,runtime)]
   const domains=domainTools(all)
   const find=(name:string)=>domains.find(t=>t.name===name)!
   assert.equal(find('fgs_query').isConcurrencySafe?.({action:'overview'}),true)
@@ -202,7 +203,7 @@ test('read-only RedTrace tools declare isConcurrencySafe, domainTools forwards i
   assert.equal(find('legion_state').isConcurrencySafe?.({summary:'save state'}),false)
   assert.equal(find('evidence_query').isConcurrencySafe?.({action:'run',id:'ev-'+'0'.repeat(64)}),true)
   assert.equal(find('evidence_query').isConcurrencySafe?.({action:'project',artifact_id:'artifact-'+'0'.repeat(64)}),true)
-  assert.equal(find('read_execution').isConcurrencySafe?.({}),true)
+  assert.equal(find('evidence_query').isConcurrencySafe?.({action:'execution'}),true)
   const chats=chatTools(store)
   assert.equal(chats.find(t=>t.name==='projects')!.isConcurrencySafe?.({}),true)
   assert.equal(chats.find(t=>t.name==='project_query')!.isConcurrencySafe?.({projectId:p.id,kind:'graphs'}),true)
@@ -233,8 +234,8 @@ test('evidence_query aggregates run/project/legion reads, PlanGuard allows proje
   const tools=domainTools(graphTools({store:scopedA,run:runA,worker:{...worker,roles:['soldier']},config:{...config,workspaceRoot:root},signal:new AbortController().signal},()=>{}))
   const eq=tools.find(t=>t.name==='evidence_query')!
   assert.ok(eq,'evidence_query domain exposed')
-  assert.equal(tools.some(t=>['evidence_read','project_evidence_read'].includes(t.name)),false)
-  assert.deepEqual((eq.parameters as any).properties.action.enum,['run','project'])
+  assert.equal(tools.some(t=>['evidence_read','project_evidence_read','read_execution'].includes(t.name)),false)
+  assert.deepEqual((eq.parameters as any).properties.action.enum,['run','project','execution'])
   assert.match(eq.description,/\nrun\(/)
   assert.match(eq.description,/\nproject\(/)
 

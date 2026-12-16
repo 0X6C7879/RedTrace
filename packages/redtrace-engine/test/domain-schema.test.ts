@@ -10,12 +10,12 @@ test('domain action schemas and dispatch agree on action-specific fields, includ
  const tools=domainTools([
   def('legion_inbox',{}),def('legion_wait',{through:Type.Integer({minimum:0})}),
   def('legion_goal',{description:Type.String(),id:Type.Optional(Type.String())}),
-  def('legion_accept',{expectedVersion:Type.Integer(),evidenceIds:Type.Array(Type.String())}),
+  def('legion_update_goal',{expectedVersion:Type.Integer(),evidenceIds:Type.Array(Type.String())}),
   def('resource_list',{kind:Type.Optional(Type.String())}),def('resource_get',{id:Type.Optional(Type.String())})
  ])
- const valid:[string,Record<string,unknown>][]=[['legion_messages',{action:'read'}],['legion_messages',{action:'wait',through:1}],['legion_plan',{action:'goal',description:'fixture',id:'g1'}],['legion_plan',{action:'accept',expectedVersion:1,evidenceIds:['f1']}],['resource_manage',{action:'list',kind:'file'}],['resource_manage',{action:'get',id:'r1'}]]
+ const valid:[string,Record<string,unknown>][]=[['legion_messages',{action:'read'}],['legion_messages',{action:'wait',through:1}],['legion_plan',{action:'goal',description:'fixture',id:'g1'}],['legion_plan',{action:'update_goal',expectedVersion:1,evidenceIds:['f1']}],['resource_manage',{action:'list',kind:'file'}],['resource_manage',{action:'get',id:'r1'}]]
  for(const [name,input]of valid){const tool=tools.find(t=>t.name===name)!;assert(Check(tool.parameters,input),JSON.stringify(input));await tool.execute(input)}
- const invalid:[string,Record<string,unknown>][]=[['legion_messages',{action:'read',through:1}],['legion_messages',{action:'wait'}],['legion_plan',{action:'accept',expectedVersion:1,evidenceIds:['f1'],id:'g1'}],['resource_manage',{action:'list',id:'r1'}],['resource_manage',{action:'get',kind:'file'}]]
+ const invalid:[string,Record<string,unknown>][]=[['legion_messages',{action:'read',through:1}],['legion_messages',{action:'wait'}],['legion_plan',{action:'update_goal',expectedVersion:1,evidenceIds:['f1'],id:'g1'}],['resource_manage',{action:'list',id:'r1'}],['resource_manage',{action:'get',kind:'file'}]]
  for(const [name,input]of invalid){const tool=tools.find(t=>t.name===name)!;assert(!Check(tool.parameters,input),JSON.stringify(input));await assert.rejects(async()=>tool.execute(input))}
  assert.equal(calls.length,valid.length,'invalid calls never reach original action')
  const tool=tools.find(t=>t.name==='legion_messages')!;const execution={fixture:true};await tool.execute('call-id',{action:'wait',through:3},execution);assert.deepEqual(calls.at(-1),['call-id',{through:3},execution])

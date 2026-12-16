@@ -134,3 +134,101 @@ test('AutoEnricher deduplicates per handle and ignores non-candidate facts', asy
     store.close()
   }
 })
+
+test('AutoEnricher bounds concurrent matcher runs via maxConcurrency, queues overflow, and drains on idle()', async () => {
+  const store = new Store(':memory:')
+  const maxConcurrency = 3
+  const totalSeeds = 15
+  let active = 0
+  let peak = 0
+  const processed: string[] = []
+  const enricher = new AutoEnricher(store, () => ({ workspaceRoot: os.tmpdir() } as EngineConfig), {
+    maxConcurrency,
+    matcher: async query => {
+      active++
+      if (active > peak) peak = active
+      await new Promise(resolve => setTimeout(resolve, 10))
+      processed.push(query.handle)
+      active--
+      return [{ id: `CVE-2026-${processed.length}`, name: 'Queued Vuln', source: 'nvd', protocol: 'http' }]
+    },
+  })
+  enricher.start()
+  try {
+    const project = store.createProject({ title: 'Concurrency', origin: '10.0.0.0/24', goal: 'Test concurrency limit' }).project
+    const graphId = store.projectGraphs(project.id)[0].id
+    const scoped = store.forGraph(project.id, graphId)
+
+    for (let i = 1; i <= totalSeeds; i++) {
+      scoped.addFact(project.id, `nginx 1.18.0 on host ${i}`, {
+        evidence: [{ description: `seed ${i}` }],
+        observation: { subject: `service:10.0.0.${i}:80/tcp`, outcome: 'inconclusive', candidate: true },
+      })
+    }
+
+    await new Promise(resolve => setImmediate(resolve))
+    await enricher.idle()
+
+    assert.equal(active, 0)
+    assert.ok(peak <= maxConcurrency, `peak concurrency ${peak} must not exceed ${maxConcurrency}`)
+    assert.equal(peak, maxConcurrency, 'pool should saturate up to maxConcurrency')
+    assert.equal(processed.length, totalSeeds, 'all queued handles must be processed without dropping')
+  } finally {
+    await enricher.close()
+    store.close()
+  }
+})
+
+test('AutoEnricher caps enriched dedupe set with FIFO eviction while retaining recent handles', async () => {
+  const store = new Store(':memory:')
+  const cap = 5
+  const calls: string[] = []
+  const enricher = new AutoEnricher(store, () => ({ workspaceRoot: os.tmpdir() } as EngineConfig), {
+    maxEnrichedKeys: cap,
+    matcher: async query => {
+      calls.push(query.handle)
+      return []
+    },
+  })
+  enricher.start()
+  try {
+    const project = store.createProject({ title: 'FIFO Cap', origin: '10.0.0.0/24', goal: 'Test dedupe cap' }).project
+    const graphId = store.projectGraphs(project.id)[0].id
+    const scoped = store.forGraph(project.id, graphId)
+
+    for (let i = 1; i <= 8; i++) {
+      scoped.addFact(project.id, `nginx 1.18.0 on host ${i}`, {
+        evidence: [{ description: `seed ${i}` }],
+        observation: { subject: `service:10.0.0.${i}:80/tcp`, outcome: 'inconclusive', candidate: true },
+      })
+    }
+    await new Promise(resolve => setImmediate(resolve))
+    await enricher.idle()
+
+    assert.equal(enricher.enrichedCount, cap, 'dedupe set must never exceed configured cap')
+    assert.equal(calls.length, 8)
+
+    // Most recent handle (#8) is still retained and deduplicated
+    scoped.addFact(project.id, 'nginx 1.18.0 on host 8 again', {
+      evidence: [{ description: 'dup 8' }],
+      observation: { subject: 'service:10.0.0.8:80/tcp', outcome: 'inconclusive', candidate: true },
+    })
+    await new Promise(resolve => setImmediate(resolve))
+    await enricher.idle()
+    assert.equal(calls.length, 8, 'recent handle must stay deduplicated')
+
+    // Oldest handle (#1) was evicted in FIFO order, so re-seeding triggers matcher again
+    scoped.addFact(project.id, 'nginx 1.18.0 on host 1 again', {
+      evidence: [{ description: 'reseed 1' }],
+      observation: { subject: 'service:10.0.0.1:80/tcp', outcome: 'inconclusive', candidate: true },
+    })
+    await new Promise(resolve => setImmediate(resolve))
+    await enricher.idle()
+    assert.equal(calls.length, 9, 'evicted oldest handle should re-trigger enrichment')
+    assert.equal(calls[8], 'service:10.0.0.1:80/tcp')
+    assert.equal(enricher.enrichedCount, cap)
+  } finally {
+    await enricher.close()
+    store.close()
+  }
+})

@@ -91,7 +91,7 @@ test('effective Native missions require discriminating experiments and preserve 
   }
   for(const mode of ['benchmark','standard'] as const)for(const planning of [false,true]) {
     const prompt=legionMission(executorRole(mode),mode,planning)
-    for(const rule of ['cwd/env/交互 stdin 用已有 terminal PTY','在线 Raw TCP channel 复用','WebShell/Direct SSH 默认一次性命令','PTY 不跨 Run','记录事实后重新连接','长时间非交互命令'])assert(prompt.includes(rule),rule)
+    for(const rule of ['terminal PTY 插件用于交互 stdin','在线 Raw TCP channel 复用','WebShell/Direct SSH 默认一次性命令','不跨 Run','记录事实后重连','长时间非交互命令'])assert(prompt.includes(rule),rule)
   }
 })
 

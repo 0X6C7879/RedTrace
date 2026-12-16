@@ -1,47 +1,43 @@
 ---
 name: capability-primitive-search
-description: "以 read/write/exec/ssrf 原语和状态空间搜索组合 RCE 等式 A-F；用于单漏洞不足、低危组合、正反向推导及跨域兑现。"
+description: "低危原语组合与停滞破局：以 read/write/exec/ssrf 原语和状态空间搜索组合 RCE 等式 A-F；并在 Step 多轮无新证据时定位具体阻塞、选有判断标准的最小验证。"
 metadata:
   tags: [渗透测试, penetration-testing, 红队]
 ---
 
-## 能力原语 + 状态空间搜索
+# 能力原语组合与停滞破局
 
-```
-心法: RCE不是一个"漏洞",是一组"能力"凑齐后的涌现。没单点大洞时,几个info级/低危照样拼出代码执行。
-  固有思维(要打破): "扫不到RCE/反序列化/上传→这站打不动了"。你的活不是"找RCE漏洞",是"凑齐执行所需的原语"。
-  把每个Fact抽象成能力原语(不记"发现X漏洞",记"现在拥有什么能力+限制"):
-    read(path) write(path) exec(cmd) ssrf(url) sqli redirect(url) eval_expr idor(id) cred(svc,priv) coerce_auth write_acl
+## 一、能力原语 + 状态空间搜索（单洞不足时）
 
-RCE只需满足任意一条等式,拆成可获取的原语去凑:
-  A. 能写文件 + 文件被当代码执行                = RCE
-  B. 能控配置/env + 配置指向你的代码            = RCE
-  C. 能进管理面 + 面板自带执行功能              = RCE(不是漏洞,是功能!)
-  D. 有凭据 + 服务有合法执行入口                = RCE(滥用合法功能)
-  E. 能任意读 + 读到凭据 + 凭据可登录执行点      = RCE
-  F. 能控数据 + 数据流入危险sink(eval/模板/SQL) = RCE
+把每个 Fact 抽象成**当前拥有的能力 + 边界限制**（而非孤立漏洞名）：
+`read(path)` / `write(path)` / `exec(cmd)` / `ssrf(url)` / `sqli` / `redirect(url)` / `eval_expr` / `idor(id)` / `cred(svc,priv)` / `coerce_auth` / `write_acl`
 
-低危→原语映射(把"鸡肋漏洞"翻译成拼图碎片):
-  info泄露(.git/备份/堆栈)→源码/路径/密钥→喂B/E/F | LFI/任意读→读配置密钥→E,或日志投毒→A
-  SSRF(哪怕只GET)→打内网Redis/Consul/K8s/云元数据→C; 云元数据拿临时凭据→D
-  弱/默认/复用凭据→进带任务/插件/webhook/CI功能的后台→C | CORS/CSRF/XSS→借管理员浏览器调执行类功能→C
-  可控上传(哪怕限扩展名)→配路径穿越/解析差异/.htaccess→A | 配置写入→改模板/日志/连接串→B
-  SQLi(哪怕只读)→读hash/密钥→E,或OUTFILE→A | 模板可控→SSTI→F | 原型污染→污染下游属性→F
+### RCE 六条等式（拆成缺失原语逐段凑齐）
+- **A.** 写文件 + 文件被当代码执行（上传绕过/日志投毒/OUTFILE/路径穿越）= RCE
+- **B.** 控配置/env + 配置指向可控代码（模板/连接串/LD_PRELOAD/CI配置）= RCE
+- **C.** 进管理面 + 面板自带合法执行功能（任务计划/插件/SQL控制台/webhook/导入导出）= RCE
+- **D.** 有凭据 + 服务有合法执行入口（云临时凭据/SSH/WinRM/管理 API）= RCE
+- **E.** 任意读 + 读到凭据/密钥 + 凭据登录或伪造高权会话 = RCE
+- **F.** 控数据 + 流入危险 sink（eval/SSTI/反序列化/原型链污染/SQL）= RCE
 
-状态空间搜索(无现成链时自己搜): 状态=当前能力集, 动作=用能力解锁新能力, 目标=Goal。
-  正向: 对每个能力问"能解锁什么?"; 对每对能力问"组合出什么?"
-    (read+write=改配置; ssrf+内网redis=RCE; sqli+FILE=webshell; coerce_auth+relay=域SYSTEM; idor+massassign=改他人admin)
-  反向(卡住时主用): 锁定Goal=执行命令→选最接近现状的等式当模板→缺哪个原语设为子目标→
-    手上哪个低危/功能/info泄露能凑出它?→凑不出递归拆/换等式 → 正反向在中间相遇=完整链浮现 → 逐段验证
+### 破局推导（正反向相遇）
+- **正向**：问每个已有能力能解锁什么，每对能力能拼出什么（`read+write=改配置`、`ssrf+内网Redis/云元数据=C/D`、`XSS/CSRF+管理员=借权执行C`）。
+- **反向（卡住时主用）**：选距现状最近的一条等式 → 把缺失原语设为子目标 → 从低危/info 泄露/合法功能/凭据复用/跨协议跳跃（`gopher`/`dict`/`file`）/解析差异/时间窗口（TOCTOU）里找拼图。
+- **假设取反**：列出“以为不可能”的前提，逐条用最小实验检验（如“只能读日志”→ 测 `/proc/self/environ`；常见等价 RCE sink 包括 `crontab`/`.bashrc`/`authorized_keys`/`systemd unit`/CI 配置）。
 
-突破口(看到别走开):
-  ·"功能即原语": 后台的任务计划/插件/模板编辑/SQL控制台/文件管理器/导入导出/webhook —— 合法功能但登进去就是现成执行/读写原语。渗透者眼里没"功能/漏洞"之分,只有"能力"。
-  ·跨协议跳跃: SSRF的gopher/dict/file把"只能发HTTP"变成"打Redis/发SMTP/读文件"。
-  ·凭据复用是万能胶: 任意一处拿到的密码/key默认全网复用全部喷一遍。横向常比纵向快。
-  ·解析差异: 上传校验/路由/反代三方理解不一致→缝隙里有绕过(双扩展名/编码/Host混淆)。
-  ·时间维度: TOCTOU/token可预测/缓存投毒,把"偶尔"变"稳定",把不可利用变可利用。
-  ·跨域兑现: 每拿一个能力问"它在别的域值多少钱"——能力是通用货币。Web SSRF→进云元数据接管账户; APK硬编码→直连内部API绕前端鉴权; 供应链→拿CI密钥进生产。
-  ·创造模式(已知组合用尽时): 重审能力边界(只能读/var/log? /proc/self/environ呢) | 找等价RCE的sink(写crontab/.bashrc/CI配置/LD_PRELOAD/authorized_keys/systemd unit都=RCE) | 信息(报错/时序/响应长度)当侧信道 | 假设取反:列"我以为不可能"逐条问"凭什么不可能"
-> 推导出的链是假设(可 tentative 记 note/chain),实际执行+证据后才写 confirmed Fact / record_vulnerability。整条链每步都验证过才成立。
-```
+## 二、停滞诊断与最小区分实验（多轮无进展时）
 
+连续多轮同一机制未产生新证据、新能力或缩小候选范围时，**停止重复扫描或盲目换字典/线程数**，先按阻塞类型选最小可判实验：
+
+| 阻塞类型 | 最小破局动作 |
+|---|---|
+| 同类尝试无新增信息 | 回看原始响应与失败条件，设计一个能直接证伪/证实当前假设的小测试；无新依据不扩大扫描 |
+| 信息缺口 | 明确阻止推进的**单个**缺失条件并定向获取，不做全端口/全目录/全服务喷洒 |
+| 多个线索串不起来 | 标出缺少的唯一连接条件，先验证该连接点，不把组合假设写成 confirmed Fact |
+| 语法/引号/多步状态错 | 读完整报错与退出码，复杂载荷写入本地脚本先验证一个已知正常基线输入 |
+| 工具/环境异常 | 核对当前可见工具 schema、执行位置与长任务状态（避免重复启动未结束作业）；不可自解时如实上报阻塞 |
+| 响应矛盾 | 区分目标响应与代理/网关/认证层/本机响应，不凭单状态码或改 Host 后的陌生服务做结论 |
+
+## 证据与收尾约束
+- 推导出的组合链只是假设；每步实测并留存证据文件后，再通过 `fgs_publish({action:"fact",title,description,evidence:[{description,path}],observation})` 提交，确认漏洞再 `fgs_publish({action:"finding",...})`。
+- 否定性结论如实写结构化 `observation`（`outcome` + `leavesUntested`），确实无合理动作时汇总阻塞交由任务 Planner 调整计划，不伪造成功或扩大未授权范围。

@@ -2,52 +2,13 @@
 name: ctf-pwn
 description: "CTF 已有原生漏洞/低层原语到代码执行/提权（内存/内核/seccomp/沙箱，Windows/Linux）；不理解程序先逆向，非 Web/取证/纯密码题。"
 license: MIT
-compatibility: Requires filesystem-based agent (Claude Code or similar) with bash, Python 3, and internet access for tool installation.
-allowed-tools: Bash Read Write Edit Glob Grep Task WebFetch WebSearch
 metadata:
   user-invocable: "false"
 ---
 
 # CTF Binary Exploitation (Pwn)
 
-Quick reference for binary exploitation (pwn) CTF challenges. Each technique has a one-liner here; see supporting files for full details.
-
-## Prerequisites
-
-**Python packages (all platforms):**
-```bash
-pip install "pwntools==4.15.0" "ROPgadget==7.7" "ropper==1.13.13"
-# or via script: bash scripts/install_ctf_tools.sh python
-```
-
-**uv alternative:**
-```bash
-uv venv && uv pip install "pwntools==4.15.0" "ROPgadget==7.7" "ropper==1.13.13"
-```
-
-**Linux (apt):**
-```bash
-apt install gdb binutils strace ltrace qemu-system-x86
-```
-
-**Optional cross-arch (ARM/MIPS — Debian/Ubuntu):**
-```bash
-apt install qemu-user qemu-user-static gdb-multiarch binutils-multiarch libc6-armhf-cross libc6-arm64-cross libc6-mips-cross
-```
-
-**macOS (Homebrew):**
-```bash
-brew install gdb binutils qemu
-```
-
-**Ruby gems (all platforms):**
-```bash
-gem install one_gadget seccomp-tools
-```
-
-**Manual install:**
-- pwndbg — Linux: [GitHub](https://github.com/pwndbg/pwndbg), macOS: `brew install pwndbg/tap/pwndbg-gdb`
-- checksec — included with pwntools (`checksec --file=binary`)
+Quick reference for binary exploitation (pwn) CTF challenges. Use preinstalled local tools (`python3` / `pwntools`, `gdb`, `ROPgadget`, `ropper`, `checksec`, `one_gadget`, `seccomp-tools`, `qemu`); do not install packages interactively during evaluation. Read supporting files below on demand.
 
 ## Additional Resources
 
@@ -64,7 +25,7 @@ gem install one_gadget seccomp-tools
 - [advanced-exploits-4.md](advanced-exploits-4.md) - Advanced exploit techniques (part 4): Windows SEH overwrite + pushad VirtualAlloc ROP, IAT-relative resolution, detached process shell stability, SeDebugPrivilege SYSTEM escalation, ARM buffer overflow with Thumb shellcode, Forth interpreter system word exploitation, GF(2) Gaussian elimination for multi-pass tcache poisoning, single-bit-flip exploitation primitive (mprotect + iterative code patching), Game of Life shellcode evolution via still-lifes, UAF via menu-driven strdup/free ordering, Windows CFG bypass via system() as valid call target, neural network output as function pointer index OOB, shellcode unique-byte limit bypass via counter overflow
 - [advanced-exploits-3.md](advanced-exploits-3.md) - Advanced exploit techniques (part 3): stack variable overlap / carry corruption OOB, 1-byte overflow via 8-bit loop counter, game AI arithmetic mean OOB read, arbitrary read/write GOT overwrite to shell, stack leak via __environ + memcpy overflow, JIT sandbox escape via uint16 jump truncation, DNS compression pointer stack overflow with multi-question ROP, ELF code signing bypass via program header manipulation, game level format signed/unsigned coordinate mismatch, file descriptor inheritance via missing O_CLOEXEC, sign extension integer underflow in metadata parsing, ROP chain construction with read-only primitive, 4-byte shellcode with timing side-channel via persistent registers, CRC oracle as arbitrary read, UTF-8 case conversion buffer overflow
 - [advanced-exploits-5.md](advanced-exploits-5.md) - Advanced exploit techniques (part 5): data-interpretation exploitation — Chip-8 emulator OOB memory for ret2libc, double-precision float quicksort canary repositioning, bloom filter abs(INT_MIN) negative index OOB write
-- [sandbox-escape.md](sandbox-escape.md) - Custom VM exploitation, FUSE/CUSE devices, busybox/restricted shell, shell tricks, process_vm_readv sandbox bypass, named pipe file size bypass, CPU emulator print opcode Python eval injection (cross-references ctf-misc/pyjails.md for Python jail techniques)
+- [sandbox-escape.md](sandbox-escape.md) - Custom VM exploitation, FUSE/CUSE devices, busybox/restricted shell, shell tricks, process_vm_readv sandbox bypass, named pipe file size bypass, CPU emulator print opcode Python eval injection
 - [kernel.md](kernel.md) - Linux kernel exploitation fundamentals: environment setup, QEMU debug, heap spray structures (tty_struct, poll_list, user_key_payload, seq_operations), kernel stack overflow, canary leak, privilege escalation (ret2usr, kernel ROP), modprobe_path overwrite, core_pattern overwrite, kmalloc size mismatch heap overflow + struct file f_op corruption
 - [kernel-techniques.md](kernel-techniques.md) - Kernel exploitation techniques: tty_struct kROP (fake vtable + stack pivot), AAW via ioctl register control, userfaultfd race stabilization, SLUB allocator internals (freelist hardening/obfuscation), leak via kernel panic, MADV_DONTNEED race window extension (DiceCTF 2026), cross-cache CPU-split attack (DiceCTF 2026), PTE overlap file write (DiceCTF 2026), addr_limit bypass via failed file open for kernel memory read/write
 - [kernel-bypass.md](kernel-bypass.md) - Kernel protection bypass: KASLR/FGKASLR bypass (__ksymtab), KPTI bypass (swapgs trampoline, signal handler, modprobe_path/core_pattern via ROP), SMEP/SMAP bypass, GDB kernel module debugging, initramfs/virtio-9p workflow, exploit templates, exploit delivery
@@ -74,10 +35,9 @@ gem install one_gadget seccomp-tools
 
 ## When to Pivot
 
-- If you do not yet understand what the binary does, load `leanrea` when visible; use `/ctf-reverse` for specialized CTF-solving references or retained fallbacks before trying to exploit it.
-- If the service is really a restricted shell, encoding puzzle, or sandbox language challenge, switch to `/ctf-misc`.
-- If the exploit path depends on a web endpoint, session bug, or upload primitive more than memory corruption, switch to `/ctf-web`.
-- If the vulnerability requires breaking a cryptographic primitive before exploitation, switch to `/ctf-crypto`.
+- If you do not yet understand what the binary does, load `leanrea` when visible; use `ctf-reverse` for specialized CTF-solving references or retained fallbacks before trying to exploit it.
+- If the exploit path depends on a web endpoint, session bug, or upload primitive more than memory corruption, switch to `ctf-web`.
+- If the vulnerability requires breaking a cryptographic primitive before exploitation, switch to `ctf-crypto`.
 
 ## Quick Start Commands
 

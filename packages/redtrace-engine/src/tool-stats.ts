@@ -1,5 +1,6 @@
 import type { Store } from './store.ts'
 import { projectMode, queryNumber } from './http.ts'
+import { tokenUsage } from './token-usage.ts'
 
 interface CallCounts {
   name: string; action: string | null; calls: number; succeeded: number; failed: number; unfinished: number; commandFailed: number; last_call: string | null
@@ -45,7 +46,8 @@ export function toolStatistics(store: Store, url: URL, names: string[]) {
   stats.usedTools = byName.size
   const tools = [...byName.values()].sort((a, b) => b.calls - a.calls || (a.name < b.name ? -1 : 1))
   return { stats, tools: tools.map(tool => ({ ...tool, share: tool.calls / stats.calls })), history: JSON.parse(String(row.history)) as Record<string, string | number | null>[],
-    actions: counts.map(({ name, action, calls }) => ({ name, action, calls })), total: name ? byName.get(name)?.calls ?? 0 : stats.calls, offset, limit }
+    actions: counts.map(({ name, action, calls }) => ({ name, action, calls })), total: name ? byName.get(name)?.calls ?? 0 : stats.calls, offset, limit,
+    cacheHitRate: tokenUsage(store, project || undefined).cacheHitRate }
 }
 
 /** Per-Skill call counts from native `skill` tool calls; the Skill name travels in the call arguments. */

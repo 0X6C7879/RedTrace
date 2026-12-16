@@ -396,10 +396,12 @@ const wrapDispatch = (runtime: VerbRuntime, context: TaskContext) => async (verb
   }
 }
 
+const HIDDEN_FILE_VERBS = new Set(['remote.file.touch', 'remote.file.list', 'remote.file.mkdir', 'remote.file.stat', 'remote.file.hash', 'remote.file.move', 'remote.file.delete'])
+
 /** Tools follow live adapter availability, never Reason declarations. */
 export function verbTools(context: TaskContext, runtime: VerbRuntime): AgentTool[] {
   const dispatch = wrapDispatch(runtime, context)
-  return verbRegistry.filter(verb => !['remote.file.touch'].includes(verb.id)).filter(verb => verb.id === 'remote.task' || ADAPTERS.some(adapter => !adapter.stub && adapter.verbs.includes(verb.id)))
+  return verbRegistry.filter(verb => !HIDDEN_FILE_VERBS.has(verb.id)).filter(verb => verb.id === 'remote.task' || ADAPTERS.some(adapter => !adapter.stub && adapter.verbs.includes(verb.id)))
     .map(verb => verbTool(toolName(verb.id), verb.description, verb.parameters, async (args, signal) => dispatch(verb.id, args as Record<string, unknown>, signal), verb.id === 'pivot.paths' ? () => true : undefined))
 }
 

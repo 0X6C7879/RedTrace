@@ -21,6 +21,11 @@ export async function apply(ctx, config) {
     ? get(name) : inherited?.getFrom(name, sources) })
   // Generated model keys remain read-only, never copied into a plaintext store or process.env.
   await mount(scoped, 'vendor/deepseek-harness/packages/credentials/credentials-local/lib/index.js', { watch: false })
+  // TODO(prompt-cache): Wire-level prompt-cache directives (`cache_control: { type: 'ephemeral' }`
+  // breakpoints and `anthropic-beta` prompt-caching headers) belong in the upstream `llm-pi-ai` /
+  // DSH provider adapter backend, not fabricated in `compat/llm.mjs`. This repository aligns prompt
+  // prefix stability (system + tools + static context before volatile tail frames) and surfaces
+  // `cacheRead` hit-rate telemetry.
   await mount(scoped, 'vendor/deepseek-harness/packages/llm/llm-pi-ai/lib/index.js', { providers: config.providers ?? {} })
   installModelPolling(ctx, config.providers ?? {}, config.polling)
 }

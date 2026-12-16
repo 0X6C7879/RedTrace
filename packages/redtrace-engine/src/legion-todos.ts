@@ -44,7 +44,7 @@ export class CommanderTodos {
   }
 }
 
-export const TASK_PLANNING_TOOLS = new Set(['TodoWrite', 'legion_todos', 'legion_goal', 'legion_update_goal', 'legion_accept', 'legion_confirm_transfer', 'legion_spawn', 'legion_step', 'legion_steps', 'legion_update_step', 'legion_task_stop'])
+export const TASK_PLANNING_TOOLS = new Set(['TodoWrite', 'legion_todos', 'legion_goal', 'legion_update_goal', 'legion_spawn', 'legion_step', 'legion_update_step', 'legion_task_stop'])
 
 export function taskTodoPlanner(step: TaskAssignment, store: Store): TaskAssignment | undefined {
   if (!step.graphId) return undefined

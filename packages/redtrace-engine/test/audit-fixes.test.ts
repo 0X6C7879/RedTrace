@@ -94,7 +94,7 @@ test('Run audit keeps exact usage and pending calls without writing unchanged st
 
 test('Skill entrypoints keep native submissions, unattended continuation and headless defaults',()=>{
  const root=new URL('../../../skills/',import.meta.url)
- for(const name of ['targeted-pentest','recon-crawl','api-testing','exploit-file-upload','exploit-ssrf','exploit-smuggling','exploit-race','exploit-logic','exploit-sqli','exploit-xss','shell','tunnel','service-attack','privesc-linux','privesc-win','ad-attack']){
+ for(const name of ['targeted-pentest','web-recon','api-testing','auth-access-control','shell-and-pivot','service-attack','privesc','ad-attack','capability-primitive-search']){
   const skill=readFileSync(new URL(`${name}/SKILL.md`,root),'utf8')
   assert.doesNotMatch(skill,/submit_sub_agent_output|record_finding|spawn_subagent|cookies_export|browser navigate|~\/\.claude\/skills\/(?:bin|shared)|等操作者选/)
   assert.match(skill,/fgs_publish.*action[:=]"?fact/)

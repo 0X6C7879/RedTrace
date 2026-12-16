@@ -71,21 +71,23 @@ test('upgrade preserves FGS, evidence, TodoList, runs and one planning owner; du
   assert('plannerRound' in snapshot)
 })
 
-test('Max Step counts claimed executions, never Planner or Pending; batches queue atomically',async t=>{
+test('Max Step counts claimed executions, never Planner or Pending; parallel Steps queue cleanly',async t=>{
   const f=fixture(t),general=f.add(),ctx=f.context(general);f.store.stepLimit=()=>3
-  const tools=legionTools(f.scoped,ctx.run.id,f.p.id,3,()=>{},f.config),batch=tools.find(t=>t.name==='legion_steps')!
-  const children=(await batch.execute('queue',{steps:Array.from({length:10},(_,i)=>({description:'angle '+i,sourceIds:[f.graph.originId]}))})).details as Step[]
+  const tools=legionTools(f.scoped,ctx.run.id,f.p.id,3,()=>{},f.config),queue=tools.find(t=>t.name==='legion_step')!
+  assert.equal(tools.find(t=>t.name==='legion_steps'),undefined)
+  const children:Step[]=[]
+  for(let i=0;i<10;i++)children.push((await queue.execute('queue-'+i,{description:'angle '+i,sourceIds:[f.graph.originId]})).details as Step)
   assert.equal(f.scoped.nodeCount(f.p.id,'step'),10);assert.equal(f.scoped.planningCapacity(f.p.id).activeSteps,0)
   for(const step of children.slice(0,3))f.context(step)
   assert.equal(f.scoped.planningCapacity(f.p.id).activeSteps,3);assert.throws(()=>f.context(children[3]),/Step limit/)
-  await assert.rejects(batch.execute('invalid',{steps:[{description:'valid',sourceIds:[f.graph.originId]},{description:'invalid',sourceIds:['missing']}]}));assert.equal(f.scoped.nodeCount(f.p.id,'step'),10)
+  await assert.rejects(queue.execute('invalid',{description:'invalid',sourceIds:['missing']}));assert.equal(f.scoped.nodeCount(f.p.id,'step'),10)
   const first=f.store.latestRun(f.p.id,children[0].id)!;f.fact(first.id);f.store.finishRun(first.id,'succeeded');f.context(children[3]);assert.equal(f.scoped.planningCapacity(f.p.id).activeSteps,3)
 })
 
 test('Planner and three Workers overlap, event processing commits only on success and quiet heartbeat never wakes LLM',async t=>{
  const f=fixture(t),general=f.add();f.config.maxSteps=3
  const launched:Run[]=[],held=new Map<string,()=>void>()
- const scheduler=new Scheduler(f.store,f.config,async ctx=>{launched.push(ctx.run);if(ctx.run.activity==='plan'){const payload=launchContext(ctx.store,ctx.run.id) as any;const tools=graphTools(ctx,()=>{});if(!ctx.store.nodeCount(f.p.id,'step'))await tools.find(t=>t.name==='legion_steps')!.execute('dispatch',{steps:['A','B','C','D'].map(description=>({description,sourceIds:[f.graph.originId]}))});await tools.find(t=>t.name==='legion_plan_done')!.execute('done',{state:'queued four independent directions',through:payload.plannerRound.triggers.cursor})}else await new Promise<void>(r=>{held.set(ctx.run.id,r);ctx.signal.addEventListener('abort',()=>r(),{once:true})})})
+ const scheduler=new Scheduler(f.store,f.config,async ctx=>{launched.push(ctx.run);if(ctx.run.activity==='plan'){const payload=launchContext(ctx.store,ctx.run.id) as any;const tools=graphTools(ctx,()=>{});if(!ctx.store.nodeCount(f.p.id,'step'))for(const description of ['A','B','C','D'])await tools.find(t=>t.name==='legion_step')!.execute('dispatch-'+description,{description,sourceIds:[f.graph.originId]});await tools.find(t=>t.name==='legion_plan_done')!.execute('done',{state:'queued four independent directions',through:payload.plannerRound.triggers.cursor})}else await new Promise<void>(r=>{held.set(ctx.run.id,r);ctx.signal.addEventListener('abort',()=>r(),{once:true})})})
  try{scheduler.start();await settle();assert.equal(launched.filter(r=>r.activity==='execute').length,3);assert.equal(f.scoped.planningCapacity(f.p.id).activeSteps,3);assert.equal(f.scoped.nodeCount(f.p.id,'step'),4)
  await new Promise(r=>setTimeout(r,950));await settle();const rounds=launched.filter(r=>r.activity==='plan').length
  await new Promise(r=>setTimeout(r,950));await settle();assert.equal(launched.filter(r=>r.activity==='plan').length,rounds,'quiet Planner stays asleep')

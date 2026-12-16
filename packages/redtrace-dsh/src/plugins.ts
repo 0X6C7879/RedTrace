@@ -160,16 +160,16 @@ const MANAGED: readonly ManagedEntry[] = [
     intro: '整个运行时的最小内核:装配 agent 循环、会话、模型调用、工具注册与系统提示词。其余全部能力都以插件形式叠加在这层之上。',
   },
   {
-    id: 'redtrace-webshell', label: 'WebShell', category: 'feature',
+    id: 'redtrace-webshell', label: 'WebShell', category: 'feature', defaultOff: true,
     modulePath: 'packages/redtrace-dsh/lib/webshell.js',
     description: 'WebShell 通道族',
-    intro: 'WebShell 能力插件:提供通道连通性探测工具;停用后 remote.command / remote.file.* 动词不再复用 WebShell 通道。',
+    intro: 'WebShell 能力插件:提供通道连通性探测工具;默认关闭以精简初始工具面,按需开启后 remote.command / remote.file.* 动词复用 WebShell 通道。',
   },
   {
-    id: 'redtrace-c2', label: 'C2', category: 'feature',
+    id: 'redtrace-c2', label: 'C2', category: 'feature', defaultOff: true,
     modulePath: 'packages/redtrace-dsh/lib/c2.js',
     description: 'C2 通道族',
-    intro: 'C2 能力插件:提供 listener 创建、payload 生成与会话查询工具;停用后 remote.command / remote.file.* 动词不再复用 C2 会话通道。',
+    intro: 'C2 能力插件:提供 listener 创建、payload 生成与会话查询工具;默认关闭以精简初始工具面,按需开启后 remote.command / remote.file.* 动词复用 C2 会话通道。',
   },
   {
     id: 'redtrace-web', label: 'Web', category: 'feature',
@@ -184,10 +184,10 @@ const MANAGED: readonly ManagedEntry[] = [
     intro: 'DSH 原生后台任务:bash 的 run_in_background 把长耗时命令(nmap、nuclei、ffuf 等)登记为任务,模型用 job_output / job_list / job_kill 跟进,完成后自动收到通知,不必 sleep 轮询。任务随所属会话结束自动清理。',
   },
   {
-    id: 'redtrace-terminal', label: 'DSH Terminal', category: 'feature',
+    id: 'redtrace-terminal', label: 'DSH Terminal', category: 'feature', defaultOff: true,
     modulePath: 'vendor/deepseek-harness/packages/experimental/tool-terminal/lib/index.js',
     description: '交互式 PTY 终端',
-    intro: 'DSH 原生交互终端:terminal_open(type=shell) 返回 sessionId,同一 Worker Run 内用 terminal_send / read / signal / close / list 多次交互,保留 shell 的 cwd/env。会话仅归所属 Agent,结束或插件停止由 DSH 清理,不跨 Step、Run 或重启恢复。Linux/macOS 使用 bash,Windows 使用 pwsh；isolated 档案受工作区沙箱约束。一次性命令使用原生 shell 工具,长命令使用后台任务。',
+    intro: 'DSH 原生交互终端:terminal_open(type=shell) 返回 sessionId,同一 Worker Run 内用 terminal_send / read / signal / close / list 多次交互,保留 shell 的 cwd/env。默认关闭,需交互式 PTY 时按需开启;一次性命令使用原生 shell 工具,长命令使用后台任务。',
   },
   {
     id: 'redtrace-session-probe', label: '会话能力探测', category: 'feature',
@@ -202,10 +202,10 @@ const MANAGED: readonly ManagedEntry[] = [
     intro: '建立方向明确的 TCP/UDP Route Resource,管理隧道进程、依赖、实际端点验证与清理。Worker 在所属项目范围内自主建路，保留资源归属、lease/fencing 和实际端点验证；停止插件后工具与派发入口同步消失。',
   },
   {
-    id: 'redtrace-fs-search', label: '工作区搜索', category: 'feature',
+    id: 'redtrace-fs-search', label: '工作区搜索', category: 'feature', defaultOff: true,
     modulePath: 'vendor/deepseek-harness/packages/fs/tool-fs-search/lib/index.js',
     description: 'glob 与 grep 工具',
-    intro: 'DSH 原生文件搜索:glob / grep 直接搜索当前工作区,内置结果上限、超时与大结果 spill,不需要在 shell 里拼 find / rg 命令。',
+    intro: 'DSH 原生文件搜索:glob / grep 直接搜索当前工作区,内置结果上限、超时与大结果 spill。默认关闭以收敛执行器工具面(Shell 可直接用 rg/find),代码审计任务按需开启。',
   },
   {
     id: 'redtrace-spill', label: '大结果落盘', category: 'feature',

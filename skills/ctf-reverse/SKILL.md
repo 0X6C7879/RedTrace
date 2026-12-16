@@ -2,8 +2,6 @@
 name: ctf-reverse
 description: "CTF 自定义 VM、反调试、模拟、符号约束及 Flag 验证。支持的静态分析优先 leanrea；本 Skill 补专项解题和通用导出路径。"
 license: MIT
-compatibility: Requires preinstalled tools. Do not install interactively during evaluation.
-allowed-tools: Bash Read Write Edit Glob Grep Task WebFetch WebSearch
 metadata:
   user-invocable: "false"
 ---
@@ -48,13 +46,10 @@ platform-specific tools remain available for specialized analysis.
 
 ## When to Pivot
 
-- If you already understand the binary and now need heap, ROP, or kernel exploitation, switch to `/ctf-pwn`.
-- If the challenge is really about recovering deleted files, PCAP data, or disk artifacts, switch to `/ctf-forensics`.
-- If the target is a web app and you are only reversing a small client-side helper script, switch to `/ctf-web`.
-- If the binary implements a machine learning model and the challenge is about model attacks or adversarial inputs, switch to `/ctf-ai-ml`.
-- If the reversed binary's core logic is a cryptographic algorithm or math problem, switch to `/ctf-crypto`.
-- If the binary is a real malware sample with C2, packing, or evasion behavior, switch to `/ctf-malware`.
-- If the challenge is a toy VM, encoding puzzle, or pyjail rather than a real binary, switch to `/ctf-misc`.
+- If you already understand the binary and now need heap, ROP, or kernel exploitation, switch to `ctf-pwn`.
+- If the challenge is really about recovering deleted files, PCAP data, or disk artifacts, switch to `ctf-forensics`.
+- If the target is a web app and you are only reversing a small client-side helper script, switch to `ctf-web` or `web-recon`.
+- If the reversed binary's core logic is a cryptographic algorithm or math problem, switch to `ctf-crypto`.
 
 ## Problem-Solving Workflow
 
