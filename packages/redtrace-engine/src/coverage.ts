@@ -9,9 +9,9 @@ import type { Graph, ObservationOutcome } from './types.ts'
  * category-blind: it only knows these five, never web/pwn/re/内网. Atoms are carried by the coverage
  * facet workers already record on each Fact (Observation, see runner.ts submit_fact), so no breaking
  * schema change is needed:
- *   handle     = observation.subject (+ condition.path)        什么能碰
- *   action     = observation.condition.method                  怎么探
- *   hypothesis = observation.condition.payloadClass || vector  开放标签的弱点/子目标
+ *   handle     = observation.subject (+ condition.path)        什么能碰（开放类型前缀约定：host:<ip|fqdn> / service:<ip>:<port>/<proto> / endpoint:<url> / cred:<user>@<host>，图层不读类型）
+ *   action     = observation.condition.method                  怎么探（candidate 裸资产种子可空，即 action='' 表示仅发现）
+ *   hypothesis = observation.condition.payloadClass || vector  开放标签的弱点/子目标（candidate 裸资产种子可空）
  *   state      = state machine derived from outcome / leavesUntested (obs.candidate ⇒ 已发现未测 discovered)
  *   evidence   = the Facts (and their Steps) that produced or flagged the atom
  *
@@ -118,22 +118,27 @@ export function projectFrontier(graph: Graph): FrontierView {
   for (const fact of graph.facts) {
     const obs = fact.observation
     if (!obs) continue
-    const handleBase = obs.subject.trim()
+    const handleBase = typeof obs.subject === 'string' ? obs.subject.trim() : ''
     if (!handleBase) continue
+    const candidate = obs.candidate === true
+    if (!candidate && !obs.outcome) continue
     const path = obs.condition?.path?.trim()
     const handle = path ? `${handleBase} ${path}` : handleBase
-    const action = obs.condition?.method?.trim() || UNK
+    const rawMethod = obs.condition?.method?.trim() || ''
+    const action = candidate ? rawMethod : (rawMethod || UNK)
     const vector = obs.vector?.trim() || ''
-    const hypothesis = obs.condition?.payloadClass?.trim() || vector || UNK
+    const rawHypothesis = obs.condition?.payloadClass?.trim() || vector
+    const hypothesis = candidate ? rawHypothesis : (rawHypothesis || UNK)
     const goalId = factGoal(fact)
 
     const atom = touch(handle, action, hypothesis, goalId)
-    // A `candidate` observation records an enumerated-but-untested atom (probe/worker 建表), not a test
+    // A `candidate` observation records an enumerated-but-untested atom (probe/worker/seed 建表), not a test
     // outcome: it lands as 'discovered' and carries no claim, keeping its own (handle, action, hypothesis).
+    // Bare asset seeds omit method/hypothesis (action='', hypothesis=''), representing asset state (action=∅).
     // 'discovered' has the lowest non-zero rank, so it seeds a fresh atom but never downgrades a tested one.
-    const state = obs.candidate ? 'discovered' : OUTCOME_STATE[obs.outcome]
+    const state = candidate ? 'discovered' : OUTCOME_STATE[obs.outcome]
     if (RANK[state] >= RANK[atom.state]) atom.state = state
-    if (obs.outcome === 'confirmed' && !obs.candidate) atom.claim = 'positive'
+    if (obs.outcome === 'confirmed' && !candidate) atom.claim = 'positive'
     addFact(atom, fact.id)
     for (const sid of [...(fact.producerStepIds ?? []), ...(fact.stepId ? [fact.stepId] : [])]) if (!atom.stepIds.includes(sid)) atom.stepIds.push(sid)
 
