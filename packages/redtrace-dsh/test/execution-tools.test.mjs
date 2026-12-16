@@ -446,3 +446,42 @@ test('platform family Schemas are scoped to General/Soldier and never become glo
     assert.equal(!!host.tools.get('skill',session.key),type==='soldier')
   }
 })
+
+test('standard worker excludes tsecbench-api skill while benchmark soldier keeps it', async t => {
+  const host = await createHost(); t.after(() => host.fiber.dispose())
+  const { SessionId } = await load(`${VENDOR}/core/session/lib/index.js`)
+  const skillsDir = scratch('mode-skills')
+  t.after(() => rmSync(skillsDir, { recursive: true, force: true }))
+  mkdirSync(path.join(skillsDir, 'tsecbench-api'), { recursive: true })
+  writeFileSync(path.join(skillsDir, 'tsecbench-api', 'SKILL.md'), '---\nname: tsecbench-api\ndescription: "TSecBench 平台接入"\n---\nbenchmark-only\n')
+  mkdirSync(path.join(skillsDir, 'ctf-web'), { recursive: true })
+  writeFileSync(path.join(skillsDir, 'ctf-web', 'SKILL.md'), '---\nname: ctf-web\ndescription: "CTF Web"\n---\nctf-only\n')
+  mkdirSync(path.join(skillsDir, 'api-testing'), { recursive: true })
+  writeFileSync(path.join(skillsDir, 'api-testing', 'SKILL.md'), '---\nname: api-testing\ndescription: "API 测试"\n---\nshared-skill\n')
+
+  for (const type of ['worker', 'soldier']) {
+    const cwd = scratch(`mode-${type}`)
+    t.after(() => rmSync(cwd, { recursive: true, force: true }))
+    const handle = await withTimeout(host.agents.create({
+      sessionId: SessionId(randomUUID()), meta: { cwd }, agentOptions: { provider: 'fixture', model: 'fixture' },
+      setup: async scoped => {
+        await mountExecutionTools(scoped, { task: { type, projectId: 'p1', worker: 'w', executionProfile: 'direct' }, cwd, sessionRoot: cwd, skillsDir, available: () => false })
+      },
+    }), `${type} skill filter mount`)
+    t.after(() => handle.dispose())
+    const skillTool = host.tools.get('skill', handle.agent)
+    assert.ok(skillTool, `${type} must have skill tool`)
+    const execCtx = { agent: handle.agent, signal: new AbortController().signal }
+    const shared = await skillTool.execute({ name: 'api-testing' }, execCtx)
+    assert.equal(shared.name, 'api-testing')
+    if (type === 'worker') {
+      await assert.rejects(skillTool.execute({ name: 'tsecbench-api' }, execCtx), /unknown or no longer available/)
+      await assert.rejects(skillTool.execute({ name: 'ctf-web' }, execCtx), /unknown or no longer available/)
+    } else {
+      const bench = await skillTool.execute({ name: 'tsecbench-api' }, execCtx)
+      assert.equal(bench.name, 'tsecbench-api')
+      const ctf = await skillTool.execute({ name: 'ctf-web' }, execCtx)
+      assert.equal(ctf.name, 'ctf-web')
+    }
+  }
+})

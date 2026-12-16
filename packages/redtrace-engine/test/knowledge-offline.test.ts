@@ -64,7 +64,7 @@ test('model-facing CVE/component/version queries need no target evidence and nev
   const f = fixture()
   try {
     const before = f.store.changes.listenerCount('change')
-    const tools = knowledgeTools('', f.context), search = tools.find(item => item.name === 'knowledge_search')!, read = tools.find(item => item.name === 'knowledge_read')!, match = tools.find(item => item.name === 'knowledge_match')!
+    const tools = knowledgeTools('', f.context), search = tools.find(item => item.name === 'knowledge_search')!, read = tools.find(item => item.name === 'knowledge_read')!
     assert.ok(search.description.includes(f.root))
     assert.doesNotMatch(JSON.stringify(search.parameters), /evidence_ids|fact_ids|nmap|asset/)
     const exact = (await search.execute('cve', { query: 'cve-2025-10001 Widget' }) as any).details
@@ -77,7 +77,7 @@ test('model-facing CVE/component/version queries need no target evidence and nev
     assert.ok(versions.results.every((item: any) => item.affectedVersions[0].versionEndExcluding === '2.0'))
     const detail = (await read.execute('detail', { id: 'CVE-2025-10001' }) as any).details
     assert.match(detail.text, /versionEndExcluding/)
-    const matched = (await match.execute('match', { candidate_id: 'CVE-2025-10001', component: 'Widget', version: '2.5' }) as any).details
+    const matched = (await search.execute('match', { candidate_id: 'CVE-2025-10001', component: 'Widget', version: '2.5' }) as any).details
     assert.equal(matched.versionMatch, 'not_affected')
     f.store.addFact(f.project.id, 'User supplied observation', { evidence: [] })
     assert.equal(f.store.changes.listenerCount('change'), before)

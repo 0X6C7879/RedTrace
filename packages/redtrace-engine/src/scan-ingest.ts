@@ -1,5 +1,6 @@
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import path from 'node:path'
+import { INERT_SCAN_CREATOR } from './graph-content.ts'
 import type { Store } from './store.ts'
 import { HttpError } from './types.ts'
 
@@ -8,6 +9,8 @@ export type ScanFormat = 'nmap-xml' | 'bbot-jsonl'
 export interface ScanScope {
   ips: Set<string>
   cidrs: Array<{ base: number; mask: number }>
+  ipv6s: Set<bigint>
+  ipv6Cidrs: Array<{ base: bigint; mask: bigint }>
   domains: Set<string>
 }
 
@@ -66,6 +69,54 @@ function ipv4ToInt(ip: string): number | null {
   return out
 }
 
+const IPV6_ALL_ONES = (1n << 128n) - 1n
+
+function ipv6ToBigInt(raw: string): bigint | null {
+  const addr = raw.trim().toLowerCase()
+  if (!addr || !addr.includes(':')) return null
+  const halves = addr.split('::')
+  if (halves.length > 2) return null
+
+  const parseSide = (side: string, allowIpv4Tail: boolean): number[] | null => {
+    if (!side) return []
+    const tokens = side.split(':')
+    const out: number[] = []
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i]
+      if (!tok) return null
+      if (allowIpv4Tail && i === tokens.length - 1 && tok.includes('.')) {
+        const v4 = ipv4ToInt(tok)
+        if (v4 === null) return null
+        out.push((v4 >>> 16) & 0xffff, v4 & 0xffff)
+      } else {
+        if (!/^[0-9a-f]{1,4}$/.test(tok)) return null
+        out.push(Number.parseInt(tok, 16))
+      }
+    }
+    return out
+  }
+
+  let groups: number[]
+  if (halves.length === 2) {
+    const left = parseSide(halves[0], false)
+    const right = parseSide(halves[1], true)
+    if (!left || !right || left.length + right.length >= 8) return null
+    groups = [...left, ...new Array<number>(8 - left.length - right.length).fill(0), ...right]
+  } else {
+    const parsed = parseSide(halves[0], true)
+    if (!parsed || parsed.length !== 8) return null
+    groups = parsed
+  }
+
+  let out = 0n
+  for (const group of groups) out = (out << 16n) | BigInt(group)
+  return out
+}
+
+function ipv6Mask(prefix: number): bigint {
+  return prefix === 0 ? 0n : (IPV6_ALL_ONES << BigInt(128 - prefix)) & IPV6_ALL_ONES
+}
+
 function decodeXmlEntities(text: string): string {
   return text
     .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => String.fromCodePoint(Number.parseInt(hex, 16)))
@@ -84,10 +135,12 @@ function xmlAttr(tag: string, name: string): string | undefined {
   return decodeXmlEntities(m[1] ?? m[2] ?? '').trim()
 }
 
-/** Pure. Extracts IPv4s, IPv4 CIDRs, URL hosts, and domains from project origin scope + benchmarkHosts. */
+/** Pure. Extracts IPv4/IPv6 literals, IPv4/IPv6 CIDRs, URL hosts, and domains from project origin scope + benchmarkHosts. */
 export function parseScope(scopeText: string, benchmarkHosts?: Record<string, string[]>): ScanScope {
   const ips = new Set<string>()
   const cidrs: Array<{ base: number; mask: number }> = []
+  const ipv6s = new Set<bigint>()
+  const ipv6Cidrs: Array<{ base: bigint; mask: bigint }> = []
   const domains = new Set<string>()
   const combined = [scopeText, ...Object.values(benchmarkHosts ?? {}).flat()].join(' ')
 
@@ -102,10 +155,30 @@ export function parseScope(scopeText: string, benchmarkHosts?: Record<string, st
   for (const m of combined.matchAll(/\b(\d{1,3}(?:\.\d{1,3}){3})\b/g)) {
     if (ipv4ToInt(m[1]) !== null) ips.add(m[1])
   }
-  for (const m of combined.matchAll(/\bhttps?:\/\/([^\s/:?#]+)/gi)) {
+  for (const m of combined.matchAll(/(?<![0-9a-f:])([0-9a-f:.]*:[0-9a-f:.]*[0-9a-f:])\/(\d{1,3})(?![0-9a-f:/])/gi)) {
+    const ip6 = ipv6ToBigInt(m[1])
+    const prefix = Number(m[2])
+    if (ip6 !== null && prefix >= 0 && prefix <= 128) {
+      const mask = ipv6Mask(prefix)
+      ipv6Cidrs.push({ base: ip6 & mask, mask })
+    }
+  }
+  for (const m of combined.matchAll(/(?<![0-9a-f:])([0-9a-f:.]*:[0-9a-f:.]*[0-9a-f:])(?![0-9a-f:]|\/\d)/gi)) {
+    const ip6 = ipv6ToBigInt(m[1])
+    if (ip6 !== null) {
+      ipv6s.add(ip6)
+      ips.add(m[1].toLowerCase())
+    }
+  }
+  for (const m of combined.matchAll(/\bhttps?:\/\/(\[[^\]]+\]|[^\s/:?#]+)/gi)) {
     const host = m[1].toLowerCase().replace(/^\[|\]$/g, '')
-    if (ipv4ToInt(host) !== null) ips.add(host)
-    else if (host) domains.add(host)
+    if (ipv4ToInt(host) !== null) {
+      ips.add(host)
+    } else {
+      const ip6 = ipv6ToBigInt(host)
+      if (ip6 !== null) { ipv6s.add(ip6); ips.add(host) }
+      else if (host) domains.add(host)
+    }
   }
   for (const m of combined.matchAll(/\b([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+)\b/gi)) {
     const candidate = m[1].toLowerCase()
@@ -114,7 +187,7 @@ export function parseScope(scopeText: string, benchmarkHosts?: Record<string, st
     if (NON_DOMAIN_TLDS.has(tld) || /^\d+$/.test(tld)) continue
     domains.add(candidate)
   }
-  return { ips, cidrs, domains }
+  return { ips, cidrs, ipv6s, ipv6Cidrs, domains }
 }
 
 /** Pure. Checks whether a host/IP/URL target falls inside the parsed scope (fail-closed when scope has no targets). */
@@ -124,12 +197,26 @@ export function isInScope(target: string, scope: ScanScope): boolean {
   if (/^https?:\/\//i.test(host)) {
     try { host = new URL(host).hostname.toLowerCase() } catch { return false }
   }
-  host = host.replace(/^\[|\]$/g, '').replace(/:\d+$/, '')
+  const bracketed = host.match(/^\[([^\]]+)\](?::\d+)?$/)
+  if (bracketed) {
+    host = bracketed[1]
+  } else {
+    const firstColon = host.indexOf(':')
+    if (firstColon !== -1 && host.indexOf(':', firstColon + 1) === -1) {
+      host = host.replace(/:\d+$/, '')
+    }
+  }
   if (!host) return false
   const ipNum = ipv4ToInt(host)
   if (ipNum !== null) {
     if (scope.ips.has(host)) return true
     for (const cidr of scope.cidrs) if (((ipNum & cidr.mask) >>> 0) === cidr.base) return true
+    return false
+  }
+  const ip6 = ipv6ToBigInt(host)
+  if (ip6 !== null) {
+    if (scope.ipv6s.has(ip6)) return true
+    for (const cidr of scope.ipv6Cidrs) if ((ip6 & cidr.mask) === cidr.base) return true
     return false
   }
   if (scope.ips.has(host)) return true
@@ -307,9 +394,9 @@ export function parseBbotJsonl(content: string, scope: ScanScope): ScanParseResu
     }
 
     if (type === 'OPEN_TCP_PORT') {
-      const m = rawData.match(/^([^:\s]+):(\d+)$/)
-      const host = (m?.[1] ?? hostField).toLowerCase()
-      const port = m?.[2] ?? (typeof row.port === 'number' || typeof row.port === 'string' ? String(row.port) : '')
+      const m = rawData.match(/^(?:\[([^\]]+)\]|([^:\s]+)):(\d+)$/)
+      const host = (m?.[1] ?? m?.[2] ?? hostField).toLowerCase()
+      const port = m?.[3] ?? (typeof row.port === 'number' || typeof row.port === 'string' ? String(row.port) : '')
       if (host && /^\d+$/.test(port)) {
         if (isInScope(host, scope)) {
           candidates.push({ handle: `service:${host}:${port}/tcp`, summary: `bbot OPEN_TCP_PORT ${host}:${port}` })
@@ -354,7 +441,20 @@ export function ingestScanFile(store: Store, projectId: string, options: IngestS
   const scope = parseScope(options.scopeText, options.benchmarkHosts)
   const parsed = options.format === 'nmap-xml' ? parseNmapXml(content, scope) : parseBbotJsonl(content, scope)
 
+  // Seed dedupe set once from existing candidate seed handles in the current graph so repeated ingestions skip duplicates.
   const seenHandles = new Set<string>()
+  const existingSql = `SELECT DISTINCT json_extract(data,'$.observation.subject') AS subject,
+    json_extract(data,'$.observation.condition.path') AS path
+    FROM nodes WHERE project_id=? AND kind='fact' AND COALESCE(json_extract(data,'$.deleted'),0)=0
+    AND json_extract(data,'$.observation.candidate')=1${store.graphScope ? ' AND graph_id=?' : ''}`
+  const existingParams = store.graphScope ? [projectId, store.graphScope] : [projectId]
+  for (const row of store.db.prepare(existingSql).all(...existingParams) as Array<{ subject: unknown; path: unknown }>) {
+    if (typeof row.subject !== 'string') continue
+    const base = row.subject.trim()
+    if (!base) continue
+    const pathPart = typeof row.path === 'string' ? row.path.trim() : ''
+    seenHandles.add(pathPart ? `${base} ${pathPart}` : base)
+  }
   const candidateFactIds: string[] = []
   const handles: string[] = []
   for (const item of parsed.candidates) {
@@ -387,7 +487,7 @@ export function ingestScanFile(store: Store, projectId: string, options: IngestS
         title: `扫描惰性情报 (${options.format}) ${options.filePath}`,
         runId: options.runId,
         stepId: options.stepId,
-        creator: options.creator ?? 'ingest_scan',
+        creator: INERT_SCAN_CREATOR,
         evidence: [{ description: `inert reference lines from ${options.filePath}` }],
       })
       inertFactIds.push(fact.id)

@@ -238,10 +238,45 @@ export async function matchOfflineTemplates(config: EngineConfig, query: { query
   return matches
 }
 
+/** Whether any offline vulnerability database or external template/PoC/payload corpus is present. */
+export function hasOfflineKnowledge(config: EngineConfig, fallbackId = 'engine'): boolean {
+  const layout = resolveKnowledgeLayout(config, fallbackId)
+  if (layout.generation) return true
+  return layout.resources.some(item => item.path && !['project-skills', 'agent-skills', 'seclists'].includes(item.name))
+}
+
 export function knowledgeTools(_evidenceRoot: string, context: TaskContext): AgentTool[] {
   const { repository, generation, dataRoot, resources, nucleiRoot, sources, wordlists, index } = resolveKnowledgeLayout(context.config, context.run.projectId)
   return [
-    { name: 'knowledge_search', label: 'knowledge_search', description: `离线查 CVE/组件/版本情报；vendor/cpe 区分产品。目录 ${dataRoot}；SQLite ${generation ? path.join(generation, 'vuln.sqlite') : '缺失，先导入'}。无需目标/证据；不下载、扫描或自动执行 PoC。offset/limit 分页，knowledge_read 读 CVE/源 ID 原文；匹配不是漏洞证据。`, parameters: Type.Object({ query: Type.Optional(Type.String({ minLength: 2, maxLength: 300 })), component: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })), version: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })), vendor: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })), cpe: Type.Optional(Type.String({ minLength: 1, maxLength: 4096 })), version_scheme: Type.Optional(Type.Union(['intdot', 'openssl', 'semver', 'pypi', 'maven', 'debian', 'rpm'].map(value => Type.Literal(value)))), offset: Type.Optional(Type.Integer({ minimum: 0 })), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 50 })), include_excluded: Type.Optional(Type.Boolean()) }), executionMode: 'sequential', isConcurrencySafe: () => true, execute: async (_id: string, args: VulnerabilityQuery) => {
+    { name: 'knowledge_search', label: 'knowledge_search', description: `离线查 CVE/组件/版本情报或按 id/candidate_id 核对版本范围与模板前提；vendor/cpe 区分产品。目录 ${dataRoot}；SQLite ${generation ? path.join(generation, 'vuln.sqlite') : '缺失，先导入'}。不扫描、不确认漏洞；offset/limit 分页，knowledge_read 读原文。`, parameters: Type.Object({ query: Type.Optional(Type.String({ minLength: 2, maxLength: 300 })), id: Type.Optional(Type.String({ minLength: 1, maxLength: 64, pattern: '^(?:CVE-[0-9]{4}-[0-9]{4,}|[a-f0-9]{64})$' })), candidate_id: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })), component: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })), version: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })), vendor: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })), cpe: Type.Optional(Type.String({ minLength: 1, maxLength: 4096 })), version_scheme: Type.Optional(Type.Union(['intdot', 'openssl', 'semver', 'pypi', 'maven', 'debian', 'rpm'].map(value => Type.Literal(value)))), protocol: Type.Optional(Type.String({ minLength: 1, maxLength: 32 })), confirmed_prerequisites: Type.Optional(Type.Array(Type.String({ maxLength: 300 }), { maxItems: 10 })), offset: Type.Optional(Type.Integer({ minimum: 0 })), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 50 })), include_excluded: Type.Optional(Type.Boolean()) }), executionMode: 'sequential', isConcurrencySafe: () => true, execute: async (_id: string, args: VulnerabilityQuery & { id?: string; candidate_id?: string; protocol?: string; confirmed_prerequisites?: string[] }) => {
+      if (args.candidate_id || args.id?.startsWith('CVE-')) {
+        const candidateId = args.candidate_id ?? args.id!
+        const value = await vulnerabilitySearch(_evidenceRoot, context, { ...args, query: candidateId, candidate_id: candidateId, include_excluded: true, limit: 50 })
+        const candidate = value.results.find(item => item.candidateId === candidateId)
+        const details = candidate ?? { status: 'unknown', diagnostics: value.diagnostics, reason: 'Candidate not found in this offline generation' }
+        return { content: [{ type: 'text', text: JSON.stringify(details) }], details }
+      }
+      if (args.id) {
+        const db = await readyIndex(repository, index, sources, wordlists, nucleiRoot)
+        const source = await readVulnerability(context.config, args.id)
+        const row = source ? { path: source.path, body: readFileSync(source.path, 'utf8') } : db.prepare('SELECT path,body FROM docs WHERE id=?').get(args.id) as { path: string; body: string } | undefined
+        if (!row) throw new Error('Knowledge entry not found; search again after rebuilding the local index')
+        const metadata = cachedMetadataFor(source ? source.path : sourceFile(repository,row.path,nucleiRoot),row.body,nucleiRoot,args.id)
+        const checks = (['component', 'version', 'protocol'] as const).flatMap(field => {
+          const expected = args[field]
+          if (!expected) return []
+          const actual = field === 'protocol' ? metadata.protocols.length ? metadata.protocols.join(', ') : undefined : metadata[field]
+          const matches = field === 'protocol' ? metadata.protocols.length ? metadata.protocols.some(value => normalized(value) === normalized(expected)) : undefined : actual ? normalized(actual) === normalized(expected) : undefined
+          return [{ field, expected, actual, matches }]
+        })
+        const required = ['component', 'version', 'protocol'] as const
+        const knownMismatch = checks.some(check => check.matches === false), unknown = [...new Set([...checks.filter(check => check.matches === undefined).map(check => check.field), ...required.filter(field => !args[field])])]
+        const confirmed = new Set((args.confirmed_prerequisites ?? []).map(normalized)), unconfirmedPrerequisites = metadata.prerequisites.filter(value => !confirmed.has(normalized(value)))
+        const completeMatch = required.every(field => checks.some(check => check.field === field && check.matches === true))
+        const status = knownMismatch ? 'not_applicable' : completeMatch && !unknown.length && !unconfirmedPrerequisites.length ? 'candidate' : 'unknown'
+        const value = { id: args.id, path: row.path, status, checks, unconfirmedPrerequisites, unresolved: unknown, note: '匹配不等于漏洞证据；须验证模板前提和目标响应。' }
+        return { content: [{ type: 'text', text: JSON.stringify(value) }], details: value }
+      }
       const vulnerabilities = await vulnerabilitySearch(_evidenceRoot, context, args)
       const terms = tokenize(args.query ?? '')
       if (vulnerabilities.total || !terms.length || args.component || args.cpe || (vulnerabilities.database && /CVE-\d{4}-\d{4,}/i.test(args.query ?? ''))) {
@@ -255,36 +290,6 @@ export function knowledgeTools(_evidenceRoot: string, context: TaskContext): Age
       const indexWarnings = (db.prepare("SELECT value FROM index_state WHERE key='warnings'").get() as { value: string } | undefined)?.value
       const documentTotal = (db.prepare('SELECT COUNT(*) AS count FROM docs WHERE docs MATCH ?').get(expression) as { count: number }).count
       const value = { ...vulnerabilities, results: vulnerabilities.total ? vulnerabilities.results : results, documents: vulnerabilities.total ? results : [], documentTotal, nextDocumentOffset: (args.offset ?? 0) + rows.length < documentTotal ? (args.offset ?? 0) + rows.length : null, total: vulnerabilities.total || documentTotal, nextOffset: vulnerabilities.total ? vulnerabilities.nextOffset : (args.offset ?? 0) + rows.length < documentTotal ? (args.offset ?? 0) + rows.length : null, indexedSources: (db.prepare('SELECT COUNT(*) AS count FROM docs').get() as { count: number }).count, resources, indexWarnings: indexWarnings ? JSON.parse(indexWarnings) : [] }
-      return { content: [{ type: 'text', text: JSON.stringify(value) }], details: value }
-    } },
-    { name: 'knowledge_match', label: 'knowledge_match', description: "以 component/version/vendor/cpe 核对离线 NVD CVE 版本范围；旧 source-hash ID 比对模板元数据。不扫描、不确认漏洞。", parameters: Type.Object({ id: Type.Optional(Type.String({ minLength: 1, maxLength: 64, pattern: '^(?:CVE-[0-9]{4}-[0-9]{4,}|[a-f0-9]{64})$' })), candidate_id: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })), component: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })), vendor: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })), version: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })), cpe: Type.Optional(Type.String({ maxLength: 4096 })), version_scheme: Type.Optional(Type.String({ maxLength: 32 })), protocol: Type.Optional(Type.String({ minLength: 1, maxLength: 32 })), confirmed_prerequisites: Type.Optional(Type.Array(Type.String({ maxLength: 300 }), { maxItems: 10 })) }), executionMode: 'sequential', isConcurrencySafe: () => true, execute: async (_id: string, args: VulnerabilityQuery & { id?: string; candidate_id?: string; component?: string; version?: string; protocol?: string; confirmed_prerequisites?: string[] }) => {
-      if (args.candidate_id || args.id?.startsWith('CVE-')) {
-        const candidateId = args.candidate_id ?? args.id!
-        const value = await vulnerabilitySearch(_evidenceRoot, context, { ...args, query: candidateId, candidate_id: candidateId, include_excluded: true, limit: 50 })
-        const candidate = value.results.find(item => item.candidateId === candidateId)
-        const details = candidate ?? { status: 'unknown', diagnostics: value.diagnostics, reason: 'Candidate not found in this offline generation' }
-        return { content: [{ type: 'text', text: JSON.stringify(details) }], details }
-      }
-      if (!args.id) throw new Error('Provide id or candidate_id')
-      const db = await readyIndex(repository, index, sources, wordlists, nucleiRoot)
-      const source = await readVulnerability(context.config, args.id)
-      const row = source ? { path: source.path, body: readFileSync(source.path, 'utf8') } : db.prepare('SELECT path,body FROM docs WHERE id=?').get(args.id) as { path: string; body: string } | undefined
-      if (!row) throw new Error('Knowledge entry not found; search again after rebuilding the local index')
-      const metadata = cachedMetadataFor(source ? source.path : sourceFile(repository,row.path,nucleiRoot),row.body,nucleiRoot,args.id)
-      // shortcut: exact dotted versions only; add range parsing if local templates encode ranges.
-      const checks = (['component', 'version', 'protocol'] as const).flatMap(field => {
-        const expected = args[field]
-        if (!expected) return []
-        const actual = field === 'protocol' ? metadata.protocols.length ? metadata.protocols.join(', ') : undefined : metadata[field]
-        const matches = field === 'protocol' ? metadata.protocols.length ? metadata.protocols.some(value => normalized(value) === normalized(expected)) : undefined : actual ? normalized(actual) === normalized(expected) : undefined
-        return [{ field, expected, actual, matches }]
-      })
-      const required = ['component', 'version', 'protocol'] as const
-      const knownMismatch = checks.some(check => check.matches === false), unknown = [...new Set([...checks.filter(check => check.matches === undefined).map(check => check.field), ...required.filter(field => !args[field])])]
-      const confirmed = new Set((args.confirmed_prerequisites ?? []).map(normalized)), unconfirmedPrerequisites = metadata.prerequisites.filter(value => !confirmed.has(normalized(value)))
-      const completeMatch = required.every(field => checks.some(check => check.field === field && check.matches === true))
-      const status = knownMismatch ? 'not_applicable' : completeMatch && !unknown.length && !unconfirmedPrerequisites.length ? 'candidate' : 'unknown'
-      const value = { id: args.id, path: row.path, status, checks, unconfirmedPrerequisites, unresolved: unknown, note: '匹配不等于漏洞证据；须验证模板前提和目标响应。' }
       return { content: [{ type: 'text', text: JSON.stringify(value) }], details: value }
     } },
     { name: 'knowledge_read', label: 'knowledge_read', description: "分页读 NVD CVE 详情/配置或本地源文件，每页≤8 KiB；id 为 CVE 或 knowledge_search 的源 hash，offset/length 分页。", parameters: Type.Object({ id: Type.String({ minLength: 1, maxLength: 64, pattern: '^(?:CVE-[0-9]{4}-[0-9]{4,}|[a-f0-9]{64})$' }), offset: Type.Optional(Type.Integer({ minimum: 0 })), length: Type.Optional(Type.Integer({ minimum: 1, maximum: 8192 })) }), executionMode: 'sequential', isConcurrencySafe: () => true, execute: async (_id: string, args: { id: string; offset?: number; length?: number }) => {

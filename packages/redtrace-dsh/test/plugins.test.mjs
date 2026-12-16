@@ -127,6 +127,8 @@ test('boot mounts enabled plugins in order; kernel entries are locked', async (t
   const optIn = new Set([
     'redtrace-credentials', 'redtrace-file-references',
     'redtrace-lsp', 'redtrace-reverse',
+    'redtrace-webshell', 'redtrace-c2',
+    'redtrace-terminal', 'redtrace-fs-search',
   ])
   for (const view of views.filter((item) => item.source === 'builtin')) {
     assert.ok(view.status === 'running' || optIn.has(view.id), `${view.id} boots ${view.status}`)
@@ -227,7 +229,7 @@ test('boot honors the manifest: disabled plugins stay unmounted', async (t) => {
   const views = manager.list()
 
   assert.equal(views.find((view) => view.id === 'redtrace-webshell').status, 'stopped')
-  assert.equal(views.find(view => view.id === 'redtrace-terminal').status, 'running')
+  assert.equal(views.find(view => view.id === 'redtrace-terminal').status, 'stopped')
   assert.ok(!views.some(view => ['redtrace-shell', 'redtrace-remote-terminal'].includes(view.id)))
   assert.equal(views.find((view) => view.id === 'redtrace-commander').status, 'stopped')
   assert.ok(ctx.mounts.every(({ module }) => module.name !== 'redtrace-webshell'))

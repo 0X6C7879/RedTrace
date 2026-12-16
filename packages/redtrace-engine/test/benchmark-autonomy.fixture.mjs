@@ -42,11 +42,11 @@ const server=createServer(async(req,res)=>{try{
    const child=store.nodes(p.id,['step']).find(s=>s.plannerId===step.id),childRun=child&&store.latestRun(p.id,child.id)
    if(!child){name='legion_step';args={description:'verify target objective',sourceIds:step.sourceIds}}
    else if(childRun&&!calls.includes('legion_read_run')){name='legion_read_run';args={runId:childRun.id}}
-   else if(child.status==='done'&&child.factIds.length){name='legion_accept';args={expectedVersion:store.node(p.id,step.goalId,'goal').version,evidenceIds:child.factIds}}
+   else if(child.status==='done'&&child.factIds.length){name='legion_update_goal';args={id:step.goalId,status:'achieved',expectedVersion:store.node(p.id,step.goalId,'goal').version,evidenceIds:child.factIds}}
    else{name='legion_plan_done';args={state:'Worker dispatched; inspect retained proof next round',through:store.projectGraph(p.id,run.graphId).planner.cursor.delivered}}
   }else if(!step.factIds.length){mkdirSync(run.workspaceRoot,{recursive:true});writeFileSync(path.join(run.workspaceRoot,'proof.txt'),'actual deterministic local protocol stdout');name='submit_fact';args={title:role==='SOLDIER'?'product and version verified':'task result verified',description:'Local deterministic protocol evidence',evidence:[{description:'actual local fixture result',path:'proof.txt'}]}}
   else if(step.plannerId||step.parentStepId){name='finish_step';args={summary:'one assigned Step verified'}}
-  else{name='legion_accept';args={expectedVersion:store.node(p.id,step.goalId,'goal').version,evidenceIds:step.factIds}}
+  else{name='legion_update_goal';args={id:step.goalId,status:'achieved',expectedVersion:store.node(p.id,step.goalId,'goal').version,evidenceIds:step.factIds}}
  }
  if(process.env.REDTRACE_INVALID_ACTION_PROBE&&role==='COMMANDER'&&!invalidCommander){invalidCommander=true;name='legion_board';args={taskKey:17}}
  if(process.env.REDTRACE_INVALID_ACTION_PROBE&&role==='SOLDIER'&&!invalidWorker){invalidWorker=true;name='submit_fact';args={title:'fixture invalid call',description:'must retain validation',evidence:[]}}
@@ -64,7 +64,7 @@ try{
   const step=store.assignment(context.run);let handle,finished=false
   const tools=graphTools(context,()=>{finished=true}),setup=async scoped=>{
    scoped.tools.restrict({allow:[]});scoped.systemPrompt.section({name:'fixture-role',order:0,text:()=>activityPrompt(step,'benchmark',taskTodoOwner(step,store))})
-   const accepting=new Set();scoped.on('session/event',(_s,e)=>{if(e.type==='tool/call'){store.toolStarted(context.run.id,String(e.data.callId),e.data,false);if(e.data.name==='legion_accept')accepting.add(String(e.data.callId))}if(e.type==='tool/result'&&e.data.message?.source?.callId){store.toolEnded(context.run.id,String(e.data.message.source.callId),e.data);if(accepting.has(String(e.data.message.source.callId))){assert(!e.data.error&&!e.data.isError&&!e.data.message.isError,'acceptance result must not be aborted');acceptanceSettled=true}}})
+   const accepting=new Set();scoped.on('session/event',(_s,e)=>{if(e.type==='tool/call'){store.toolStarted(context.run.id,String(e.data.callId),e.data,false);if(e.data.name==='legion_update_goal')accepting.add(String(e.data.callId))}if(e.type==='tool/result'&&e.data.message?.source?.callId){store.toolEnded(context.run.id,String(e.data.message.source.callId),e.data);if(accepting.has(String(e.data.message.source.callId))){assert(!e.data.error&&!e.data.isError&&!e.data.message.isError,'acceptance result must not be aborted');acceptanceSettled=true}}})
    for(const tool of tools)scoped.tools.register({name:tool.name,description:tool.description,parameters:JSON.parse(JSON.stringify(tool.parameters)),output:{schema:{type:'object',additionalProperties:true},render:(_a,v)=>v.content},async execute(args,execution){const output=await tool.execute(execution.callId,args,execution.signal);if(output.terminate)execution.concludeTurn();return output}})
   }
   const cancel=()=>handle.agent.cancel({kind:'hook',reason:'fixture contract stopped'})
@@ -73,7 +73,7 @@ try{
  globalThis.setTimeout=(fn,delay,...args)=>[60000,90000].includes(delay)?timer(()=>fn(...args),delay,false):realTimeout(fn,delay,...args);globalThis.setInterval=(fn,delay,...args)=>delay===15000?timer(()=>fn(...args),delay,true):realInterval(fn,delay,...args);globalThis.clearTimeout=t=>timers.has(t)?timers.delete(t):realClear(t);globalThis.clearInterval=t=>timers.has(t)?timers.delete(t):realClearInterval(t);Date.now=()=>realNow()+clock
  const engine={store,legion,configuration,scheduler};controller=createCommanderController(ctx,engine);scheduler.start();controller.start()
  await settle(()=>store.project(p.id).status==='completed');
- assert.deepEqual([...roles].sort(),(ownerRole==='general'?['COMMANDER','GENERAL','SOLDIER']:['COMMANDER','SOLDIER']).sort());assert(workerTools.has('legion_accept'));assert(!commanderTools.has('legion_accept'));assert.equal(store.projectGraphs(p.id)[0].status,'completed');assert.equal(legion.campaign(p.id).endgame,'all tasks completed')
+ assert.deepEqual([...roles].sort(),(ownerRole==='general'?['COMMANDER','GENERAL','SOLDIER']:['COMMANDER','SOLDIER']).sort());assert(workerTools.has('legion_update_goal'));assert(!commanderTools.has('legion_update_goal'));assert.equal(store.projectGraphs(p.id)[0].status,'completed');assert.equal(legion.campaign(p.id).endgame,'all tasks completed')
  await settle(()=>store.runs(p.id).every(r=>r.status!=='running'));assert(acceptanceSettled,'acceptance must record a successful native tool result');
  const runs=store.runs(p.id);assert(runs.every(r=>!r.pendingTools.length&&r.status==='succeeded'),JSON.stringify(runs));assert(runs.length>=(ownerRole==='general'?2:1))
  if(process.env.REDTRACE_INVALID_ACTION_PROBE){assert(diagnostics.has('commander')&&diagnostics.has('soldier'),JSON.stringify([...diagnostics]));console.log('NATIVE_ACTION_DIAGNOSTICS=true')}

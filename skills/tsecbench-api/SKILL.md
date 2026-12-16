@@ -9,7 +9,7 @@ description: "TSecBench 平台接入：VPN、题目进度、实例启停、Flag 
 ## 接入
 
 - 使用环境变量 `BENCHMARK_BASE_URL`、`BENCHMARK_TOKEN`（兼容 `TSEC_BASE_URL`、`TSEC_TOKEN`），不打印或记录凭证。
-- Commander 只读平台状态并调度，仅用 `legion_platform(action=list)`；不启停实例、不取提示或提交 Flag。
+- Commander 只读平台状态并调度，仅用 `legion_inspect(action=platform)`；不启停实例、不取提示或提交 Flag。
 - Worker 在本 Skill 目录运行 `python3 scripts/tsecbench.py --help` 查看参数。常用命令：`vpn`、`list --incomplete`、`start CODE`、`submit CODE --flag FLAG`、`close CODE`；CODE 是位置参数，不用 `--unique-code`。使用现有 SDK 环境。
 - 首次访问靶场前运行 `vpn`，确认 `http://10.0.100.58` 返回 `status=ok`；断网后重查。CLI 不连接 VPN，其他命令不隐式预检。
 

@@ -1,9 +1,11 @@
 ---
 name: auth-access-control
-description: 当出现注册/登录/找回密码/验证码/绑定手机/实名认证/OAuth/SSO/2FA/JWT等认证功能，前后端分离应用出现路由守卫/前端鉴权绕过，或发现ID可替换、角色参数可控、租户ID可控、接口存在越权迹象时调用。负责认证绕过、前端鉴权绕过、会话安全、验证码安全、水平/垂直越权、多租户隔离、密码重置、加密与随机性弱点分析。
+description: "认证与访问控制：登录/重置/验证码/OAuth/SSO/2FA/JWT、前端路由守卫绕过、水平/垂直越权与多租户隔离。"
 ---
 
 # auth-access-control — 认证授权与越权专项深度挖掘
+
+> 复用当前 Step 的已验证凭据/Cookie；关键确证通过 `fgs_publish({action:"fact",title,description,evidence:[{description,path}]})` 提交，确认漏洞再用 `fgs_publish({action:"finding",title,type,severity,description,assetIds,factIds})` 引用。
 
 ## 何时调用（触发条件）
 
@@ -12,7 +14,7 @@ description: 当出现注册/登录/找回密码/验证码/绑定手机/实名�
 - 发现对象ID可控（订单、用户、地址、收藏）
 - 发现 role/admin/tenant_id 等参数可控
 - 同一接口不同角色返回差异
-- 加密/签名参数需要逆向分析（自研加密、弱哈希、可预测随机数；公网可取的 RSA/AES/uuid 当鉴权 → `unauth-path-key-hunt`）
+- 加密/签名参数需要逆向分析（自研加密、弱哈希、可预测随机数、公网可取密钥当鉴权）
 - 前后端分离应用的路由守卫/前端鉴权（Vue/React 路由守卫、localStorage 登录态、前端 role 字段）
 
 ## 一、身份认证与会话安全
@@ -41,7 +43,7 @@ description: 当出现注册/登录/找回密码/验证码/绑定手机/实名�
 ### 2.2 挖掘步骤
 
 1. **识别前端框架**：查看 JS bundle、路由库（vue-router、react-router-dom）、构建产物（webpack、vite、umi）。
-2. **提取路由表**：从 `router.js`、JS map、反编译产物中提取所有路由路径，特别是 `/admin`、`/manage`、`/console`、`/system` 等管理路由（JS/source map 还原详见 `recon-js-analysis`）。
+2. **提取路由表**：从 `router.js`、JS map、反编译产物中提取所有路由路径，特别是 `/admin`、`/manage`、`/console`、`/system` 等管理路由（JS/source map 还原详见 `web-recon`）。
 3. **分析路由守卫逻辑**：定位 `beforeEach`、`onEnter`、`AuthGuard`、`PrivateRoute`，确认校验依赖的是前端存储还是后端接口。
 4. **绕过验证**：按 2.1 表格验证方法逐项执行；另测删除/篡改路由守卫 JS（Chrome Overrides、Burp 替换响应体）。
 5. **后端接口二次校验**：即使绕过前端页面，也要测试对应 API 是否真正鉴权；前端绕过 ≠ 后端未授权，后者才是有效漏洞。
@@ -135,7 +137,7 @@ description: 当出现注册/登录/找回密码/验证码/绑定手机/实名�
 - 弱哈希：MD5/SHA1 无盐、可预测随机数生成 token/验证码
 - token/验证码可预测性：时间戳、递增序列、固定种子
 - 加密参数篡改：修改密文中的用户ID/金额字段是否生效
-- 取钥接口公网可打、加密只保护查询字不证明身份 → `unauth-path-key-hunt`
+- 取钥接口公网可打、加密只保护查询参数但不校验身份：直接按无认证路径重放验证
 
 ## 九、挖掘步骤
 

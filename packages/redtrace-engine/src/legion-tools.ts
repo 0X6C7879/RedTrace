@@ -16,6 +16,7 @@ import type { Store } from './store.ts'
 import type { Step, Goal, GraphPlanner } from './types.ts'
 import { HttpError } from './types.ts'
 import { LegionStore } from './legion-store.ts'
+import { boundNonExecResult } from './result-summary.ts'
 
 const CONCURRENCY_SAFE_LEGION_TOOLS: Record<string, (args: any) => boolean> = {
   legion_board: () => true,
@@ -48,8 +49,9 @@ export function legionTools(store: Store, actor: string, projectId: string | und
       if (commander && legion.campaign().status !== 'running') throw new HttpError(409, 'Commander is not running')
       if(!commander&&TASK_PLANNING_TOOLS.has(name)&&step&&(!taskTodoOwner(step,store)||store.assignment(store.run(actor))?.status!=='running'))throw new HttpError(409,'Planning ownership transferred to another task Agent')
       const result = await execute(args, signal)
-      if(commander&&benchmark&&['legion_spawn','legion_park','legion_reactivate','legion_reassign','legion_commander_model','legion_adjust','legion_transfer'].includes(name))legion.checkpointState(projectId!,name)
-      const value = JSON.parse(JSON.stringify(result)); return { content: [{ type: 'text', text: JSON.stringify(value) }], details: value, ...((typeof terminate === 'function' ? terminate(args) : terminate) ? { terminate: true } : {}) } },
+      if(commander&&benchmark&&['legion_spawn','legion_park','legion_reactivate','legion_reassign','legion_commander_model','legion_adjust'].includes(name))legion.checkpointState(projectId!,name)
+      const value = JSON.parse(JSON.stringify(result))
+      return boundNonExecResult(name, args, { content: [{ type: 'text' as const, text: JSON.stringify(value) }], details: value, ...((typeof terminate === 'function' ? terminate(args) : terminate) ? { terminate: true } : {}) }) },
   })
   const project = (args: any) => { if (commander) { store.project(projectId!); return projectId! }; return projectId! }
   const scope: Record<string, TSchema> = commander ? { projectId: Type.String() } : {}
@@ -141,10 +143,8 @@ export function legionTools(store: Store, actor: string, projectId: string | und
         })
       }
     tools.push(
-      tool('legion_accept',"验收本任务根 Goal 并结束；先留证据/结清同伴，由本任务释放已完成实例。只传 expectedVersion,evidenceIds。",Type.Object({expectedVersion:Type.Integer({minimum:1}),evidenceIds:Type.Array(text,{minItems:1})},{additionalProperties:false}),accept,true),
       tool('legion_goal',"在分配的任务 Graph 内新建证据驱动阶段 Goal。",Type.Object({description:text,parentId:Type.Optional(text)},{additionalProperties:false}),args=>scoped.addGoal(projectId!,args.description,args.parentId??step.goalId,actor)),
-      tool('legion_update_goal',"修订/验收本任务阶段 Goal；根 Goal 达成自动走 accept 的收尾，不取消自身。",Type.Object({id:text,expectedVersion:Type.Integer({minimum:1}),description:Type.Optional(text),status:Type.Optional(Type.Union([Type.Literal('open'),Type.Literal('achieved'),Type.Literal('cancelled')])),evidenceIds:Type.Optional(Type.Array(text,{minItems:1}))},{additionalProperties:false}),async(args,signal)=>{if(args.id===step.goalId&&args.status==='achieved'){const goal=scoped.node<Goal>(projectId!,args.id,'goal');if(args.description!==undefined&&args.description!==goal.description)throw new HttpError(422,'Root goal description is immutable');return accept({expectedVersion:args.expectedVersion,evidenceIds:args.evidenceIds??goal.evidenceIds},signal)}if(args.status==='achieved')verifyGoalEvidence(scoped,args.evidenceIds??scoped.node<Goal>(projectId!,args.id,'goal').evidenceIds);return scoped.updateGoal(projectId!,args.id,args)},args=>args.id===step.goalId&&args.status==='achieved'),
-      tool('legion_confirm_transfer',"用本任务 Fact 确认已重验的转移经验。",Type.Object({id:text,factIds:Type.Array(text,{minItems:1})},{additionalProperties:false}),args=>experience().confirm(args.id,projectId!,args.factIds)),
+      tool('legion_update_goal',"修订/验收阶段 Goal 或根 Goal；验收根 Goal（id=根 Goal，status=\"achieved\"，传 expectedVersion 与确证 evidenceIds）自动完成收尾与已完成实例清理，不取消自身。",Type.Object({id:text,expectedVersion:Type.Integer({minimum:1}),description:Type.Optional(text),status:Type.Optional(Type.Union([Type.Literal('open'),Type.Literal('achieved'),Type.Literal('cancelled')])),evidenceIds:Type.Optional(Type.Array(text,{minItems:1}))},{additionalProperties:false}),async(args,signal)=>{if(args.id===step.goalId&&args.status==='achieved'){const goal=scoped.node<Goal>(projectId!,args.id,'goal');if(args.description!==undefined&&args.description!==goal.description)throw new HttpError(422,'Root goal description is immutable');return accept({expectedVersion:args.expectedVersion,evidenceIds:args.evidenceIds??goal.evidenceIds},signal)}if(args.status==='achieved')verifyGoalEvidence(scoped,args.evidenceIds??scoped.node<Goal>(projectId!,args.id,'goal').evidenceIds);return scoped.updateGoal(projectId!,args.id,args)},args=>args.id===step.goalId&&args.status==='achieved'),
     )
   }
   if (!benchmark && step && isGraphPlannerRole(step?.role)) tools.push(tool('legion_report',"按需请求确证 Finding 报告，优先原 Worker/Session；上下文不可用才增 report-only Worker。确需独立整合才用 independent=true。",Type.Object({findingId:text,independent:Type.Optional(Type.Boolean())},{additionalProperties:false}),args=>store.requestFindingReport(projectId!,args.findingId,args.independent)))
@@ -161,8 +161,7 @@ export function legionTools(store: Store, actor: string, projectId: string | und
     const definition={description:text,sourceIds:Type.Array(text,{minItems:1,uniqueItems:true}),goalId:Type.Optional(text),dependsOn:Type.Optional(Type.Array(text,{uniqueItems:true})),specialist:Type.Optional(specialistSchema),priority:Type.Optional(Type.Integer()),executionProfile:Type.Optional(Type.Union([Type.Literal('direct'),Type.Literal('isolated')]))}
     const dispatch=(args:any)=>legion.spawn(projectId!,{...args,role:executorRole(store.project(projectId!).mode),graphId:step.graphId!,taskKey:step.taskKey!,parentRunId:actor})
     tools.push(
-      tool('legion_step',"本任务排队 Step：sourceIds 为已有证据，dependsOn 等前置 Step 完成并有 Fact 才 claim，不等执行。平台完成后仅派实例清理/验收所需留存证据，不再攻击。",Type.Object(definition,{additionalProperties:false}),dispatch),
-      tool('legion_steps',"原子批量排 Step，可含依赖阻塞阶段；Max Step 限 claim 不限创建，sourceIds 仅用已有证据。",Type.Object({steps:Type.Array(Type.Object(definition,{additionalProperties:false}),{minItems:1})},{additionalProperties:false}),args=>store.transaction(()=>args.steps.map(dispatch))),
+      tool('legion_step',"本任务排队 Step（同轮可并发调用多次排多个独立方向）：sourceIds 为已有证据，dependsOn 等前置 Step 完成并有 Fact 才 claim，不等执行。平台完成后仅派实例清理/验收所需留存证据，不再攻击。",Type.Object(definition,{additionalProperties:false}),dispatch),
       tool('legion_update_step',"修订、重试或取消本任务 Worker Step；重试前检查 Trace/输出，不改其他任务。",Type.Object({id:text,expectedVersion:Type.Integer({minimum:1}),description:Type.Optional(text),sourceIds:Type.Optional(Type.Array(text,{minItems:1})),status:Type.Optional(Type.Union([Type.Literal('pending'),Type.Literal('cancelled')])),mode:Type.Optional(Type.Union([Type.Literal('amend'),Type.Literal('replace')]))},{additionalProperties:false}),args=>{const target=scoped.node<Step>(projectId!,args.id,'step');if(target.id===step.id)throw new HttpError(422,'Use legion_plan_done to finish a planning round');return scoped.updateStep(projectId!,args.id,args,'planner_cancelled')}),
       tool('legion_read_run',"先读 Audit 摘要索引；query 搜索，after/before 分页，eventId 展开单条原文。默认不含 Thinking/重复参数。",Type.Object({runId:text,after:Type.Optional(Type.Integer({minimum:0})),before:Type.Optional(Type.Integer({minimum:1})),limit:Type.Optional(Type.Integer({minimum:1,maximum:100})),query:Type.Optional(text),eventId:Type.Optional(Type.Integer({minimum:1})),includeThinking:Type.Optional(Type.Boolean())},{additionalProperties:false}),args=>readRunTrace(store,projectId!,args.runId,args,step.graphId??undefined)),
       tool('legion_triggers',"分页读未处理 Graph 事件；读取仅交付，不确认处理。",Type.Object({after:Type.Optional(Type.Integer({minimum:0})),limit:Type.Optional(Type.Integer({minimum:1,maximum:100}))},{additionalProperties:false}),args=>{const planner=store.assignment(store.run(actor)) as GraphPlanner;if(args.after!==undefined&&args.after>planner.cursor.delivered)throw new HttpError(422,'Cannot skip undelivered events');return store.plannerEvents(planner,args.after,args.limit)}),
@@ -178,8 +177,6 @@ export function legionTools(store: Store, actor: string, projectId: string | und
   )}
   if (commander) tools.push(
     tool('legion_hint',"将用户指令写成本 Graph 未验证 Hint，再通知 Planner 并跟踪送达；不广播含糊 Hint，不自行规划。",Type.Object({projectId:text,graphId:text,content:text}),args=>store.forGraph(project(args),args.graphId).addInput(project(args),'hint',args.content,'main')),
-    tool('legion_transfer',"将确证源经验转为目标未验证 Hint；目标独立重验，不复制 Fact。",Type.Object({sourceId:Type.Integer({minimum:1}),targetProject:text,taskKey:text,brief:text}),args=>experience().transfer(args.sourceId,args.targetProject,args.taskKey,args.brief)),
-    tool('legion_confirm_transfer',"目标重验转移经验后记录该任务实际 Fact ID。",Type.Object({id:text,projectId:text,factIds:Type.Array(text,{minItems:1})}),args=>experience().confirm(args.id,args.projectId,args.factIds)),
     tool('legion_commander_model', "选下轮配置内 Commander 模型，存 STATE 并等本轮结清；不建 key 池/模型 fallback。",Type.Object({worker:text}),args=>{if(!config?.workers.some(w=>w.name===args.worker&&w.enabled&&w.roles?.includes(coordinatorRole(benchmark?'benchmark':'standard'))))throw new HttpError(422,'Invalid Commander route');const c=legion.campaign();c.nextWorker=args.worker;legion.saveCampaign(c);return{nextWorker:args.worker}}),
     tool('legion_models', "读配置内角色模型/容量，不含凭据；provider 轮询仍由 DSH 管。",Type.Object({}),()=>config?.workers.map(w=>({name:w.name,roles:w.roles,provider:w.provider,model:w.model,enabled:w.enabled,maxRunning:w.maxRunning,priority:w.priority}))??[]),
     tool('legion_reassign', "在确证安全工具边界按 STATE 将活动 Worker 换为同角色模型/新 Run，不重放未决调用。",Type.Object({projectId:text,runId:text,nextWorker:text,summary:text}),args=>{const run=store.run(args.runId);if(run.projectId!==args.projectId||!run.stepId)throw new HttpError(403,'Run belongs to another Project');const step=store.node<Step>(args.projectId,run.stepId,'step');if(!config?.workers.some(w=>w.enabled&&w.name===args.nextWorker&&w.roles?.includes(executionRole(store.project(projectId!).mode,step.role))))throw new HttpError(422,'Replacement route does not support this role');return legion.requestHandoff(run.id,args.summary,args.nextWorker)}),
@@ -202,8 +199,8 @@ export function legionTools(store: Store, actor: string, projectId: string | und
   if(!benchmark) {
     const standardTool = (t: AgentTool) => ({...t, description: t.description.replaceAll('Commander','Main').replaceAll('Soldier','Worker')})
     if(!commander && isGraphPlannerRole(step?.role)) return tools.map(standardTool)
-    const allowed = new Set(commander ? ['legion_state','legion_roster','legion_experience_search','legion_experience_capture','legion_message','legion_inbox','legion_wait','legion_hint','legion_evidence_read','legion_read_run','legion_commander_model','legion_models','legion_park','legion_reactivate','legion_stop','legion_read_changes','legion_read_node','legion_finish'] : ['legion_state','legion_message','legion_inbox','legion_wait','legion_handoff'])
+    const allowed = new Set(commander ? ['legion_state','legion_roster','legion_experience_search','legion_experience_capture','legion_message','legion_inbox','legion_hint','legion_evidence_read','legion_read_run','legion_commander_model','legion_models','legion_park','legion_reactivate','legion_stop','legion_read_changes','legion_read_node','legion_finish'] : ['legion_state','legion_message','legion_inbox','legion_wait','legion_handoff'])
     return tools.filter(t=>allowed.has(t.name)).map(standardTool)
   }
-  return tools.filter(t=>step?.role==='general' || t.name==='legion_experience_search'&&!!step&&taskTodoOwner(step,store) || !['legion_experience_capture','legion_experience_search','legion_confirm_transfer','legion_roster'].includes(t.name)).map(t=>t.name==='legion_roster'?roster:t)
+  return tools.filter(t=>step?.role==='general' || t.name==='legion_experience_search'&&!!step&&taskTodoOwner(step,store) || !['legion_experience_capture','legion_experience_search','legion_roster'].includes(t.name)).map(t=>t.name==='legion_roster'?roster:t)
 }

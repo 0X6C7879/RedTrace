@@ -121,18 +121,28 @@ export class AutoEnricher {
   private readonly getConfig: () => EngineConfig
   private readonly matcher?: KnowledgeMatcher
   private readonly maxMatches: number
+  private readonly maxConcurrency: number
+  private readonly maxEnrichedKeys: number
   private readonly enriched = new Set<string>()
   private readonly inflight = new Set<Promise<void>>()
+  private readonly queue: Array<() => void> = []
   private readonly abort = new AbortController()
+  private running = 0
   private started = false
   private closed = false
   private readonly onFact = (fact: Fact) => { this.schedule(fact) }
 
-  constructor(store: Store, getConfig: () => EngineConfig, options: { matcher?: KnowledgeMatcher; maxMatches?: number } = {}) {
+  constructor(store: Store, getConfig: () => EngineConfig, options: { matcher?: KnowledgeMatcher; maxMatches?: number; maxConcurrency?: number; maxEnrichedKeys?: number } = {}) {
     this.store = store
     this.getConfig = getConfig
     this.matcher = options.matcher
     this.maxMatches = options.maxMatches ?? 10
+    this.maxConcurrency = Math.max(1, Math.floor(options.maxConcurrency ?? 6))
+    this.maxEnrichedKeys = Math.max(1, Math.floor(options.maxEnrichedKeys ?? 10_000))
+  }
+
+  get enrichedCount(): number {
+    return this.enriched.size
   }
 
   start() {
@@ -152,14 +162,52 @@ export class AutoEnricher {
     await this.idle()
   }
 
+  private rememberEnriched(key: string) {
+    this.enriched.add(key)
+    while (this.enriched.size > this.maxEnrichedKeys) {
+      const oldest = this.enriched.values().next().value
+      if (oldest === undefined) break
+      this.enriched.delete(oldest)
+    }
+  }
+
+  private enqueue(work: () => Promise<void>): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      const start = () => {
+        this.running++
+        Promise.resolve()
+          .then(() => {
+            if (this.closed || this.abort.signal.aborted) return
+            return work()
+          })
+          .then(resolve, reject)
+          .finally(() => {
+            this.running--
+            this.drain()
+          })
+      }
+      if (this.running < this.maxConcurrency) start()
+      else this.queue.push(start)
+    })
+  }
+
+  private drain() {
+    while (this.running < this.maxConcurrency && this.queue.length > 0) {
+      const next = this.queue.shift()!
+      next()
+    }
+  }
+
   private schedule(fact: Fact) {
     if (this.closed || fact.creator === 'enrich' || !fact.observation?.candidate) return
     const query = extractEnrichQuery(fact)
     if (!query) return
     const dedupeKey = `${fact.projectId}\u0000${fact.graphId ?? ''}\u0000${query.handle}`
     if (this.enriched.has(dedupeKey)) return
-    this.enriched.add(dedupeKey)
-    const task = this.run(fact, query).catch(() => {}).finally(() => { this.inflight.delete(task) })
+    this.rememberEnriched(dedupeKey)
+    const task = this.enqueue(() => this.run(fact, query))
+      .catch(() => {})
+      .finally(() => { this.inflight.delete(task) })
     this.inflight.add(task)
   }
 

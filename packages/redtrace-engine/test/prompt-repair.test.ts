@@ -103,7 +103,7 @@ for (const mode of ['standard','benchmark'] as const) test(mode+' Goal acceptanc
     const corrupt = scoped.addGoal(p.id,'reject corrupt retained bytes',graph.goalId)
     await assert.rejects(accept(corrupt,[retained.id]),/hash/i)
     const rootGoal = scoped.node<Goal>(p.id,graph.goalId,'goal')
-    await tools.find(t=>t.name==='legion_accept')!.execute('root',{expectedVersion:rootGoal.version,evidenceIds:[audited.id]})
+    await accept(rootGoal,[audited.id])
     assert.equal(scoped.node<Goal>(p.id,graph.goalId,'goal').status,'achieved')
   } finally { store.close(); rmSync(root,{recursive:true,force:true}) }
 })

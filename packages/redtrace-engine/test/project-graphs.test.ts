@@ -68,13 +68,13 @@ test('three task Workers share Scheduler capacity concurrently and initial Hints
  }finally{release();await scheduler.close();s.close()}
 })
 
-test('Planner yields its Project slot while other Projects remain active',async()=>{
+test('Standard Main omits legion_wait even when other Projects remain active',async()=>{
  const s=new Store(':memory:');try{const p=create(s,'A'),q=create(s,'B'),l=new LegionStore(s,p.id);l.claimCommand();l.saveCampaign({...l.campaign(),workerName:'commander'})
  const route:Worker={name:'commander',roles:['commander'],provider:'mock',model:'fixture',enabled:true,maxRunning:2,priority:0,backend:'mock'}
  let tools=legionTools(s.forProject(p.id),'commander',p.id,null,()=>{},{workers:[route],maxProjectWorkers:1} as any)
- const single=await tools.find(t=>t.name==='legion_wait')!.execute('',{projectId:p.id,after:0});assert.equal((single.details as {mustFinish:boolean}).mustFinish,true)
+ assert.equal(tools.some(t=>t.name==='legion_wait'),false);assert.equal(tools.some(t=>t.name==='legion_finish'),true)
  const step=s.addStep(q.id,{description:'other Project',sourceIds:['origin']});s.claim(q.id,'execute',worker,step.id)
  tools=legionTools(s.forProject(p.id),'commander',p.id,null,()=>{},{workers:[route],maxProjectWorkers:5} as any)
- const other=await tools.find(t=>t.name==='legion_wait')!.execute('',{projectId:p.id,after:0});assert.equal((other.details as {mustFinish:boolean}).mustFinish,true)
+ assert.equal(tools.some(t=>t.name==='legion_wait'),false);assert.equal(tools.some(t=>t.name==='legion_finish'),true)
  }finally{s.close()}
 })

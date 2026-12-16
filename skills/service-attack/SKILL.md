@@ -1,6 +1,6 @@
 ---
 name: service-attack
-description: "直连网络服务攻击链。用于已经识别/枚举的非专门领域服务，从数据库、数据存储、文件/远程访问、基础设施、消息队列、DNS/网络服务、打印机/MFP/NAS/BMC/网络设备等服务入口继续利用到凭据、代码执行、主机控制、横向能力或新的独立身份。由操作者选择具体攻击链；不自动切换模块。"
+description: "直连网络服务利用链：数据库/缓存、SMB/SSH/RDP/WinRM、消息队列、DNS、NAS/BMC/基础设施服务到凭据、命令执行或主机控制。"
 ---
 
 # /service-attack — 直连服务利用
@@ -17,7 +17,7 @@ description: "直连网络服务攻击链。用于已经识别/枚举的非专�
 
 读取当前 Step 契约、引用的 Fact 与已有证据文件，只按已验证通道和凭据继续；按当前链路只加载必要 reference。
 监听、权限或认证失败时核对反馈与前置条件，尝试授权范围内的有效替代路径；不等待操作者选择模块，也不伪造成功。
-将关键命令、输出和可复用进展保存到工作目录证据文件；关键突破及时 `fgs_publish (action=fact)`。当前目标仍有可执行路径时自动继续，跨题调度交给 Commander，同题协作交给 General。
+将关键命令、输出和可复用进展保存到工作目录证据文件；关键突破及时 `fgs_publish (action=fact)`。当前目标仍有可执行路径时自动继续，全局资源调度交协调者，同题/同图协作交任务 Planner。
 收尾遵循当前 Mission 和可见工具。可交付成果用 `fgs_publish (action=finding)` 引用 Fact。
 
 ---
@@ -65,28 +65,9 @@ Scanner banner/CVE hit 不算成功；operator 已选 direct-service 路径后�
 
 ---
 
-## 0.5 Endpoint Defense Boundary — 可选 /edr-bypass Handoff
+## 0.5 防护边界
 
-`/service-attack` 自己负责 service auth/config/protocol/CVE primitive 到 execution/shell/control。
-
-```text
-service ACL/auth/config blocks primitive
-→ 留 /service-attack
-
-service-side command execution 已确认
-+ 当前 payload 被 host endpoint AV/EDR/AMSI/application-control 阻断
-→ operator may select /edr-bypass
-→ 解决后返回 /service-attack
-→ 完成当前 direct-service chain
-```
-
-例如：
-
-```text
-MSSQL xp_cmdshell disabled      → Service
-xp_cmdshell permission denied   → Service
-xp_cmdshell 'whoami' 成功，但 payload.exe 被 Defender 杀 → EDR handoff
-```
+本模块自己负责服务认证/配置/协议/CVE 原语到执行或主机控制。服务 ACL/认证/配置拒绝时继续排查替代路径；若服务侧命令执行已确认但落地 payload 被终端 AV/EDR/AMSI 拦截，记录 `observation.outcome="blocked"` 并优先尝试无落地/协议原生替代路径。
 
 ---
 
@@ -204,4 +185,4 @@ vendor + exact model/product
 
 ## 完成后
 
-写入 `./notes.md`。按「开局与收尾」提交真实 Fact 后继续当前目标。
+将关键证据写入工作目录证据文件，按「开局与收尾」提交真实 Fact 后继续当前目标。

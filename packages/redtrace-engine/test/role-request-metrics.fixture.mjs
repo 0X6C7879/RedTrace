@@ -61,7 +61,7 @@ try{
  assert(!names.includes('legion_todo'));assert(!names.includes('legion_experience'));assert(!names.includes('legion_roster'));assert(names.includes('bash'));assert(JSON.stringify(requests[0].messages).includes('taskPlanner'))
  for(const request of requests.slice(1))for(const m of request.messages.filter(m=>m.role==='tool')){assert(!text(m).includes('acknowledgementBoundary'));assert(!text(m).includes('planningCapacity'))}
  }
- if(label==='Benchmark Soldier'){assert(names.includes('legion_todo'));assert(names.includes('legion_experience'));const catalog=JSON.stringify(requests[0].messages);for(const name of ['tsecbench-api','ctf-web','stagnation-recovery'])assert(catalog.includes('`'+name+'`'),'missing Skill '+name)}
+ if(label==='Benchmark Soldier'){assert(names.includes('legion_todo'));assert(names.includes('legion_experience'));const catalog=JSON.stringify(requests[0].messages);for(const name of ['tsecbench-api','ctf-web','capability-primitive-search'])assert(catalog.includes('`'+name+'`'),'missing Skill '+name)}
  }
  for(const label of ['Benchmark General','General Planner']){
  const next=payloads(captures[label].at(-1)).findLast(p=>p?.plannerRound||p?.frontier)

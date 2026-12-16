@@ -14,27 +14,51 @@ export const domainAction = (name:string) => {
 }
 export const originalTool = (name:string,action:unknown) => typeof action==='string'?TOOL_DOMAINS[name]?.[action]:undefined
 export const rewriteToolNames = (text: string): string => native().rewriteToolNames(text)
-const descriptions:Record<string,string>={
- webshell_manage:'test 探测已知端点；register 共享已验证配置。注册≠连接成功，不猜凭据。',
- c2_manage:'listener 创建；session 注册直连；credential/profile 存储；kinds 列类型。注册≠认证成功，保留来源证据。',
- c2_payload:'oneliner 命令；build Go beacon；external adapter Payload。仅用分配且授权的 listener/目标。',
- fgs_query:'overview 分页摘要/单节点（detail=doc 展开证据）；changes 增量元数据，读取≠确认处理。',
- fgs_publish:'fact 增量确证，含实测否定；finding 本目标已验证且有 Fact ID 支撑的漏洞。API/工具故障不是攻击 Fact。',
- evidence_query:'run 读 Run 大结果(ev-*)；project/legion 分页读 Project hash 校验证据(artifact-*)。',
- legion_inspect:'仅用所列调度/FGS action；Run 先摘要/搜索/分页，按需原文。读取不确认处理。',
- legion_task:'spawn 派任务；adjust 调整/取消；reassign 结清后换模型；park/reactivate 停止/结清后恢复。',
- legion_plan:'step/steps 单个/原子批量排队；update_step 修订/取消；goal/update_goal 阶段；accept 凭证验收；done 存 STATE/确认已处理事件；stop 止损；report 按需交付；hint 未验证输入。Max Step 仅限 claim 的执行。',
- legion_todo:'读/替换完整任务 TodoList；仅所属 Planner 可写，完成须验收标准及留存 Fact 证据。',
- legion_messages:'read 持久收件箱；send 向授权 actor 发 HELP/REPORT/MESSAGE；wait 结束 Planner 巡检/等事件。送达≠处理/证据。',
- legion_models_manage:'list 配置内模型；select 选下轮路由，不改 provider/推理配置。',
- legion_platform:'list 刷新任务/结果；hint 须明确确认扣分才可购买。',
- legion_experience:'search/capture 确证源经验；transfer 为目标未验证情报；confirm 须实际目标 Fact。',
- knowledge_query:'search 离线 CVE/模板；match 组件/版本/前提；read 按 ID/字节分页读原文。匹配≠漏洞确证。',
- resource_manage:'list/get 本 Project 共享资源；register 有已知配置/来源证据的通道/材料。secret 留服务端，不批量猜凭据。',
- remote_files:'经已建立授权通道操作远程文件；源/目的范围及风险检查不变。',
- pivot_manage:'socks 创建；validate 验路径；paths 列表；close 停止。复用授权会话，能力检查不变。'
-}
 type Tool = {name:string;description:string;parameters:any;timeoutMs?:number;isConcurrencySafe?:(args:any)=>boolean;execute:(...args:any[])=>any}
+/** Per-action descriptions so roles only see guidance for actions they actually hold. */
+const actionDescriptions: Record<string, Record<string, string>> = {
+  webshell_manage: { test: 'test 探测已知端点', register: 'register 共享已验证配置' },
+  c2_manage: { listener: 'listener 创建监听', session: 'session 注册直连', credential: 'credential 存共享凭据', profile: 'profile 存通信配置', kinds: 'kinds 列监听类型' },
+  c2_payload: { oneliner: 'oneliner 生成命令', build: 'build 编译 Go beacon', external: 'external 生成外部 adapter Payload' },
+  fgs_query: { overview: 'overview 分页索引/单节点(detail=doc 展开证据)', changes: 'changes 增量元数据', frontier: 'frontier 攻击面定长视图(按 handle 聚合/分页明细)' },
+  fgs_publish: { fact: 'fact 增量确证(含实测否定，非 API/工具故障)', finding: 'finding 本目标已验证且有 Fact 支撑漏洞' },
+  evidence_query: { run: 'run 读 Run 大结果(ev-*)', project: 'project 分页读校验 Artifact(artifact-*)', legion: 'legion 分页读 Project Artifact', execution: 'execution 查本 Graph producer Run/Trace(run_id+event_id 核对原文)' },
+  legion_inspect: { board: 'board 精简全局板', roster: 'roster 活动 Run/性能', run: 'run 查 Run Trace(先摘要/搜索)', changes: 'changes 增量事件', node: 'node 读 FGS 节点(detail=doc 展开)', triggers: 'triggers 未处理 Graph 事件', platform: 'platform 刷新平台任务/结果' },
+  legion_task: { spawn: 'spawn 派任务', adjust: 'adjust 调优先级/取消', reassign: 'reassign 结清后换模型', park: 'park 暂停并记恢复条件', reactivate: 'reactivate 结清旧执行后恢复' },
+  legion_plan: { step: 'step 排队单步(同轮可并发多次)', update_step: 'update_step 修订/重试/取消', goal: 'goal 建阶段 Goal', update_goal: 'update_goal 修订/验收阶段或根 Goal(根 Goal achieved 自动收尾)', done: 'done 存 STATE/确认事件结束本轮', stop: 'stop 方向耗尽止损', report: 'report 按需交付报告', hint: 'hint 将用户指令写成本 Graph 未验证 Hint' },
+  legion_todo: { read: 'read 读任务 TodoList', write: 'write 替换完整 TodoList(完成须 Fact 验收)' },
+  legion_messages: { read: 'read 持久收件箱', send: 'send 向授权 actor 发 HELP/REPORT/MESSAGE', wait: 'wait 结束巡检或等事件' },
+  legion_models_manage: { list: 'list 配置内模型', select: 'select 选下轮协调模型' },
+  legion_experience: { search: 'search 查确证源经验(非目标 Fact)', capture: 'capture 以确证 Fact 保存经验' },
+  knowledge_query: { search: 'search 查离线 CVE/模板或按 id/candidate_id 核对版本与前提', read: 'read 分页读原文' },
+  resource_manage: { list: 'list 列共享资源', get: 'get 读单资源/任务/审计', register: 'register 注册已验证通道/材料(secret 留服务端)' },
+  remote_files: { read: 'read 读文件', write: 'write 写文本', upload: 'upload SFTP 上传 Artifact', download: 'download SFTP 下载为 Artifact' },
+  pivot_manage: { socks: 'socks 建隧道', validate: 'validate 验路径', paths: 'paths 列路由', close: 'close 停路由' },
+}
+const domainNotes: Record<string, string> = {
+  webshell_manage: '注册≠连通，不猜凭据。',
+  c2_manage: '注册≠认证成功，保留来源证据。',
+  c2_payload: '仅用授权 listener/目标。',
+  fgs_query: '读取≠确认处理。',
+  legion_inspect: '读取≠确认处理。',
+  legion_messages: '送达≠处理/证据。',
+  knowledge_query: '匹配≠漏洞确证。',
+  resource_manage: '不批量猜凭据。',
+  remote_files: '经已建立授权通道操作。',
+  pivot_manage: '复用授权会话。',
+}
+function domainDescription(name: string, members: Array<{ action: string; tool: Tool }>, common: string[]): string {
+  const byAction = actionDescriptions[name] ?? {}
+  const summary = members.map(m => byAction[m.action] ?? m.action).join('；')
+  const note = domainNotes[name]
+  const head = summary + (note ? (summary ? '。' : '') + note : '')
+  if (members.length <= 1) return head
+  return head + members.map(({ action, tool }) => {
+    const required = new Set(tool.parameters.required ?? [])
+    const fields = Object.keys(tool.parameters.properties ?? {}).filter(key => !common.includes(key)).map(key => key + (required.has(key) ? '' : '?')).join(',')
+    return fields ? '\n' + action + '(' + fields + ')' : ''
+  }).join('')
+}
 /** Validate only the selected action; unrelated union branches are not repair instructions. */
 export function actionParameters(parameters: any, input: any): any {
   const branch = parameters.anyOf?.find((schema: any) => schema.properties?.action?.const === input?.action || schema.properties?.action?.enum?.includes(input?.action))
@@ -66,14 +90,10 @@ export function domainTools<T extends Tool>(tools:T[], allowed:(name:string)=>bo
     const timeouts=members.map(m=>m.tool.timeoutMs).filter((ms):ms is number=>typeof ms==='number')
     const timeoutMs=timeouts.length?Math.max(...timeouts):undefined
     result.push({...members[0].tool,name,label:name,parameters,...(timeoutMs!==undefined?{timeoutMs}:{}),
-      // List only branch-specific fields; fields hoisted into the common
-      // top-level required are already enforced by the schema, so restating
-      // them (e.g. step(description)) is redundant prompt text.
-      description: (descriptions[name] ?? '') + (members.length > 1 ? members.map(({action,tool}) => {
-        const required = new Set(tool.parameters.required ?? [])
-        const fields = Object.keys(tool.parameters.properties ?? {}).filter(key => !common.includes(key)).map(key => key + (required.has(key) ? '' : '?')).join(',')
-        return fields ? '\n' + action + '(' + fields + ')' : ''
-      }).join('') : ''),
+      // Build descriptions only from enabled members so subset roles never see
+      // unauthorized actions; fields hoisted into common top-level required are
+      // omitted from branch signatures.
+      description: domainDescription(name, members, common),
       isConcurrencySafe(input: unknown) {
         if (!input || typeof input !== 'object' || Array.isArray(input)) return false
         const { action, ...values } = input as Record<string, unknown>

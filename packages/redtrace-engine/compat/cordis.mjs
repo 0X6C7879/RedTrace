@@ -15,7 +15,7 @@ import { createEngine } from '../src/index.ts'
 import { createPlanGuard } from '../src/plan-guard.ts'
 import { taskTodoOwner, taskTodoPlanner } from '../src/legion-todos.ts'
 import { legionTools } from '../src/legion-tools.ts'
-import { taskPlanningContext, efficiencyToolAvailable, graphTools, activityPrompt, activityLimits, graphUpdate, livePlan, launchContext, reportContext, runMock } from '../src/runner.ts'
+import { taskPlanningContext, efficiencyToolAvailable, graphTools, activityPrompt, activityLimits, graphUpdate, livePlan, launchContext, reportContext, runMock, PROMPT_CONTEXT_ORDERS } from '../src/runner.ts'
 import { verbTools, verbToolAvailable, resourceTools, projectRemotePrerequisites, remoteToolPrereqSatisfied } from '../src/capability-verbs.ts'
 import { PluginManager, registerPluginRoutes } from '../../redtrace-dsh/lib/plugins.js'
 import { load, mount, repoRoot } from '../../redtrace-dsh/lib/loader.js'
@@ -277,8 +277,8 @@ export async function apply(ctx, options) {
         // Native spill reads retain the existing archived-evidence recovery allowance.
         scoped.tools.guard(exec => planGuard.check({ name: exec.name === 'read' && ownSpillRead(exec) === undefined ? 'evidence_read' : exec.name, rootCallId: String(exec.rootCallId),arguments:exec.arguments }))
       }
-      if (!reporting) scoped.systemPrompt.context({ name: 'redtrace:task-planning', order: 3, required: true, interpolate: false, text: () => {const {coordinator,taskPlanner}=taskPlanningContext(store,step);return JSON.stringify({coordinator,taskPlanner})} })
-      if (!reporting) scoped.systemPrompt.context({ name: 'redtrace:live-plan', order: 2, required: true, interpolate: false,
+      if (!reporting) scoped.systemPrompt.context({ name: 'redtrace:task-planning', order: PROMPT_CONTEXT_ORDERS.TASK_PLANNING, required: true, interpolate: false, text: () => {const {coordinator,taskPlanner}=taskPlanningContext(store,step);return JSON.stringify({coordinator,taskPlanner})} })
+      if (!reporting) scoped.systemPrompt.context({ name: 'redtrace:live-plan', order: PROMPT_CONTEXT_ORDERS.LIVE_PLAN, required: true, interpolate: false,
         text: () => livePlan(store, run.id) })
       // The DSH tools runtime projects parameters as lossless JSON; the graph
       // and verb tools carry typebox symbol annotations, so detach them into
@@ -417,7 +417,7 @@ export async function apply(ctx, options) {
         const concludeLead = timedOut ? '已进入超时收尾' : '尚未调用收尾工具结束本轮'
         prompt(rewriteToolNames(planning ? '结束本轮规划：检查新 Fact、Worker Trace 和 Output，保持未获证据的 Todo 未完成，保存 STATE 并调用 legion_plan_done；不要等待 Worker，不要伪造 Fact。' : reporting ? `${concludeLead}。只根据已读取的真实证据完成本漏洞报告，缺失内容明确标注未提供或未验证，调用 update_finding_report 保存；不得重新探测或伪造证据。` : run.activity === 'execute'
           ? taskTodoOwner(step,store)
-            ? `${concludeLead}：保存已有确证和 STATE；任务 Goal 已获证明时调用 legion_accept，否则用 legion_task_stop 如实记录未完成原因。题目未解决时保留容器，不伪造 Fact 或宣称成功。`
+            ? `${concludeLead}：保存已有确证和 STATE；任务根 Goal 已获证明时调用 legion_update_goal({id,status:"achieved",expectedVersion,evidenceIds})，否则用 legion_task_stop 如实记录未完成原因。题目未解决时保留容器，不伪造 Fact 或宣称成功。`
             : `${concludeLead}：成功完成 Step 时提交已有真实证据支持的 Fact，再调用 finish_step；API、工具或执行故障且没有目标证据时，用 finish_step({status:"failed",summary:真实故障原因}) 结束，不伪造 Fact。题目未解决时保留容器。`
           : '仅处理已交付证据、保存 STATE 并结束本轮，不再执行外部操作。'))
         await wait(limits.concludeTimeout)

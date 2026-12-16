@@ -270,7 +270,7 @@ test('projectRemotePrerequisites gates post-exploitation domains by project reso
 test('live DSH Worker session hides post-exploitation domains initially and unlocks them on the next step after resource creation', { timeout: 60000 }, async () => {
   const { spawn } = await import('node:child_process')
   const { createServer: createNetServer } = await import('node:net')
-  const { symlinkSync } = await import('node:fs')
+  const { mkdirSync, symlinkSync, writeFileSync } = await import('node:fs')
   const { setTimeout: delay } = await import('node:timers/promises')
   const { Configuration } = await import('../src/config.ts')
   const { Store } = await import('../src/store.ts')
@@ -309,6 +309,8 @@ test('live DSH Worker session hides post-exploitation domains initially and unlo
   try {
     await new Promise<void>(resolve => model.listen(0, '127.0.0.1', resolve))
     const cfg = new Configuration(root); cfg.initialize()
+    mkdirSync(path.join(root, '.redtrace'), { recursive: true })
+    writeFileSync(path.join(root, '.redtrace', 'plugins.json'), JSON.stringify({ version: 1, enabled: ['redtrace-c2', 'redtrace-webshell'] }))
     cfg.commit(cfg.read().revision, raw => {
       raw.providers = { fixture: { api: 'openai-completions', base_url: `http://127.0.0.1:${(model.address() as { port: number }).port}/v1`, api_key: 'fixture', models: [{ id: 'fixture', context_window: 100000, max_tokens: 512, reasoning: 'off', reasoning_efforts: false }] } }
       raw.workers = [{ name: 'soldier', roles: ['soldier'], provider: 'fixture', model: 'fixture', max_running: 1 }]

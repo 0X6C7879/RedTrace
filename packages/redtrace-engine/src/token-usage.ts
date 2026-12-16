@@ -3,13 +3,28 @@ import { auditRole } from './audit-projection.ts'
 import type { Store } from './store.ts'
 
 const empty = () => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 })
+
+/** Prompt cache hit rate in [0, 1] over disjoint prompt buckets: cacheRead / (input + cacheRead + cacheWrite). */
+export function cacheHitRate(input: number, cacheRead: number, cacheWrite = 0): number {
+  const promptTokens = input + cacheRead + cacheWrite
+  return promptTokens > 0 ? cacheRead / promptTokens : 0
+}
+
 function summary(roles: Record<string, ReturnType<typeof empty>>) {
-  let total = 0
+  let total = 0, input = 0, cacheRead = 0, cacheWrite = 0
   for (const v of Object.values(roles)) {
     v.total = v.input + v.output + v.cacheRead + v.cacheWrite
     total += v.total
+    input += v.input
+    cacheRead += v.cacheRead
+    cacheWrite += v.cacheWrite
   }
-  return { ...Object.fromEntries(Object.entries(roles).map(([role, v]) => [role, v.total])), total, breakdown: roles }
+  return {
+    ...Object.fromEntries(Object.entries(roles).map(([role, v]) => [role, v.total])),
+    total,
+    cacheHitRate: cacheHitRate(input, cacheRead, cacheWrite),
+    breakdown: roles,
+  }
 }
 
 /** Disjoint provider buckets, not prices. Campaign usage is the coordinator's lifetime ledger. */

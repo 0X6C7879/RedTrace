@@ -53,9 +53,9 @@ const model = createServer(async (req, res) => {
     }else if(role==='PLANNER'){
       for(const forbidden of ['submit_fact','legion_spawn','legion_finish','legion_hint','bash','skill'])assert(!names.includes(forbidden),'Planner has no execution/coordinator tool: '+forbidden)
       const unfinished=g.steps.filter(s=>s.status!=='done')
-      if(g.steps.length===0){name='legion_steps';args={steps:[{description:'entry-a',sourceIds:['origin']},{description:'entry-b',sourceIds:['origin']}]}}
+      if(g.steps.length<2){name='legion_step';args={description:g.steps.length===0?'entry-a':'entry-b',sourceIds:['origin']}}
       else if(g.steps.length===2&&!unfinished.length&&!g.steps.some(s=>s.description==='dependent integration')){name='legion_step';args={description:'dependent integration',sourceIds:g.facts.filter(f=>f.id!=='origin').map(f=>f.id),dependsOn:g.steps.map(s=>s.id)}}
-      else if(g.steps.length===3&&!unfinished.length&&g.project.status!=='completed'){name='legion_accept';args={expectedVersion:g.goals.find(n=>n.id==='goal').version,evidenceIds:g.facts.filter(f=>f.id!=='origin').map(f=>f.id)}}
+      else if(g.steps.length===3&&!unfinished.length&&g.project.status!=='completed'){name='legion_update_goal';args={id:'goal',status:'achieved',expectedVersion:g.goals.find(n=>n.id==='goal').version,evidenceIds:g.facts.filter(f=>f.id!=='origin').map(f=>f.id)}}
       else{const round=current.map(m=>{try{return JSON.parse(textOf(m))}catch{return null}}).reverse().find(v=>v?.plannerRound);name='legion_plan_done';args={state:'Dispatched ready Steps; await Worker evidence before next round.',through:round?.plannerRound?.triggers?.cursor??0}}
     }else{
       for(const forbidden of ['legion_spawn','legion_step','legion_goal','legion_accept','TodoWrite','legion_todos','legion_experience_capture'])assert(!names.includes(forbidden),'Worker has no planning or squad tool: '+forbidden)

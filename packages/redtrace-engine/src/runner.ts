@@ -15,13 +15,14 @@ import { legionTools } from './legion-tools.ts'
 import { benchmarkPlatformView } from './benchmark-metadata.ts'
 import { missionPrompt } from './legion-missions.ts'
 import { CommanderTodos, taskTodoPlanner, taskTodoOwner, type Todo } from './legion-todos.ts'
-import { knowledgeTools } from './knowledge.ts'
+import { hasOfflineKnowledge, knowledgeTools } from './knowledge.ts'
 import { validateToolArguments } from './tool-validation.ts'
 import { HttpError } from './types.ts'
-import { nodeContent } from './graph-content.ts'
+import { INERT_SCAN_CREATOR, nodeContent } from './graph-content.ts'
 import { FRONTIER_TOP_K, readFrontierRollup } from './coverage.ts'
 import { ingestScanFile } from './scan-ingest.ts'
 import { reporterTools } from './reporter.ts'
+import { boundNonExecResult } from './result-summary.ts'
 
 const json = (value: unknown): Json => JSON.parse(JSON.stringify(value))
 const result = (value: unknown, terminate = false): AgentToolResult<unknown> => ({ content: [{ type: 'text', text: JSON.stringify(value) }], details: value, ...(terminate ? { terminate: true } : {}) })
@@ -145,7 +146,7 @@ export function graphTools(context: TaskContext, finish: (error?: string) => voi
         }, true),
     )
   }
-  if (!reporting && !isGraphPlannerRole(step?.role)) tools.push(...knowledgeTools(evidenceRoot, context))
+  if (!reporting && !isGraphPlannerRole(step?.role) && hasOfflineKnowledge(config, run.projectId)) tools.push(...knowledgeTools(evidenceRoot, context))
   const roleToolNames = new Set(roleTools.map(t => t.name))
   const plannerTools = new Set(['read_graph','read_graph_delta','read_frontier','evidence_read','project_evidence_read', ...roleToolNames])
   const standard = store.project(run.projectId).mode === 'standard'
@@ -162,8 +163,34 @@ export function graphTools(context: TaskContext, finish: (error?: string) => voi
     const output = value && typeof value === 'object' && Array.isArray((value as AgentToolResult<unknown>).content)
       ? value as AgentToolResult<unknown>
       : result(value)
-    return output
+    return boundNonExecResult(t.name, args[1], output)
   } }))
+}
+
+/**
+ * Prompt-cache context orders: static task routing stays after DSH static runtime contexts (100..220),
+ * while the volatile per-round live-plan contract sits strictly at the tail so the shared prefix
+ * (system prompt + tool schemas + static contexts) stays byte-identical across turns.
+ */
+export const PROMPT_CONTEXT_ORDERS = {
+  TASK_PLANNING: 300,
+  LIVE_PLAN: 900,
+} as const
+
+export function assemblePromptEnvelope(parts: {
+  system: string
+  toolSchemas: ReadonlyArray<{ name: string; description?: string; parameters?: unknown }>
+  staticContext: string
+  volatileFrame: string
+}): { prefix: string; full: string } {
+  const orderedTools = [...parts.toolSchemas]
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    .map(t => ({ name: t.name, description: t.description ?? '', parameters: t.parameters ?? {} }))
+  const prefix = [parts.system.trim(), JSON.stringify(orderedTools), parts.staticContext.trim()]
+    .filter(Boolean)
+    .join('\n\n')
+  const tail = parts.volatileFrame.trim()
+  return { prefix, full: tail ? `${prefix}\n\n${tail}` : prefix }
 }
 
 export const activityPrompt = (step?: TaskAssignment, mode: ProjectMode = 'benchmark', planner = true) => missionPrompt(isReportStep(step) ? executorRole(mode) : executionRole(mode, step?.role), mode, planner, step ? { projectId: String(step.projectId), graphId: String(step.graphId), taskKey: String(step.taskKey), ...('specialist' in step && step.specialist ? {specialist: JSON.stringify(step.specialist)} : {}), bootstrap: !!('bootstrap' in step && step.bootstrap), reporting: isReportStep(step) } : undefined)
@@ -194,9 +221,9 @@ export function livePlan(store: Store, runId: string) {
     goals.push({ id: goal.id, description: goal.description, status: goal.status, version: goal.version ?? 1 })
     goalId = goal.parentId
   }
-  const text = `当前执行契约（以本快照为准）：${JSON.stringify({ id: step.id, description: step.description, status: step.status,
-    sourceIds: step.sourceIds, executionProfile: step.executionProfile,
-    planVersion: step.planVersion ?? 1, boundStepVersion: run.boundStepVersion ?? 1, goals,
+  const text = `当前执行契约（以本快照为准）：${JSON.stringify({ id: step.id, description: step.description, executionProfile: step.executionProfile,
+    sourceIds: step.sourceIds, goals,
+    status: step.status, planVersion: step.planVersion ?? 1, boundStepVersion: run.boundStepVersion ?? 1,
     parallelSteps: store.forGraph(run.projectId,run.graphId!).nodes<Step>(run.projectId,['step'],{statuses:['pending','running','paused']}).filter(peer=>peer.id!==step.id).sort((a,b)=>a.id.localeCompare(b.id)).map(peer=>({id:peer.id,scope:peer.specialist?.scope??peer.description.split('\n')[0]})) })}`
   cache.set(runId, { revision, bound, text }); if (cache.size > 128) cache.delete(cache.keys().next().value!)
   return text
@@ -221,11 +248,17 @@ function executionContext(store:Store,run:Run,maxSteps:number|null) {
     AND COALESCE(json_extract(e.data,'$.hintSeq'),1)>0
     AND (json_extract(n.data,'$.stepId') IS NULL OR json_extract(n.data,'$.stepId')=?) ORDER BY (json_extract(n.data,'$.stepId')=?) DESC, n.rowid LIMIT 9`)
     .all(run.projectId,run.graphId??null,run.graphId??null,run.stepId,run.stepId).map(row => JSON.parse(String(row.data)) as Input) : []
-  return { projectId: run.projectId, graphId:run.graphId, ...(run.handoff ? {handoff:{confirmedState:run.handoff,predecessorRunId:run.predecessorRunId}} : {}),
+  const planningCtx = step ? taskPlanningContext(store, step) : undefined
+  const staticPlanning = planningCtx ? { coordinator: planningCtx.coordinator, taskPlanner: planningCtx.taskPlanner } : {}
+  const volatileTodos = planningCtx?.planningTodos ? { planningTodos: planningCtx.planningTodos } : {}
+  // Keep static task identity/scope/dependencies/routing ahead of volatile per-round state for prompt-cache alignment.
+  return { projectId: run.projectId, graphId: run.graphId, scope: { id: origin.id, description: origin.description },
+    ...(step ? { dependencies: step.sourceIds.filter(id=>id!==origin.id).map(id=>store.readNode(run.projectId,id)) } : {}),
+    ...staticPlanning,
+    ...(run.handoff ? { handoff: { confirmedState: run.handoff, predecessorRunId: run.predecessorRunId } } : {}),
     ...(!step || taskTodoOwner(step, store) ? { planningCapacity: store.planningCapacity(run.projectId, maxSteps) } : {}),
-    ...(!step || taskTodoOwner(step, store) ? { acknowledgementBoundary: store.acknowledgementBoundary(run.id) } : {}), scope: { id: origin.id, description: origin.description },
-    ...(step ? {dependencies:step.sourceIds.filter(id=>id!==origin.id).map(id=>store.readNode(run.projectId,id))} : {}),
-    ...(step ? taskPlanningContext(store, step) : {}),
+    ...(!step || taskTodoOwner(step, store) ? { acknowledgementBoundary: store.acknowledgementBoundary(run.id) } : {}),
+    ...volatileTodos,
     ...(hints.length ? { hints: { unverified: true, items: hints.slice(0, 8).map(h => ({ id: h.id, content: h.content })), hasMore: hints.length > 8,
       ...(hints.length > 8 ? { read: { tool: 'read_graph', kinds: ['hint'], offset: 0, limit: 100 }, filter: { stepId: run.stepId, includeProjectHints: true } } : {}) } } : {}) }
 }
@@ -264,9 +297,18 @@ export function plannerContext(store: Store, run: Run, maxSteps: number | null, 
   const page=(kind:'goal'|'step'|'fact'|'finding'|'hint',limit:number)=>{const order=kind==='fact'||kind==='finding'?'newest':'oldest',total=scoped.nodeCount(run.projectId,kind,true);return{items:scoped.nodes(run.projectId,[kind],{limit,context:true,order}).map(compact),total,offset:0,limit,order,nextOffset:total>limit?limit:null}}
   const changes=store.plannerEvents(planner),runs=scoped.runs(run.projectId,{activity:'execute',limit:12}),active=scoped.runs(run.projectId,{activity:'execute',statuses:['running','paused','unknown']}),queued=scoped.nodes<Step>(run.projectId,['step'],{statuses:['pending'],limit:40}),queueTotal=scoped.nodeCount(run.projectId,'step',false,['pending']),goal=scoped.node<Goal>(run.projectId,graph.goalId,'goal')
   const progress=store.project(run.projectId).mode==='standard'?undefined:benchmarkPlatformView(store,run.projectId)[graph.taskKey!]
-  return {...(progress?{platformProgress:`${progress.correct_flag_count??'?'}/${progress.flag_count??'?'} (platform, not local submissions)`}:{}),projectId:run.projectId,graphId:graph.id,step:undefined,dependencies:undefined,hints:undefined,taskPlanner:undefined,...(!incremental ? {scope:{id:graph.originId,description:scoped.node<Fact>(run.projectId,graph.originId,'fact').description},goal:{id:goal.id,description:goal.description,status:goal.status,version:goal.version}} : {}),planningCapacity:scoped.planningCapacity(run.projectId,maxSteps),...(!incremental ? taskPlanningContext(scoped,planner) : {planningTodos:new CommanderTodos(scoped,run.projectId).list(graph.id).filter(t=>t.status!=='completed')}),plannerRound:{state:planner.handoff??'',
+  const initialPlanning = !incremental ? taskPlanningContext(scoped, planner) : undefined
+  // Keep static task identity/scope/goal/routing ahead of volatile per-round state (platformProgress, capacity, todos, plannerRound).
+  return { projectId:run.projectId, graphId:graph.id,
+    ...(!incremental ? { scope:{id:graph.originId,description:scoped.node<Fact>(run.projectId,graph.originId,'fact').description}, goal:{id:goal.id,description:goal.description,status:goal.status,version:goal.version} } : {}),
+    step:undefined, dependencies:undefined, hints:undefined, taskPlanner:undefined,
+    ...(initialPlanning ? { coordinator: initialPlanning.coordinator, taskPlanner: initialPlanning.taskPlanner } : {}),
+    ...(progress ? { platformProgress:`${progress.correct_flag_count??'?'}/${progress.flag_count??'?'} (platform, not local submissions)` } : {}),
+    planningCapacity:scoped.planningCapacity(run.projectId,maxSteps),
+    ...(initialPlanning ? (initialPlanning.planningTodos ? { planningTodos: initialPlanning.planningTodos } : {}) : { planningTodos:new CommanderTodos(scoped,run.projectId).list(graph.id).filter(t=>t.status!=='completed') }),
+    plannerRound:{state:planner.handoff??'',
     triggers:{...changes,events:changes.events.map(e=>({id:e.id,type:e.type,nodeId:e.nodeId,payload:e.payload,...(e.message?{message:e.message}:{}),...(!e.graphId?{projectEvent:true}:{})}))},
-    ...(incremental ? {frontier:{goals:scoped.nodes<Goal>(run.projectId,['goal'],{statuses:['open'],limit:20}).map(compact),changedNodes:[...new Set(changes.events.map(e=>e.nodeId).filter((id):id is string=>!!id))].slice(0,40).map(id=>scoped.readNode(run.projectId,id)).filter(node=>!(node.kind==='fact'&&(node as {observation?:{candidate?:boolean}}).observation?.candidate===true))}} : {overview:{goals:page('goal',20),steps:page('step',40),facts:page('fact',24),findings:page('finding',24),hints:page('hint',12)}}),
+    ...(incremental ? {frontier:{goals:scoped.nodes<Goal>(run.projectId,['goal'],{statuses:['open'],limit:20}).map(compact),changedNodes:[...new Set(changes.events.map(e=>e.nodeId).filter((id):id is string=>!!id))].slice(0,40).map(id=>scoped.readNode(run.projectId,id)).filter(node=>!(node.kind==='fact'&&((node as {observation?:{candidate?:boolean}}).observation?.candidate===true||(node as {creator?:string}).creator===INERT_SCAN_CREATOR)))}} : {overview:{goals:page('goal',20),steps:page('step',40),facts:page('fact',24),findings:page('finding',24),hints:page('hint',12)}}),
     activeSteps:active.map(r=>({stepId:r.stepId,runId:r.id,status:r.status})),
     queue:{ids:queued.map(s=>s.id),total:queueTotal,nextOffset:queueTotal>40?40:null},
     workers:runs.map(r=>({id:r.id,stepId:r.stepId,status:r.status,error:r.error,failureCode:r.failureCode})),totalRuns:scoped.runCount(run.projectId,'execute')}}

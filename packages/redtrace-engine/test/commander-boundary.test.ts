@@ -39,8 +39,8 @@ else:
   const planner=store.addPlanner(p.id,g.id,{description:'plan',sourceIds:[g.originId]}),prun=scoped.claim(p.id,'plan',worker),proofStep=scoped.addStep(p.id,{description:'proof',role:'soldier',taskKey:'T',sourceIds:[g.originId]}),proofRun=store.claim(p.id,'execute',worker,proofStep.id)
   store.audit({id:proofRun.id,project_id:p.id,graph_id:g.id},[{kind:'tool.completed',call_id:'proof',content:'local verified proof'}]);const fact=scoped.addFact(p.id,'verified proof',{runId:proofRun.id,evidence:[{description:'tool stdout',runId:proofRun.id,toolCallId:'proof'}]});store.finishRun(proofRun.id,'succeeded')
   store.db.prepare('INSERT INTO legion_tasks VALUES (?,?,?)').run(p.id,'T',JSON.stringify({platformCompleted:true}));store.setBenchmarkHosts(p.id,'T',['127.0.0.1:9001'])
-  const tools=legionTools(scoped,prun.id,p.id,3,()=>{},config),accept=tools.find(t=>t.name==='legion_accept')!
-  await assert.rejects(accept.execute('',{expectedVersion:1,evidenceIds:[fact.id]}),/Confirm managed instance cleanup/)
+  const tools=legionTools(scoped,prun.id,p.id,3,()=>{},config),updateGoal=tools.find(t=>t.name==='legion_update_goal')!
+  await assert.rejects(updateGoal.execute('',{id:g.goalId,status:'achieved',expectedVersion:1,evidenceIds:[fact.id]}),/Confirm managed instance cleanup/)
   assert.throws(()=>l.spawn(p.id,{role:'soldier',taskKey:'T',description:'redo solved task',sourceIds:[g.originId]}),/platform-completed/)
   const cleanup=(await tools.find(t=>t.name==='legion_step')!.execute('',{description:'close only this completed instance and retain confirmation',sourceIds:[fact.id]})).details as Step
   assert.equal(cleanup.plannerId,planner.id)
@@ -50,7 +50,7 @@ else:
   await benchmarkInstance(store,config,p.id,'T','close',undefined,run.id)
   assert.equal(store.project(p.id).benchmarkHosts?.T,undefined);store.finishRun(run.id,'succeeded')
   await new Promise(resolve=>setTimeout(resolve,820));scoped.claim(p.id,'plan',worker)
-  await accept.execute('',{expectedVersion:1,evidenceIds:[fact.id]});assert.equal(scoped.node<Goal>(p.id,g.goalId,'goal').status,'achieved')
+  await updateGoal.execute('',{id:g.goalId,status:'achieved',expectedVersion:1,evidenceIds:[fact.id]});assert.equal(scoped.node<Goal>(p.id,g.goalId,'goal').status,'achieved')
  }finally{store.close();rmSync(root,{recursive:true,force:true})}
 })
 
@@ -58,8 +58,8 @@ test('Commander dispatches without classification but cannot manipulate task pla
  const store=new Store(':memory:');try{
  const p=store.createProject({mode:'benchmark',title:'boundary',origin:'local fixture',goal:'verify'}).project,l=new LegionStore(store,p.id),g=store.createGraph(p.id,{taskKey:'T',title:'T',origin:'local',goal:'verify'})
  l.claimCommand();const tools=domainTools(legionTools(store,'commander',p.id,1,()=>{}))
- assert(!tools.some(t=>['legion_instance','legion_evidence_read','tsecbench_task','tsecbench_submit','legion_experience'].includes(t.name)))
- assert.deepEqual(JSON.parse(JSON.stringify(tools.find(t=>t.name==='legion_platform')!.parameters)).properties.action.enum,['list'])
+ assert(!tools.some(t=>['legion_instance','legion_evidence_read','tsecbench_task','tsecbench_submit','legion_experience','legion_platform'].includes(t.name)))
+ assert(JSON.parse(JSON.stringify(tools.find(t=>t.name==='legion_inspect')!.parameters)).properties.action.enum.includes('platform'))
  assert(!JSON.parse(JSON.stringify(tools.find(t=>t.name==='legion_inspect')!.parameters)).properties.action.enum.includes('run'))
  assert.equal(l.spawn(p.id,{role:'soldier',taskKey:'T',description:'direct dispatch',sourceIds:[g.originId]}).role,'soldier')
  assert.throws(()=>l.spawn(p.id,{role:'scout' as never,taskKey:'T',description:'retired role',sourceIds:[g.originId]}),/Scout is retired/)
@@ -101,8 +101,8 @@ else:
  store.audit({id:run.id,project_id:p.id,graph_id:g.id},[{kind:'tool.completed',call_id:'proof',content:'platform submission accepted'}])
  const fact=scoped.addFact(p.id,'confirmed proof',{runId:run.id,evidence:[{description:'retained result',runId:run.id,toolCallId:'proof'}]})
  assert.equal(store.project(p.id).benchmarkHosts,undefined,'CLI start is not tracked by legacy managed hosts')
- let finished=false;const accept=legionTools(scoped,run.id,p.id,null,()=>{finished=true},{workspaceRoot:root+'/workspaces'} as EngineConfig).find(t=>t.name==='legion_accept')!
- const action=()=>accept.execute('accept',{expectedVersion:1,evidenceIds:[fact.id]})
+ let finished=false;const updateGoal=legionTools(scoped,run.id,p.id,null,()=>{finished=true},{workspaceRoot:root+'/workspaces'} as EngineConfig).find(t=>t.name==='legion_update_goal')!
+ const action=()=>updateGoal.execute('accept',{id:g.goalId,status:'achieved',expectedVersion:1,evidenceIds:[fact.id]})
  if(closed)await action();else await assert.rejects(action(),/close is unconfirmed/)
  assert.equal(finished,closed);assert.equal(scoped.node<Goal>(p.id,g.goalId,'goal').status,closed?'achieved':'open')
  const observed=JSON.parse(String(store.db.prepare('SELECT data FROM legion_tasks WHERE project_id=? AND task_key=?').get(p.id,'T')!.data)).platformInstance

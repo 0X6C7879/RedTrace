@@ -1,20 +1,11 @@
 ---
 name: api-testing
-description: "REST/GraphQL 接口测试：发现接口、swagger、认证/JWT、mass assignment、动词篡改、限流、introspection 及后端 token。"
+description: "REST/GraphQL API 测试：端点/文档发现、JWT/Token、BOLA/BFLA 越权、mass assignment、动词篡改、introspection 及限流。"
 ---
 
 # API 安全测试
 
-## RedTrace 执行流程
-
-1. 读取当前 Step 的 FGS 契约及引用证据，复用同题已验证身份、Session、地址与已有成果。
-2. 需要爬取、fuzz 或专用协议时，用 `bash` 运行现有 `curl`、`ffuf`、`sqlmap` 或本 Skill 脚本；真实浏览器交互使用 `playwright-skill` 的脚本和独立 BrowserContext，不假定存在浏览器专用工具。显式向命令传递已验证 Cookie/Authorization，不假定 HTTP Resource 会自动向外部工具导出会话。
-4. 同一 Step 内并发测试独立输入；跨题资源交 Commander；同题 Step 交任务 Planner 用 legion_plan(action=step) 编排，Soldier 不派生 Agent。复用下方 Payload、打法和 references，按实际反馈深入验证。
-5. 保存完整请求/响应、对照与实际影响到证据文件。确认关键结论后 `fgs_publish({action:"fact",title,description,evidence:[{description,path}]})`；真实可交付漏洞再 `fgs_publish({action:"finding",title,type,severity,description,assetIds,factIds})` 引用 Fact。线索不冒充已确认漏洞。
-6. 收尾遵循当前 Mission 和可见工具。普通局部观察先留在证据文件。
-
-
----
+> 复用当前 Step 的已验证凭据/Cookie；关键确证通过 `fgs_publish({action:"fact",title,description,evidence:[{description,path}]})` 提交，确认漏洞再用 `fgs_publish({action:"finding",title,type,severity,description,assetIds,factIds})` 引用。
 
 ## Methodology
 
@@ -22,53 +13,55 @@ description: "REST/GraphQL 接口测试：发现接口、swagger、认证/JWT、
 
 | 来源 | 位置 |
 |------|------|
-| 文档 | `/swagger` `/swagger.json` `/openapi.json` `/api-docs` `/v1|v2|v3/` `/graphql` |
-| 被动 | 浏览器 `requests` 记录、前端 JS bundle 里的硬编码端点 |
-| 主动 | `recon-dir-scan` 的 `api-endpoints.txt`；ffuf 参数枚举 |
+| 文档 | `/swagger` `/swagger.json` `/openapi.json` `/api-docs` `/v1\|v2\|v3/` `/graphql` |
+| 被动 | `playwright-skill` 捕获网络请求、前端 JS bundle 硬编码端点（见 `web-recon`） |
+| 主动 | `web-recon`（ffuf）枚举 API 路径与参数 |
 
 ### 2. 认证与会话
 
-- **JWT**：解码看 alg/claims → `alg: none` 与弱密钥（`jwt-tool`/hashcat 离线爆破）、claim 篡改（sub/role/exp）重放
-- **令牌泄露**：token 在 URL（进日志/Referer）、前端 JS 硬编码的 API key、localStorage 里的长期 token（`storage` action 直接看）
-- **令牌作用域**：用户 token 访问管理 API、登出后 token 仍有效、刷新令牌无轮换
+- **JWT**：解码看 alg/claims → `alg: none` 与弱密钥、claim 篡改（sub/role/exp）重放
+- **令牌泄露**：token 在 URL（进日志/Referer）、前端 JS 硬编码 API key、localStorage 长期 token
+- **令牌作用域**：低权 token 访问管理 API、登出后 token 仍有效、刷新令牌无轮换
 
-### 3. 逻辑类
+### 3. BOLA / BFLA / Mass Assignment / 动词篡改
 
-- **Mass assignment**：资料/注册接口追加 `{"role":"admin"}` `{"isVip":true}` 类字段
-- **动词篡改**：`GET`→`POST`/`PUT`/`DELETE`/`PATCH`；`GET /api/users` 改 `GET /api/users/admin`
-- **BOLA/越权**：对象 ID 替换重放（详见 `exploit-authz`——API 越权的高发区）
-- **错误信息**：栈迹/SQL 片段/内部字段名泄露
+建立测试账号 A/B，以 A 捕获 CRUD 请求，再用 B 的 token 对照重放，检查同级/嵌套端点、替代 HTTP 动词及角色敏感函数：
+
+| 测试面 | 示例 |
+|---|---|
+| 对象读取（BOLA） | `/api/v1/orders/123`、嵌套对象 `/api/v1/users/1/invoices/9`（别漏查 Header/Cookie/GraphQL 中的 ID 与子资源鉴权） |
+| 管理/内部函数（BFLA） | `/api/v1/admin/users`、`/api/users/admin` |
+| 动词篡改 | `GET` → `POST` / `PUT` / `PATCH` / `DELETE` |
+| Mass Assignment | 资料/注册/更新请求追加 `{"role":"admin"}`、`{"isAdmin":true}`、`{"org":"..."}`、`{"verified":true}`、`{"tier":"..."}` |
+| 错误信息 | 栈迹/SQL 片段/内部字段名泄露 |
 
 ### 4. GraphQL 专项
 
-- Introspection 开放 → 全 schema 导出（`evaluate` 一段 query 即可）
-- 字段建议错误信息枚举（typo 提示逐字母还原隐藏字段/mutation）
-- Mutation 的对象 ID 越权（与 REST BOLA 同理）
+- Introspection 开放 → 导出完整 schema
+- 字段建议错误信息枚举（拼写提示还原隐藏字段/mutation）
+- Mutation 对象 ID 越权（与 REST BOLA 同理）
 - 查询深度/批量（batching）滥用——仅验证存在性，不施压
 
 ### 5. 限流与滥用
 
-- 登录/验证码/敏感操作端点连续请求观察限流（无限流=暴力破解面，记录 finding）
-- 批量枚举控制速率与并发，不发起拒绝服务级别的压力
+- 登录/验证码/敏感操作端点连续请求观察限流；控制速率与并发，不做拒绝服务压力
 
 ---
 
 ## Testing Checklist
 
-- [ ] 浏览器全功能走查，`requests` 收集 API 面
-- [ ] 文档端点探测（swagger/openapi/graphql）
-- [ ] JWT 解码与篡改重放、token 泄露位置
-- [ ] Mass assignment、动词篡改
-- [ ] 对象级越权（交叉 exploit-authz 打法）
-- [ ] GraphQL：introspection/字段建议/mutation 越权
+- [ ] 收集 API 面与文档端点（swagger/openapi/graphql）
+- [ ] JWT 解码篡改重放、token 泄露位置与作用域
+- [ ] BOLA / BFLA（A/B 账号对照重放）、Mass assignment、动词篡改
+- [ ] GraphQL：introspection / 字段建议 / mutation 越权
 - [ ] 限流验证
-- [ ] 每个确认点：已保存的请求/响应证据 + `fgs_publish (action=fact)` 后 `fgs_publish (action=finding)`
+- [ ] 每个确认点保存完整请求/响应对照，提交 Fact 后再建 Finding
 
 ---
 
 ## 相关 Skills
 
-`exploit-authz`（越权/BOLA 深入打法）、`exploit-oauth`（OAuth 流程与 JWT 深度）、`recon-dir-scan`（端点发现）、`exploit-sqli`（注入类 API 参数）、`results-storage`（findings 持久化机制）
+`auth-access-control`（认证/会话/越权深度）、`web-recon`（前端端点/密钥提取与 ffuf 枚举）、`targeted-pentest`（SQLi/XSS/SSRF/逻辑/竞态/走私定向验证）
 
 ## 深度参考
 
