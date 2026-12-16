@@ -23,8 +23,19 @@ test('Standard-mode planning, pure Executors and report-only delivery stay disti
     const executor = legionMission(executorRole(mode),mode,false)
     for (const rule of [/Step Executor/, /taskPlanner.receiver/, /仅指定 Planner 维护 Todo\/验收/, /不委派\/全局调度/, /job_output\(wait:true\)/]) assert.match(executor, rule)
     assert.doesNotMatch(executor, /action=write|action=accept|legion_inspect/)
-    if (mode === 'benchmark') assert.doesNotMatch(executor, /update_finding_report|Reporter/)
-    else assert.match(executor, /update_finding_report/)
+    if (mode === 'benchmark') {
+      assert.doesNotMatch(executor, /update_finding_report|Reporter|全局资源\/用户交互/)
+      assert.match(executor, /资源容量409|实例槽位|平台生命周期/)
+    } else {
+      assert.match(executor, /update_finding_report/)
+      assert.doesNotMatch(executor, /资源容量409|实例槽位|不替其他任务清理|平台生命周期|SOLDIER|General/)
+    }
+  }
+  const standardWorkerDefault = legionMission('worker','standard',true)
+  assert.match(standardWorkerDefault, /Step Executor/)
+  assert.doesNotMatch(standardWorkerDefault, /自主规划并执行|任务 Planner 管 FGS|legion_update_goal|资源容量409|实例槽位/)
+  for (const [role, mode] of [['main','benchmark'],['planner','benchmark'],['worker','benchmark'],['commander','standard'],['general','standard'],['soldier','standard']] as const) {
+    assert.throws(() => legionMission(role, mode), new RegExp(`Invalid ${mode} role`))
   }
   assert.doesNotMatch(legionMission('soldier','benchmark',true), /update_finding_report|Reporter/)
   for (const rule of [/不是 Reporter 角色/, /不重新探测/, /run_id\+event_id/, /expectedVersion/, /## 摘要/, /## 内容/]) assert.match(reportWorkflowPrompt, rule)
