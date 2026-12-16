@@ -16,8 +16,7 @@ window.skillsPage = function skillsPage() {
     status: null,
     items: [],
     query: '',
-    verbs: null,
-    usage: { calls: [] }, folders: {}, filePath: 'SKILL.md', fileContent: '', active: false,
+    usage: {}, sortBy: 'name', folders: {}, filePath: 'SKILL.md', fileContent: '', active: false,
     selectedName: '',
     draft: null,
     versions: [],
@@ -38,10 +37,21 @@ window.skillsPage = function skillsPage() {
 
     get filteredItems() {
       const needle = this.query.trim().toLowerCase();
-      return this.items.filter((item) =>
+      const rows = this.items.filter((item) =>
         (!needle || `${item.name} ${item.description || ''} ${item.parent || ''} ${item.path || ''}`
           .toLowerCase().includes(needle))
       );
+      if (this.sortBy !== 'calls') return rows;
+      // Stable sort on the owning package keeps in-package documents right under their Skill.
+      const calls = (item) => this.usageOf(item.parent || item.name).calls;
+      return rows.map((item, index) => ({ item, index })).sort((a, b) => calls(b.item) - calls(a.item) || a.index - b.index).map((row) => row.item);
+    },
+
+    usageOf(name) { return this.usage[name] || { calls: 0, succeeded: 0, failed: 0, projects: 0, last_call: null }; },
+    get totalCalls() { return Object.values(this.usage).reduce((sum, row) => sum + row.calls, 0); },
+    get maxCalls() { return Math.max(1, ...Object.values(this.usage).map((row) => row.calls)); },
+    lastCallText(row) {
+      return row.last_call ? new Date(row.last_call).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '从未';
     },
 
     async init() {},
@@ -53,10 +63,10 @@ window.skillsPage = function skillsPage() {
       try {
         // Status and the unified entry list load in parallel and fail
         // independently: a partial outage must not blank the page.
-        const [statusResult, entriesResult, verbsResult] = await Promise.allSettled([
+        const [statusResult, entriesResult, usageResult] = await Promise.allSettled([
           capabilityRequest('GET', '/capabilities'),
           capabilityRequest('GET', '/capabilities/skill-entries'),
-          capabilityRequest('GET', '/console/tools'),
+          capabilityRequest('GET', '/console/skill-usage'),
         ]);
         if (statusResult.status === 'fulfilled') {
           this.status = statusResult.value;
@@ -64,8 +74,8 @@ window.skillsPage = function skillsPage() {
         if (entriesResult.status === 'fulfilled') {
           this.items = entriesResult.value;
         }
-        if (verbsResult.status === 'fulfilled') this.usage = verbsResult.value;
-        const failures = [statusResult, entriesResult, verbsResult]
+        if (usageResult.status === 'fulfilled') this.usage = Object.fromEntries(usageResult.value.map((row) => [row.skill, row]));
+        const failures = [statusResult, entriesResult, usageResult]
           .filter((result) => result.status === 'rejected')
           .map((result) => result.reason?.message || String(result.reason));
         if (failures.length) {
@@ -86,7 +96,6 @@ window.skillsPage = function skillsPage() {
     },
 
     get fileTree() {const entries=[],seen=new Set();for(const file of [...(this.draft?.files||[])].sort()){const parts=file.split('/');for(let i=1;i<parts.length;i++){const dir=parts.slice(0,i).join('/');if(!seen.has(dir)){seen.add(dir);entries.push({path:dir,name:parts[i-1],depth:i-1,directory:true})}}entries.push({path:file,name:parts.at(-1),depth:parts.length-1,directory:false})}return entries.filter(entry=>entry.path.split('/').slice(0,-1).every((_,i)=>this.folders[entry.path.split('/').slice(0,i+1).join('/')]!==false));},
-    get skillCalls() { const selected=this.items.find(item=>item.key===this.selectedName);const name=selected?.nested?null:selected?.name;return this.usage.calls.filter(call=>call.name==='skill' && call.arguments?.name===name); },
     get previewContent() { return this.filePath==='SKILL.md'?this.draft?.content||'':this.fileContent; },
     async selectFile(file) {this.filePath=file;if(file==='SKILL.md')return;try{const data=await capabilityRequest('GET','/capabilities/skills/'+encodeURIComponent(this.draft.name)+'/files/'+file.split('/').map(encodeURIComponent).join('/'));if(this.filePath===file)this.fileContent=data.binary?'二进制文件，不支持文本预览':data.content;}catch(e){this.setMessage(e.message,'error')}},
     async select(item) {

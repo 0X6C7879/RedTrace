@@ -45,8 +45,8 @@
   --rt-surface: #0a0a0a;
   --rt-surface-raised: #101010;
   --rt-surface-active: #181818;
-  --rt-border: #424242;
-  --rt-border-soft: #2b2b2b;
+  --rt-border: #343436;
+  --rt-border-soft: #242426;
   --rt-text: #f5f5f5;
   --rt-text-secondary: #d4d4d4;
   --rt-text-muted: #b3b3b3;
@@ -65,6 +65,10 @@
   --rt-glass: rgba(8,8,8,.94);
   --rt-glass-edge: rgba(255,255,255,.12);
   --rt-shadow: 0 18px 54px rgba(0, 0, 0, 0.34);
+  /* One selection language: a soft coral wash with a hairline, never a heavy outline. */
+  --rt-select-fill: rgba(216, 139, 131, 0.13);
+  --rt-select-line: rgba(216, 139, 131, 0.30);
+  --rt-hover-fill: rgba(255, 255, 255, 0.05);
 }
 
 html,
@@ -168,10 +172,10 @@ button:focus-visible,
 a:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
-select:focus-visible {
-  outline: 2px solid var(--rt-coral-bright) !important;
-  outline-offset: 2px;
-  box-shadow: 0 0 0 3px rgba(216, 139, 131, 0.15) !important;
+select:focus-visible,
+summary:focus-visible {
+  outline: none !important;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.9), 0 0 0 3px rgba(216, 139, 131, 0.5) !important;
 }
 
 input,
@@ -260,18 +264,19 @@ textarea::placeholder {
 }
 
 .app-nav-item:hover {
-  border-color: var(--rt-border-soft);
-  background: var(--rt-bg-soft) !important;
+  background: var(--rt-hover-fill) !important;
   color: #e7eef8 !important;
 }
 
 .app-nav-item.app-nav-item-active {
-  border-color: rgba(216, 139, 131, 0.30) !important;
-  background:
-    var(--rt-surface-raised) !important;
+  border-color: transparent !important;
+  background: var(--rt-select-fill) !important;
   color: var(--rt-coral-bright) !important;
-  box-shadow: inset 0 1px rgba(255,255,255,.07);
+  box-shadow: inset 0 0 0 1px var(--rt-select-line);
 }
+
+.app-nav-item:focus-visible { box-shadow: 0 0 0 2px rgba(216, 139, 131, 0.45) !important; }
+.app-nav-item.app-nav-item-active:focus-visible { box-shadow: inset 0 0 0 1px var(--rt-select-line), 0 0 0 2px rgba(216, 139, 131, 0.45) !important; }
 
 .app-nav-item-active::after { display: none; }
 
@@ -1023,14 +1028,13 @@ body main select:focus {
 }
 
 .operations-shell .operations-resource-item:hover {
-  background: var(--rt-surface) !important;
+  background: var(--rt-hover-fill) !important;
 }
 
 .operations-resource-item.is-active {
-  border-color: rgba(216, 139, 131, 0.58) !important;
-  background:
-    var(--rt-surface-raised) !important;
-  box-shadow: inset 2px 0 0 var(--rt-coral);
+  border-color: transparent !important;
+  background: var(--rt-select-fill) !important;
+  box-shadow: inset 0 0 0 1px var(--rt-select-line);
 }
 
 .operations-shell .operations-resource-item .text-slate-700,
@@ -1800,22 +1804,25 @@ section[x-show="appPage === 'plugins'"] main {
 
 section[x-show="appPage === 'skills'"] .capability-press:hover,
 section[x-show="appPage === 'mcp'"] .capability-press:hover,
-section[x-show="appPage === 'plugins'"] .capability-press:hover,
+section[x-show="appPage === 'plugins'"] .capability-press:hover {
+  border-color: transparent !important;
+  background: var(--rt-hover-fill) !important;
+  box-shadow: none !important;
+}
+
 section[x-show="appPage === 'skills'"] .capability-press:focus-visible,
 section[x-show="appPage === 'mcp'"] .capability-press:focus-visible,
 section[x-show="appPage === 'plugins'"] .capability-press:focus-visible {
   outline: none !important;
-  border-color: rgba(216, 139, 131, 0.24) !important;
-  background: rgba(216, 139, 131, 0.065) !important;
-  box-shadow: inset 2px 0 0 rgba(216, 139, 131, 0.72) !important;
+  box-shadow: 0 0 0 2px rgba(216, 139, 131, 0.45) !important;
 }
 
 section[x-show="appPage === 'skills'"] .capability-press[class*="bg-brand-50"],
 section[x-show="appPage === 'mcp'"] .capability-press[class*="bg-brand-50"],
 section[x-show="appPage === 'plugins'"] .capability-press[class*="bg-brand-50"] {
-  border-color: rgba(216, 139, 131, 0.42) !important;
-  background: rgba(216, 139, 131, 0.11) !important;
-  box-shadow: inset 2px 0 0 var(--rt-coral) !important;
+  border-color: transparent !important;
+  background: var(--rt-select-fill) !important;
+  box-shadow: inset 0 0 0 1px var(--rt-select-line) !important;
 }
 
 section[x-show="appPage === 'skills'"] header,
@@ -1969,8 +1976,7 @@ body .fixed.z-50 > .bg-white {
 .fgs-header { flex-wrap: wrap; }
 .fgs-header > .title-action-trigger { max-width: 100%; }
 #graphLayout.fgs-native { position: relative; min-width: 0 !important; }
-#graphLayout.fgs-native .fgs-toolbar select,
-#graphLayout.fgs-native .fgs-side-panel select { background: var(--rt-bg-soft); color: #dbeeff; border-color: #405167; }
+#graphLayout.fgs-native .fgs-side-panel select { background: var(--rt-bg-soft); color: var(--rt-text-secondary); border-color: var(--rt-border); }
 @media (max-width: 900px) {
   #graphLayout.fgs-native .fgs-drawer-toggle { display: inline-block; }
   #graphLayout.fgs-native .fgs-resize-handle { display: none; }
@@ -2020,9 +2026,9 @@ body .operations-modal-backdrop, body .operations-file-dialog-backdrop {
 }
 body .operations-modal-header, body .operations-modal-footer { background: transparent; }
 body .wb-session[aria-current=page] {
-  border-color: var(--rt-glass-edge);
-  background: var(--rt-surface-raised);
-  box-shadow: inset 0 1px rgba(255,255,255,.035);
+  border-color: transparent;
+  background: var(--rt-select-fill);
+  box-shadow: inset 0 0 0 1px var(--rt-select-line);
 }
 body .wb-composer {
   background: var(--rt-bg-soft);
@@ -2071,3 +2077,22 @@ body .wb-conversation-heading small, body .wb-session small,
 body .wb-situation h3, body .wb-situation dt, body .wb-message time,
 body .wb-empty, body .wb-readonly { color: var(--rt-text-muted); }
 body .wb-message header { background: transparent !important; }
+
+/* Segmented control: a recessed track with one raised thumb that glides between options (4 equal cells). */
+.rt-seg { --i: 0; --n: 4; position: relative; display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 2px; border: 1px solid var(--rt-border-soft); border-radius: 10px; background: rgba(255, 255, 255, 0.05); isolation: isolate; }
+.rt-seg::before { content: ""; position: absolute; z-index: -1; top: 2px; bottom: 2px; left: 2px; width: calc((100% - 4px) / var(--n)); border-radius: 8px; background: rgba(255, 255, 255, 0.14); box-shadow: inset 0 1px rgba(255, 255, 255, 0.1), 0 1px 3px rgba(0, 0, 0, 0.55); transform: translateX(calc(var(--i) * 100%)); transition: transform 320ms cubic-bezier(0.32, 0.72, 0, 1); will-change: transform; }
+.rt-seg[data-n="2"] { --n: 2; }
+.rt-seg:has(> :nth-child(2)[aria-pressed=true]) { --i: 1; }
+.rt-seg:has(> :nth-child(3)[aria-pressed=true]) { --i: 2; }
+.rt-seg:has(> :nth-child(4)[aria-pressed=true]) { --i: 3; }
+.rt-seg > button { height: 26px; padding: 0 14px; border-radius: 8px; font-size: 12px; font-weight: 500; color: var(--rt-text-muted); white-space: nowrap; }
+.rt-seg > button:hover { color: var(--rt-text); }
+.rt-seg > button[aria-pressed=true] { color: var(--rt-text); }
+.rt-seg > button:focus-visible { box-shadow: 0 0 0 2px rgba(216, 139, 131, 0.5) !important; }
+@media (prefers-reduced-motion: reduce) { .rt-seg::before { transition: none; } }
+
+/* Project cards: settle in on load, lift and brighten on hover (transform + opacity keep it on the compositor). */
+body .group.rounded-2xl.cursor-pointer { animation: rt-rise 420ms cubic-bezier(0.22, 1, 0.36, 1) both; transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), border-color 200ms ease, box-shadow 240ms ease, background-color 200ms ease; }
+body .group.rounded-2xl.cursor-pointer:hover { background-color: var(--rt-surface-raised) !important; border-color: rgba(255, 255, 255, 0.2) !important; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55) !important; transform: translateY(-3px) !important; }
+body .group.rounded-2xl.cursor-pointer:active { transform: translateY(-1px) scale(0.995) !important; }
+@media (prefers-reduced-motion: reduce) { body .group.rounded-2xl.cursor-pointer { animation: none; transition: none; } }

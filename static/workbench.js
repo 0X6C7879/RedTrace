@@ -30,7 +30,8 @@ window.redtraceWorkbench = {
   canComposeWorkbench(){return this.conversationId==='chief'||this.conversationId==='commander'&&this.workbench?.project?.mode==='benchmark'},
   conversationUsage:null,conversationPlanner:null,
   conversationTokenRows(){const pinned=this.conversationId==='commander'||this.conversationId==='chief';const usage=pinned?this.workbench?.usage:this.conversationUsage;const selected=this.conversationId==='chief'?['main']:this.conversationId==='commander'?[this.workbench?.project?.mode==='standard'?'planner':'commander']:['general','soldier','reporter','worker'];return selected.filter(role=>usage?.breakdown?.[role]?.total).map(role=>({role,...usage.breakdown[role]}))},
-  tokenDetail(row){return '输入 '+this.formatTokens(row.input)+' · 输出 '+this.formatTokens(row.output)+' · 缓存读取 '+this.formatTokens(row.cacheRead)+' · 缓存写入 '+this.formatTokens(row.cacheWrite)+'；Token 非费用'},
+  usageRows(usage){return ['commander','main','general','planner','soldier','worker','reporter'].map(role=>({role,total:usage?.[role]}))},
+  tokenGroups(rows){return [['commander',['commander','main','reporter']],['general',['general','planner']],['soldier',['soldier','worker']]].map(([key,roles])=>{const hit=rows.filter(r=>roles.includes(r.role)&&r.total);return{key,total:hit.reduce((sum,r)=>sum+r.total,0),title:hit.map(r=>this.legionRole(r.role)+' '+this.formatTokens(r.total)).join(' · ')+'；Token 非费用'}}).filter(g=>g.total)},
   taskGraphStatus(p,g,taskKey=g?.taskKey){
     const completed=p.platform?.[taskKey]?.is_completed;
     if(completed===true)return 'completed';
