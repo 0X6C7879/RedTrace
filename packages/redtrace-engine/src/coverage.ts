@@ -251,3 +251,90 @@ export function projectFrontier(graph: Graph): FrontierView {
     goalAchieved,
   }
 }
+
+export interface HandleSummary {
+  handle: string
+  counts: Record<AtomState, number>
+  total: number
+  terminal: number
+  convergence: number
+  claims: number
+  goalIds: string[]
+}
+
+export interface FrontierRollup {
+  mode: Graph['project']['mode']
+  counts: Record<AtomState, number>
+  total: number
+  terminal: number
+  convergence: number
+  activeSteps: number
+  claims: number
+  hit: boolean
+  converged: boolean
+  goalAchieved: boolean
+  totalHandles: number
+  handlesFolded: number
+  handles: HandleSummary[]
+}
+
+export interface HandleDetailView extends HandleSummary {
+  found: boolean
+  atoms: Atom[]
+  offset: number
+  limit: number
+  nextOffset: number | null
+  terminalFolded: number
+}
+
+/** Compact planner-only attack-surface read: fixed-size byHandle rollup by default, or on-demand detail for one handle. */
+export function readFrontierRollup(graph: Graph, options: { handle?: string; limit?: number; offset?: number } = {}): FrontierRollup | HandleDetailView {
+  const view = projectFrontier(graph)
+  const target = options.handle?.trim()
+  if (target) {
+    const offset = Math.max(0, options.offset ?? 0)
+    const limit = Math.min(TOP_K, Math.max(1, options.limit ?? 50))
+    const direct = view.byHandle.find(h => h.handle === target)
+    // Fall back to scanning goal atoms if the handle was folded past TOP_K in byHandle.
+    const matchedAtoms = direct ? direct.atoms : view.goals.flatMap(g => g.atoms).filter(a => a.handle === target)
+    if (!direct && !matchedAtoms.length) {
+      return {
+        handle: target, found: false, counts: emptyCounts(), total: 0, terminal: 0, convergence: 0,
+        claims: 0, goalIds: [], atoms: [], offset, limit, nextOffset: null, terminalFolded: 0,
+      }
+    }
+    const counts = direct ? direct.counts : emptyCounts()
+    if (!direct) for (const a of matchedAtoms) counts[a.state]++
+    const total = direct ? direct.total : matchedAtoms.length
+    const terminal = direct ? direct.terminal : matchedAtoms.filter(a => TERMINAL.includes(a.state)).length
+    const claims = direct ? direct.claims : matchedAtoms.filter(a => a.claim).length
+    const goalIds = direct ? direct.goalIds : [...new Set(matchedAtoms.map(a => a.goalId))].sort()
+    const atoms = matchedAtoms.slice(offset, offset + limit)
+    return {
+      handle: target, found: true, counts, total, terminal,
+      convergence: total ? terminal / total : 0,
+      claims, goalIds, atoms, offset, limit,
+      nextOffset: offset + atoms.length < matchedAtoms.length ? offset + atoms.length : null,
+      terminalFolded: direct ? direct.terminalFolded : 0,
+    }
+  }
+  const limit = Math.min(TOP_K, Math.max(1, options.limit ?? 20))
+  const handles: HandleSummary[] = view.byHandle.slice(0, limit).map(({ handle, counts, total, terminal, convergence, claims, goalIds }) => ({
+    handle, counts, total, terminal, convergence, claims, goalIds,
+  }))
+  return {
+    mode: view.mode,
+    counts: view.counts,
+    total: view.total,
+    terminal: view.terminal,
+    convergence: view.convergence,
+    activeSteps: view.activeSteps,
+    claims: view.claims,
+    hit: view.hit,
+    converged: view.converged,
+    goalAchieved: view.goalAchieved,
+    totalHandles: view.totalHandles,
+    handlesFolded: Math.max(0, view.totalHandles - handles.length),
+    handles,
+  }
+}
