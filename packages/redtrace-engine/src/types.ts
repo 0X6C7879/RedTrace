@@ -115,6 +115,7 @@ export interface EngineConfig {
   workers: Worker[]; providers: Record<string, Provider>; maxProjectWorkers: number
   maxRunningProjects: number; maxSteps: number | null; decideTimeout: number; executeTimeout: number
   concludeTimeout: number; bootstrapTimeout: number; bootstrapConcludeTimeout: number
+  convergenceGatedScheduling?: boolean
   workspaceRoot: string; commonEnv?: Record<string, string>
 }
 export class HttpError extends Error {
