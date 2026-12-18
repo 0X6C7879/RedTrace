@@ -37,6 +37,8 @@ impl NativePlanGuard {
             name.as_str(),
             "read_graph"
                 | "read_graph_delta"
+                | "read_surface"
+                | "mark_surface"
                 | "evidence_read"
                 | "project_evidence_read"
                 | "sync_step"

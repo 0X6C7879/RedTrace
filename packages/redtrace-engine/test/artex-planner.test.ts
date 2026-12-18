@@ -11,6 +11,7 @@ import { graphTools, launchContext } from '../src/runner.ts'
 import { ProjectEvidence } from '../src/project-evidence.ts'
 import { legionTools } from '../src/legion-tools.ts'
 import { Scheduler } from '../src/scheduler.ts'
+import { ColdCompactor } from '../src/cold-compactor.ts'
 import type { EngineConfig, Fact, Goal, Step, Run, TaskAssignment, GraphPlanner } from '../src/types.ts'
 
 const worker = {name:'fixture',backend:'mock' as const,provider:'fixture',model:'fixture',enabled:true,roles:['general','soldier'] as ('general'|'soldier')[],priority:0,maxRunning:8}
@@ -92,7 +93,7 @@ test('Planner and three Workers overlap, event processing commits only on succes
  await new Promise(r=>setTimeout(r,950));await settle();const rounds=launched.filter(r=>r.activity==='plan').length
  await new Promise(r=>setTimeout(r,950));await settle();assert.equal(launched.filter(r=>r.activity==='plan').length,rounds,'quiet Planner stays asleep')
  const running=launched.find(r=>r.activity==='execute')!;f.fact(running.id);held.get(running.id)!();await settle();assert.equal(launched.filter(r=>r.activity==='execute').length,4,'release automatically dispatches queue')
- await new Promise(r=>setTimeout(r,950));await settle();assert(launched.filter(r=>r.activity==='plan').length>rounds)
+ await new Promise(r=>setTimeout(r,2600));await settle();assert(launched.filter(r=>r.activity==='plan').length>rounds)
  }finally{await scheduler.close()}
 })
 
@@ -108,8 +109,8 @@ test('Planner wait commits only processed delivered events and does not spin on 
  assert.equal(planner().cursor.acknowledged,0,'acknowledgement commits only when the round succeeds')
  f.store.finishRun(ctx.run.id,'succeeded');assert.equal(planner().cursor.acknowledged,delivered)
  assert.equal(f.store.plannerWakeAt(planner()),Infinity,'quiet round must not replay its old Step trigger')
- const worker=f.context(child);f.fact(worker.run.id)
- assert(Number.isFinite(f.store.plannerWakeAt(planner())),'new Worker evidence still wakes Planner')
+ const worker=f.context(child);f.fact(worker.run.id);f.store.finishRun(worker.run.id,'succeeded')
+ assert(Number.isFinite(f.store.plannerWakeAt(planner())),'completed Worker still wakes Planner')
  const next=f.store.plannerEvents(planner()).cursor,paused=planner();paused.retryAfter=0;f.store.savePlanner(paused)
  f.store.db.prepare("UPDATE events SET created_at='2000-01-01T00:00:00Z' WHERE project_id=?").run(f.p.id)
  const second=f.context(paused),again=legionTools(f.scoped,second.run.id,f.p.id,null,()=>{},f.config).find(t=>t.name==='legion_wait')!
@@ -180,9 +181,65 @@ test('quiet Planner keeps its reusable route despite unrelated load when that ro
  })
  try{
   scheduler.start();await settle();assert.equal(f.store.runsByStatus('running').find(r=>r.activity==='execute')!.worker,poolA.name)
-  f.fact();f.store.db.prepare("UPDATE events SET created_at='2000-01-01T00:00:00Z' WHERE project_id=?").run(f.p.id);await settle()
-  assert.equal(plans.length,1);assert.equal(plans[0].worker,first.run.worker);assert.equal(plans[0].id,first.run.id,'load balancing must not create a fresh Planner Session while its current route has spare capacity')
-  scheduler.update({...f.config,workers:[{...poolA,maxRunning:1},poolB]});f.fact();f.store.db.prepare("UPDATE events SET created_at='2000-01-01T00:00:00Z' WHERE project_id=?").run(f.p.id);await settle()
+  f.scoped.addFinding(f.p.id,{title:'finding 1',description:'proof',factIds:[f.fact().id]});f.store.db.prepare("UPDATE events SET created_at='2000-01-01T00:00:00Z' WHERE project_id=?").run(f.p.id);await settle()
+  assert.equal(plans.length,1);assert.equal(plans[0].worker,first.run.worker);assert.equal(plans[0].predecessorRunId,first.run.id,'quiet Planner keeps its preferred route while starting a fresh Session')
+  scheduler.update({...f.config,workers:[{...poolA,maxRunning:1},poolB]});f.scoped.addFinding(f.p.id,{title:'finding 2',description:'proof',factIds:[f.fact().id]});f.store.db.prepare("UPDATE events SET created_at='2000-01-01T00:00:00Z' WHERE project_id=?").run(f.p.id);await settle()
   assert.equal(plans.length,2);assert.equal(plans[1].worker,poolB.name,'a full preferred route must not serialize available capacity')
  }finally{await scheduler.close()}
+})
+
+test('standard mode Planner uses ARTEX-style fresh Session, batch legion_step, completion-triggered wake with inline facts, and coldDigest',async t=>{
+  const root=mkdtempSync(path.join(os.tmpdir(),'artex-std-planner-')),store=new Store(root+'/engine.db')
+  t.after(()=>{store.close();rmSync(root,{recursive:true,force:true})})
+  const p=store.createProject({mode:'standard',title:'StdPlanner',origin:'authorized fixture',goal:'verify'}).project
+  const graph=store.projectGraphs(p.id)[0],scoped=store.forGraph(p.id,graph.id)
+  const stdWorker={name:'std-planner',backend:'mock' as const,provider:'fixture',model:'fixture',enabled:true,roles:['planner','worker'] as ('planner'|'worker')[],priority:0,maxRunning:4}
+  const first=scoped.claim(p.id,'plan',stdWorker)
+  const tools=legionTools(scoped,first.id,p.id,null,()=>{},{workers:[stdWorker],providers:{},maxProjectWorkers:4,maxRunningProjects:1,maxSteps:null,workspaceRoot:root} as EngineConfig)
+  const batchRes=(await tools.find(t=>t.name==='legion_step')!.execute('batch',{steps:[{description:'probe /admin',sourceIds:[graph.originId]},{description:'probe /api',sourceIds:[graph.originId]}]})).details as {steps:Step[]}
+  assert.equal(batchRes.steps.length,2,'legion_step supports batch steps[]')
+  const initial=launchContext(scoped,first.id) as any
+  store.completePlanning(first.id,initial.plannerRound.triggers.cursor,'round 1 handoff')
+  store.finishRun(first.id,'succeeded')
+  scoped.addStep(p.id,{description:'dispatched step',sourceIds:[graph.originId]})
+  assert.equal(store.plannerWakeAt(store.projectGraph(p.id,graph.id).planner!),Infinity,'step.added must not re-wake standard Planner')
+  const wRun=store.claim(p.id,'execute',stdWorker,batchRes.steps[0].id)
+  scoped.addFact(p.id,'discovered /admin login',{runId:wRun.id,evidence:[{description:'literal stdout'}]})
+  assert.equal(store.plannerWakeAt(store.projectGraph(p.id,graph.id).planner!),Infinity,'mid-run fact.added must not prematurely wake standard Planner')
+  const beforeFinish=Date.now()
+  store.finishRun(wRun.id,'succeeded')
+  const wakeAt=store.plannerWakeAt(store.projectGraph(p.id,graph.id).planner!)
+  assert(wakeAt>=beforeFinish+2000&&wakeAt<=beforeFinish+3500,'standard Planner applies 2500ms debounce on execute.succeeded')
+  // Create 10 extra settled steps so coldDigest folds the older ones beyond the hot 8
+  for(let i=0;i<10;i++){
+    const s=scoped.addStep(p.id,{description:'old angle '+i,sourceIds:[graph.originId]})
+    const r=store.claim(p.id,'execute',stdWorker,s.id)
+    scoped.addFact(p.id,'old fact '+i,{runId:r.id,evidence:[{description:'stdout'}]})
+    store.finishRun(r.id,'succeeded')
+  }
+  store.db.prepare("UPDATE events SET created_at='2000-01-01T00:00:00Z' WHERE project_id=?").run(p.id)
+  const second=scoped.claim(p.id,'plan',stdWorker)
+  assert.notEqual(second.id,first.id,'standard Planner must start a fresh Session each round')
+  assert.equal(second.predecessorRunId,first.id)
+  assert.equal(second.handoff,'round 1 handoff')
+  const nextCtx=launchContext(scoped,second.id) as any
+  assert.equal(nextCtx.plannerRound.state,'round 1 handoff')
+  assert(nextCtx.plannerRound.triggers.completedSteps.some((c:any)=>c.stepId===batchRes.steps[0].id&&c.facts[0]?.title==='discovered /admin login'),'inline completedSteps includes worker fact summary')
+  assert.equal(nextCtx.plannerRound.overview.coldDigest.collapsedSteps,3,'coldDigest folds settled steps beyond hot 8')
+  assert.equal(nextCtx.plannerRound.overview.coldDigest.uncoveredStepIds.length,3,'coldDigest exposes uncoveredStepIds before LLM digest')
+  assert.equal(scoped.readNode(p.id,nextCtx.plannerRound.overview.coldDigest.uncoveredStepIds[0]).kind,'step','collapsed step remains directly readable on demand')
+  assert.equal(nextCtx.plannerRound.overview.steps.collapsedCount,3)
+  // Trigger background LLM semantic digest compaction (off hot path)
+  const revBefore=store.project(p.id).planningRevision
+  const compactor=new ColdCompactor(async prompt=>{assert(prompt.includes('old fact'));return '语义摘要：已完成早期探测并归档旧路径。'},{hotCount:8,minBatch:3,cooldownMs:0})
+  const done=compactor.maybeCompact(store,p.id,graph.id)
+  assert(done,'compactor triggers when uncovered cold steps reach minBatch')
+  assert.equal(await done,true)
+  assert.equal(store.project(p.id).planningRevision,revBefore,'background cold compaction must not bump planningRevision')
+  const afterCompact=launchContext(scoped,second.id) as any
+  assert.equal(afterCompact.plannerRound.overview.coldDigest.digests.length,1)
+  assert.equal(afterCompact.plannerRound.overview.coldDigest.digests[0].memberIds.length,3)
+  assert(afterCompact.plannerRound.overview.coldDigest.digests[0].summary.includes('语义摘要'))
+  assert.equal(afterCompact.plannerRound.overview.coldDigest.uncoveredStepIds,undefined,'covered cold steps are no longer listed as uncovered')
+  assert.equal(scoped.readNode(p.id,afterCompact.plannerRound.overview.coldDigest.digests[0].memberIds[0]).kind,'step','digested cold step remains readable by memberId on demand')
 })

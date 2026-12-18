@@ -37,6 +37,10 @@ test('Standard runtime shows every context, thought and paired tool record beyon
  for(const event of events.slice(0,7))assert(a.eventVisible(event),event.kind)
  assert.equal(a.eventStatus(events[5]),'已开始 · 结果已记录');assert.equal(a.eventStatus(events[6]),'已完成');assert.equal(a.eventStatus({...events[5],call_id:'unmatched'}),'未记录完成结果');assert.equal(a.eventStatus({...events[5],run_id:'other-run'}),'未记录完成结果')
  assert.equal(a.isEventOpen(events[4]),false);a.toggleEvent(events[4]);assert.equal(a.isEventOpen(events[4]),true);a.toggleEvent(events[4]);assert.equal(a.isEventOpen(events[4]),false)
+ const skillStart={id:200,event_uid:'skill-start',run_id:'worker-run',task_type:'worker',kind:'tool.started',call_id:'sk1',title:'skill',arguments:'{"name":"tsecbench-api"}'}
+ const skillDone={id:201,event_uid:'skill-done',run_id:'worker-run',task_type:'worker',kind:'tool.completed',call_id:'sk1',title:'skill',content:'<skill_content name="tsecbench-api">secret body</skill_content>'}
+ a.setRuntimeEvents([skillStart,skillDone],[],'standard-skill','p','g','standard')
+ assert.equal(a.eventVisible(skillStart),false);assert.equal(a.eventVisible(skillDone),true);assert.equal(a.displaySkillName(skillDone),'tsecbench-api')
 })
 test('Standard event drawers start closed and keep their chosen state across new messages and refreshed records',()=>{
  const a=ui().runtimeLog(),events=[

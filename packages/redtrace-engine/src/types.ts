@@ -49,12 +49,26 @@ export interface LegionAssignment {
   handoffRequest?: { summary: string; nextWorker?: string }
 }
 export interface NodeBase { graphId?: string | null; id: string; projectId: string; createdAt: string; creator: string; version?: number }
-export type ObservationOutcome = 'confirmed' | 'denied-for-identity' | 'blocked' | 'not-applicable' | 'inconclusive'
-/** Structured condition under which an Observation holds: a (identity, method, path, payloadClass) tuple that makes coverage machine-comparable. */
-export interface ObservationCondition { identity: string; method?: string; path?: string; payloadClass?: string }
-/** Machine-readable coverage facet for a Fact: what was tested, how it went, and what is still untested. */
-export interface Observation { subject: string; vector?: string; condition?: ObservationCondition; outcome: ObservationOutcome; leavesUntested?: string[]; candidate?: boolean }
-export interface Fact extends NodeBase { producerRunId?:string; kind: 'fact'; title: string; description: string; doc?: Evidence; stepId: string | null; evidence: Evidence[]; producerStepIds?: string[]; observation?: Observation }
+export const SURFACE_STATUSES = ['discovered', 'in_progress', 'done', 'hit'] as const
+export type SurfaceStatus = typeof SURFACE_STATUSES[number]
+export interface SurfaceFactRef { id: string; title: string }
+export interface SurfaceNode {
+  handle: string
+  status: SurfaceStatus
+  prefix: string
+  factIds: string[]
+  facts: SurfaceFactRef[]
+  createdAt: number
+  updatedAt: number
+}
+export interface SurfaceEdge { src: string; dst: string; rel: string; createdAt: number }
+export interface SurfaceGraph { nodes: SurfaceNode[]; edges: SurfaceEdge[] }
+export interface SurfaceMarkItem { handle: string; status?: SurfaceStatus; factIds?: string[] }
+export interface SurfaceMarkEdge { src: string; dst: string; rel: string }
+export interface SurfaceMarkInput { items?: SurfaceMarkItem[]; edges?: SurfaceMarkEdge[] }
+export interface SurfaceReadFilter { status?: SurfaceStatus[]; prefix?: string }
+export interface SurfaceUpsertResult { graphId: string; handles: string[]; createdHandles: string[]; edgesCreated: number }
+export interface Fact extends NodeBase { producerRunId?:string; kind: 'fact'; title: string; description: string; doc?: Evidence; stepId: string | null; evidence: Evidence[]; producerStepIds?: string[] }
 export interface Goal extends NodeBase { kind: 'goal'; description: string; parentId: string | null; status: 'open' | 'achieved' | 'cancelled'; evidenceIds: string[] }
 export interface Step extends NodeBase, LegionAssignment {
   kind: 'step'; description: string; goalId: string; sourceIds: string[]; dependsOn?: string[]; factIds: string[]
@@ -115,7 +129,6 @@ export interface EngineConfig {
   workers: Worker[]; providers: Record<string, Provider>; maxProjectWorkers: number
   maxRunningProjects: number; maxSteps: number | null; decideTimeout: number; executeTimeout: number
   concludeTimeout: number; bootstrapTimeout: number; bootstrapConcludeTimeout: number
-  convergenceGatedScheduling?: boolean
   workspaceRoot: string; commonEnv?: Record<string, string>
 }
 export class HttpError extends Error {

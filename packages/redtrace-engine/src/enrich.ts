@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import type { EngineConfig, Fact } from './types.ts'
+import type { EngineConfig } from './types.ts'
 import { HttpError } from './types.ts'
 import type { Store } from './store.ts'
 import { knowledgeData, vulnerabilitySearch } from './knowledge-vuln.ts'
@@ -29,45 +29,50 @@ const PORT_PROTOCOLS: Record<number, string> = {
   8000: 'http', 8080: 'http', 8443: 'http', 8888: 'http', 9000: 'http',
 }
 
-/** Pure. Extracts handle-level knowledge query hints (component, version, protocol, query) from a candidate Fact. */
-export function extractEnrichQuery(fact: Fact): EnrichQuery | null {
-  const obs = fact.observation
-  if (!obs?.candidate) return null
-  const subject = typeof obs.subject === 'string' ? obs.subject.trim() : ''
-  if (!subject) return null
-  const pathPart = obs.condition?.path?.trim()
-  const handle = pathPart ? `${subject} ${pathPart}` : subject
+/** Pure. Extracts handle-level knowledge query hints (component, version, protocol, query) from a surface handle + anchored fact text. */
+export function extractEnrichQuery(handleRaw: string, contextText: string): EnrichQuery | null {
+  const handle = (handleRaw ?? '').trim()
+  if (!handle) return null
 
-  const colon = subject.indexOf(':')
-  const handleKind = colon > 0 ? subject.slice(0, colon).toLowerCase() : undefined
-  const body = colon > 0 ? subject.slice(colon + 1) : subject
+  const colon = handle.indexOf(':')
+  const handleKind = colon > 0 ? handle.slice(0, colon).toLowerCase() : undefined
+  const body = colon > 0 ? handle.slice(colon + 1) : handle
 
   let protocol: string | undefined
   if (handleKind === 'endpoint' || /^https?:\/\//i.test(body)) {
     protocol = 'http'
   } else if (handleKind === 'service') {
-    const m = body.match(/:(\d+)(?:\/([a-z0-9_-]+))?$/i)
+    const paren = body.match(/:(\d+)\(([^)]+)\)$/i)
+    const slash = !paren ? body.match(/:(\d+)(?:\/([a-z0-9_-]+))?$/i) : null
+    const m = paren ?? slash
     const port = m ? Number(m[1]) : NaN
     const proto = m?.[2]?.toLowerCase()
-    if (proto && proto !== 'tcp' && proto !== 'udp') protocol = proto
+    if (proto && proto !== 'tcp' && proto !== 'udp') protocol = proto === 'https' ? 'http' : proto
     else if (Number.isFinite(port) && PORT_PROTOCOLS[port]) protocol = PORT_PROTOCOLS[port]
     else if (proto) protocol = proto
   }
 
-  const rawText = [obs.vector, obs.condition?.payloadClass, fact.title, fact.description]
-    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
-    .join(' ')
+  const rawText = (contextText ?? '').trim()
   if (!protocol && /\bhttps?\b/i.test(rawText)) protocol = 'http'
 
   // Extract product/component + dotted version (e.g. "Widget 1.2.3", "nginx/1.18.0", "OpenSSH 8.2").
-  const withoutHandles = rawText.replace(/\b(?:host|service|endpoint|cred):\S+/gi, ' ').replace(/\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?:\/[a-z]+)?\b/gi, ' ')
+  const withoutHandles = rawText
+    .replace(/\b(?:root_domain|subdomain|cidr|ip|host|app|service|endpoint|cred|pivot):\S+/gi, ' ')
+    .replace(/\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?:\([a-z0-9_-]+\)|\/[a-z]+)?\b/gi, ' ')
   const verMatch = withoutHandles.match(/\b([A-Za-z][A-Za-z0-9_-]{1,40})(?:\/|\s+v?)(\d+\.\d+(?:\.\d+){0,3})\b/)
   const component = verMatch?.[1]
   const version = verMatch?.[2]
   const query = withoutHandles.replace(/\s+/g, ' ').trim()
   if (!query && !component) return null
 
-  return { handle, ...(handleKind ? { handleKind } : {}), query: query || component!, ...(component ? { component } : {}), ...(version ? { version } : {}), ...(protocol ? { protocol } : {}) }
+  return {
+    handle,
+    ...(handleKind ? { handleKind } : {}),
+    query: query || component!,
+    ...(component ? { component } : {}),
+    ...(version ? { version } : {}),
+    ...(protocol ? { protocol } : {}),
+  }
 }
 
 /** Offline knowledge_match across local NVD SQLite and local Nuclei template metadata; never executes templates. */
@@ -112,9 +117,9 @@ export async function matchKnowledgeForHandle(store: Store, config: EngineConfig
 }
 
 /**
- * Engine-side auto-enrich: listens for newly seeded candidate Facts (handles) and asynchronously runs
- * offline knowledge_match, expanding matched CVEs/templates into discovered candidate atoms on the same
- * handle without blocking the main turn or invoking an LLM.
+ * Engine-side auto-enrich: listens for `surface.updated` events, reads anchored Fact text for newly
+ * updated handles, runs offline knowledge_match, and writes at most ONE concise summary Fact anchored
+ * to the handle in `surface_anchors` (never injecting fake Observation candidate Facts).
  */
 export class AutoEnricher {
   private readonly store: Store
@@ -130,7 +135,9 @@ export class AutoEnricher {
   private running = 0
   private started = false
   private closed = false
-  private readonly onFact = (fact: Fact) => { this.schedule(fact) }
+  private readonly onSurface = (event: { projectId: string; graphId: string; handles: string[]; source?: string }) => {
+    this.schedule(event)
+  }
 
   constructor(store: Store, getConfig: () => EngineConfig, options: { matcher?: KnowledgeMatcher; maxMatches?: number; maxConcurrency?: number; maxEnrichedKeys?: number } = {}) {
     this.store = store
@@ -148,7 +155,7 @@ export class AutoEnricher {
   start() {
     if (this.started || this.closed) return
     this.started = true
-    this.store.changes.on('fact.added', this.onFact)
+    this.store.changes.on('surface.updated', this.onSurface)
   }
 
   async idle() {
@@ -157,7 +164,7 @@ export class AutoEnricher {
 
   async close() {
     this.closed = true
-    this.store.changes.off('fact.added', this.onFact)
+    this.store.changes.off('surface.updated', this.onSurface)
     this.abort.abort('AutoEnricher closed')
     await this.idle()
   }
@@ -198,50 +205,61 @@ export class AutoEnricher {
     }
   }
 
-  private schedule(fact: Fact) {
-    if (this.closed || fact.creator === 'enrich' || !fact.observation?.candidate) return
-    const query = extractEnrichQuery(fact)
-    if (!query) return
-    const dedupeKey = `${fact.projectId}\u0000${fact.graphId ?? ''}\u0000${query.handle}`
-    if (this.enriched.has(dedupeKey)) return
-    this.rememberEnriched(dedupeKey)
-    const task = this.enqueue(() => this.run(fact, query))
-      .catch(() => {})
-      .finally(() => { this.inflight.delete(task) })
-    this.inflight.add(task)
+  private readHandleContext(projectId: string, graphId: string, handle: string): string {
+    const rows = this.store.db.prepare(`SELECT json_extract(n.data,'$.title') AS title, json_extract(n.data,'$.description') AS description
+      FROM surface_anchors a
+      JOIN nodes n ON n.project_id=a.project_id AND n.id=a.fact_id
+      WHERE a.project_id=? AND a.graph_id=? AND a.surface_handle=?
+        AND COALESCE(json_extract(n.data,'$.deleted'),0)=0
+        AND COALESCE(json_extract(n.data,'$.creator'),'')!='enrich'
+      ORDER BY a.created_at ASC`).all(projectId, graphId, handle) as Array<{ title: unknown; description: unknown }>
+    return rows
+      .flatMap(r => [typeof r.title === 'string' ? r.title : '', typeof r.description === 'string' ? r.description : ''])
+      .filter(Boolean)
+      .join(' ')
   }
 
-  private async run(fact: Fact, query: EnrichQuery) {
+  private schedule(event: { projectId: string; graphId: string; handles: string[]; source?: string }) {
+    if (this.closed || event.source === 'enrich' || !event.handles.length) return
+    for (const handle of event.handles) {
+      const dedupeKey = `${event.projectId}\u0000${event.graphId}\u0000${handle}`
+      if (this.enriched.has(dedupeKey)) continue
+      let contextText = ''
+      try { contextText = this.readHandleContext(event.projectId, event.graphId, handle) } catch { continue }
+      const query = extractEnrichQuery(handle, contextText)
+      if (!query || !query.component) continue
+      this.rememberEnriched(dedupeKey)
+      const task = this.enqueue(() => this.run(event.projectId, event.graphId, query))
+        .catch(() => {})
+        .finally(() => { this.inflight.delete(task) })
+      this.inflight.add(task)
+    }
+  }
+
+  private async run(projectId: string, graphId: string, query: EnrichQuery) {
     if (this.closed || this.abort.signal.aborted) return
     const matches = this.matcher
       ? await this.matcher(query, this.abort.signal)
       : await matchKnowledgeForHandle(this.store, this.getConfig(), this.abort.signal, query, this.maxMatches)
     if (this.closed || this.abort.signal.aborted || !matches.length) return
-    const identity = fact.observation?.condition?.identity || 'attacker'
-    const scoped = fact.graphId ? this.store.forGraph(fact.projectId, fact.graphId) : this.store.forProject(fact.projectId)
-    for (const match of matches.slice(0, this.maxMatches)) {
-      if (this.closed || this.abort.signal.aborted) return
-      try {
-        scoped.addFact(fact.projectId, `Offline knowledge_match (${match.source}): ${match.id} — ${match.name} [unverified candidate for ${query.handle}]`, {
-          title: `知识候选 ${match.id} @ ${query.handle}`,
+    const scoped = this.store.forGraph(projectId, graphId)
+    const slice = matches.slice(0, this.maxMatches)
+    const ids = slice.map(m => m.id).join(', ')
+    const lines = slice.map(m => `- ${m.id} (${m.source}): ${m.name}`).join('\n')
+    try {
+      scoped.transaction(() => {
+        const fact = scoped.addFact(projectId, `Offline knowledge_match for ${query.handle} (unverified candidates):\n${lines}`, {
+          title: `知识匹配 ${ids} @ ${query.handle}`,
           creator: 'enrich',
-          evidence: [{ description: `offline ${match.source} match for ${query.handle} (seed ${fact.id}); not verified` }],
-          observation: {
-            subject: query.handle,
-            vector: match.name,
-            condition: {
-              identity,
-              ...(match.protocol ? { method: match.protocol } : {}),
-              payloadClass: match.id,
-            },
-            outcome: 'inconclusive',
-            candidate: true,
-          },
+          evidence: [{ description: `offline knowledge_match for ${query.handle}; unverified` }],
         })
-      } catch (error) {
-        if (error instanceof HttpError && [403, 404, 409].includes(error.status)) return
-        throw error
-      }
+        scoped.upsertSurface(projectId, {
+          items: [{ handle: query.handle, factIds: [fact.id] }],
+        }, { graphId, source: 'enrich' })
+      })
+    } catch (error) {
+      if (error instanceof HttpError && [403, 404, 409].includes(error.status)) return
+      throw error
     }
   }
 }

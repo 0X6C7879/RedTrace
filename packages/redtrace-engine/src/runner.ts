@@ -9,7 +9,8 @@ import os from 'node:os'
 import path from 'node:path'
 import type { Store } from './store.ts'
 import type { TaskContext } from './scheduler.ts'
-import type { EngineConfig, Fact, Json, Step, Run, Goal, Input, TaskAssignment, GraphPlanner } from './types.ts'
+import type { EngineConfig, Fact, Json, Step, Run, Goal, Input, TaskAssignment, GraphPlanner, SurfaceStatus } from './types.ts'
+import { SURFACE_STATUSES } from './types.ts'
 import { ProjectEvidence, hasVerifiedFileHash, readFileRange, rememberVerifiedFileHash, verifiedFileHashes } from './project-evidence.ts'
 import { legionTools } from './legion-tools.ts'
 import { benchmarkPlatformView } from './benchmark-metadata.ts'
@@ -19,7 +20,7 @@ import { hasOfflineKnowledge, knowledgeTools } from './knowledge.ts'
 import { validateToolArguments } from './tool-validation.ts'
 import { HttpError } from './types.ts'
 import { INERT_SCAN_CREATOR, nodeContent } from './graph-content.ts'
-import { FRONTIER_TOP_K, readFrontierRollup } from './coverage.ts'
+import { formatSurfaceText } from './surface.ts'
 import { ingestScanFile } from './scan-ingest.ts'
 import { reporterTools } from './reporter.ts'
 import { boundNonExecResult } from './result-summary.ts'
@@ -63,8 +64,39 @@ export function graphTools(context: TaskContext, finish: (error?: string) => voi
   const reporting = isReportStep(step)
   const roleTools = !reporting && step?.role ? legionTools(store, run.id, run.projectId, maxSteps(), finish, config, undefined, () => ({...config,maxSteps:maxSteps()})) : []
   const tools: AgentTool[] = [readGraph, ...roleTools]
-  if (isGraphPlannerRole(step?.role)) {
-    tools.push(tool('read_frontier', "仅规划角色可读的攻击面定长视图：默认按 handle 聚合返回全局计数与最低 convergence 的 top-K handle 摘要（不含全量原子）；指定 handle 可按需分页拉取该 handle 的原子明细。", Type.Object({ handle: Type.Optional(Type.String({ minLength: 1 })), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: FRONTIER_TOP_K })), offset: Type.Optional(Type.Integer({ minimum: 0 })) }, { additionalProperties: false }), args => ({ ...readFrontierRollup(store.graph(run.projectId), args), ...capacity() }), false, () => true))
+  const surfaceStatusSchema = Type.Union(SURFACE_STATUSES.map(v => Type.Literal(v)))
+  if (!reporting) {
+    tools.push(
+      {
+        name: 'read_surface',
+        label: 'read_surface',
+        description: "中性读取完整攻击面结构图（全量展示 discovered/in_progress/done/hit 四态，不折叠 done、不排序推荐、不输出下一步建议），联表实时带出锚定 Fact 标题。可选按 status 或 prefix（如 'ip:'、'endpoint:'）过滤。",
+        parameters: Type.Object({ status: Type.Optional(Type.Array(surfaceStatusSchema, { uniqueItems: true })), prefix: Type.Optional(Type.String({ minLength: 1 })) }, { additionalProperties: false }),
+        executionMode: 'sequential',
+        isConcurrencySafe: () => true,
+        execute: async (_id: string, args: { status?: SurfaceStatus[]; prefix?: string }) => {
+          const surface = store.readSurface(run.projectId, { status: args.status, prefix: args.prefix })
+          const text = formatSurfaceText(surface)
+          return { content: [{ type: 'text' as const, text }], details: { ...surface, text } }
+        },
+      } as unknown as AgentTool,
+      tool('mark_surface', "幂等记录/更新攻击面结构图（节点与有向边，无 note 字段，不触发唤醒）。仅对值得单独发起一轮探索/测试的独立入口、资产、能力或信任边界建点；handle 按 <prefix>:<identifier> 规范化去重，省略 status 时保留原状态；edges 中不存在的端点自动以 status='discovered' 创建；factIds 锚定已有 FGS Fact ID。", Type.Object({
+        items: Type.Optional(Type.Array(Type.Object({
+          handle: Type.String({ minLength: 1 }),
+          status: Type.Optional(surfaceStatusSchema),
+          factIds: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
+        }, { additionalProperties: false }))),
+        edges: Type.Optional(Type.Array(Type.Object({
+          src: Type.String({ minLength: 1 }),
+          dst: Type.String({ minLength: 1 }),
+          rel: Type.String({ minLength: 1 }),
+        }, { additionalProperties: false }))),
+      }, { additionalProperties: false }), args => {
+        const items = args.items ?? [], edges = args.edges ?? []
+        if (!items.length && !edges.length) throw new HttpError(422, 'Provide at least one item or edge')
+        return store.upsertSurface(run.projectId, { items: items.map(i => ({ handle: i.handle, ...(i.status !== undefined ? { status: i.status as SurfaceStatus } : {}), ...(i.factIds ? { factIds: i.factIds } : {}) })), edges }, { source: worker.name })
+      }),
+    )
   }
   tools.push(tool('project_evidence_read', "分页读本 Project hash 校验的证据，不依赖 producer Run/Session；encoding=base64 时按其解码。", Type.Object({ artifact_id: Type.String({ pattern: '^artifact-[a-f0-9]{64}$' }), offset: Type.Optional(Type.Integer({ minimum: 0 })), length: Type.Optional(Type.Integer({ minimum: 1, maximum: 7600 })) }), (args, callSignal) => new ProjectEvidence(store, config.workspaceRoot).readPage(run.projectId, args.artifact_id, args.offset, args.length, callSignal ? AbortSignal.any([signal, callSignal]) : signal), false, () => true))
   tools.push(tool('read_graph_delta', "分页读变化元数据/当前 title；历史 Fact 仍可按 ID 读，沿 cursor 至 hasMore=false。读取不确认处理。", Type.Object({ after: Type.Optional(Type.Integer({ minimum: 0 })), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })) }), args => ({ ...store.graphDelta(run.projectId, args.after ?? store.run(run.id).deliveredGraphCursor ?? 0, args.limit ?? 100, run.id), ...capacity() }), false, () => true))
@@ -121,20 +153,20 @@ export function graphTools(context: TaskContext, finish: (error?: string) => voi
 
     tools.push(tool('sync_step', "先读 planVersion，再在安全边界同步最新 Step；返回 Goal/活动依赖，旧调用树仍禁用，按新契约生成下一动作。", Type.Object({ planVersion: Type.Integer({ minimum: 1 }) }), args => store.syncStep(run.id, args.planVersion)))
     tools.push(
-      tool('submit_fact', "发布增量确证 Fact（含实测否定，不含模型/API/工具故障）。明确否定性观察必须填 observation：subject 遵循开放 handle 约定（host:<ip|fqdn> / service:<ip>:<port>/<proto> / endpoint:<url> / cred:<user>@<host>），outcome 取 confirmed/denied-for-identity/blocked/not-applicable/inconclusive，leavesUntested 列未测轴，condition 结构化填 identity（必填）及 method/path/payloadClass；未测方向禁写 confirmed，发现新资产或仅枚举未测候选填 candidate:true（method 可空）。title 简明，description 写增量结论，doc 留命令/输出/约束；evidence.path 须为已有文件（非节点 ID），保留 Artifact/Run/Tool Call 来源。", Type.Object({ title: Type.String({ minLength: 1 }), description: Type.String(), doc: Type.Optional(Type.String()), evidence: Type.Array(Type.Object({ description: Type.String(), path: Type.Optional(Type.String()), artifactId: Type.Optional(Type.String()), runId: Type.Optional(Type.String()), toolCallId: Type.Optional(Type.String()) }), {minItems:1}), observation: Type.Optional(Type.Object({ subject: Type.String({ minLength: 1 }), vector: Type.Optional(Type.String()), condition: Type.Optional(Type.Object({ identity: Type.String({ minLength: 1 }), method: Type.Optional(Type.String()), path: Type.Optional(Type.String()), payloadClass: Type.Optional(Type.String()) }, { additionalProperties: false })), outcome: Type.Union(['confirmed','denied-for-identity','blocked','not-applicable','inconclusive'].map(v => Type.Literal(v))), leavesUntested: Type.Optional(Type.Array(Type.String())), candidate: Type.Optional(Type.Boolean()) }, { additionalProperties: false })) }), args => {
+      tool('submit_fact', "发布增量确证 Fact（含实测否定，不含模型/API/工具故障）。title 简明，description 写增量结论（含精确范围/条件/排除依据），doc 留命令/输出/约束；evidence.path 须为已有文件（非节点 ID），保留 Artifact/Run/Tool Call 来源。可选传 surfaces 将本 Fact 同事务锚定到对应攻击面节点并更新状态（discovered/in_progress/done/hit）。", Type.Object({ title: Type.String({ minLength: 1 }), description: Type.String(), doc: Type.Optional(Type.String()), evidence: Type.Array(Type.Object({ description: Type.String(), path: Type.Optional(Type.String()), artifactId: Type.Optional(Type.String()), runId: Type.Optional(Type.String()), toolCallId: Type.Optional(Type.String()) }), {minItems:1}), surfaces: Type.Optional(Type.Array(Type.Object({ handle: Type.String({ minLength: 1 }), status: Type.Optional(surfaceStatusSchema) }, { additionalProperties: false }))) }, { additionalProperties: false }), args => {
         const storage = new ProjectEvidence(store, config.workspaceRoot)
         const evidence = args.evidence.map(source => {
           if (source.artifactId && !(source.path && source.artifactId.startsWith('ev-'))) storage.read(run.projectId, source.artifactId)
           return source.path ? { ...source, artifactId: storage.promoteFile(run.projectId, { ...source, runId: run.id }, run.workspaceRoot).id, runId: run.id } : source
         })
         const doc = args.doc ? { artifactId: storage.publish(run.projectId, Buffer.from(args.doc), { description: args.title+' — doc', runId: run.id }).id, description: args.title+' — doc', runId: run.id } : undefined
-        return store.addFact(run.projectId, args.description, { title: args.title, doc, runId: run.id, evidence, creator: worker.name, observation: args.observation })
+        return store.addFact(run.projectId, args.description, { title: args.title, doc, runId: run.id, evidence, creator: worker.name, surfaces: args.surfaces as Array<{ handle: string; status?: SurfaceStatus }> | undefined })
       }),
       tool('submit_finding', standard
         ? "仅注册本目标已触发且验证的漏洞，不凭版本/CVE/猜测。title 名称、type 类别、description 摘要，severity/assetIds/factIds 保留。仅按 Planner 请求在原 Worker Session 写报告，不自动建报告 Agent；新 Finding 经 FGS 增量通知调度者。"
         : "仅注册本目标已触发且验证的漏洞，不凭版本/CVE/猜测。title 名称、type 类别、description 摘要，severity/assetIds/factIds 保留。仅存结构化 Finding，经 FGS 增量通知调度者。", Type.Object({ title: Type.String(), description: Type.String(), type: Type.String(), severity: Type.Union(['critical','high','medium','low'].map(v => Type.Literal(v))), assetIds: Type.Array(Type.String()), factIds: refs }), args => store.addFinding(run.projectId, { ...args, creator: worker.name, runId: run.id })),
       // Intentionally non-domained (omitted from domain-catalog.json): standalone scanner file-ingestion tool.
-      tool('ingest_scan', "摄取工作目录内扫描器输出（nmap-xml / bbot-jsonl）：仅解析 typed 字段并按 Project scope 过滤；in-scope 资产按 handle 约定发为 candidate Fact，out-of-scope 与非资产/banner/PTR 仅作惰性引用情报不成原子；拒收 ..、绝对路径及符号/硬链接。", Type.Object({ format: Type.Union([Type.Literal('nmap-xml'), Type.Literal('bbot-jsonl')]), path: Type.String({ minLength: 1 }) }, { additionalProperties: false }), args => {
+      tool('ingest_scan', "摄取工作目录内扫描器输出（nmap-xml / bbot-jsonl）：仅解析 typed 字段并按 Project scope 过滤；in-scope 资产与层级边直接写入攻击面结构图（status='discovered'）并在 FGS 写一条汇总 Fact 锚定，out-of-scope 与非资产/banner/PTR 仅作惰性引用情报不进攻击面；拒收 ..、绝对路径及符号/硬链接。", Type.Object({ format: Type.Union([Type.Literal('nmap-xml'), Type.Literal('bbot-jsonl')]), path: Type.String({ minLength: 1 }) }, { additionalProperties: false }), args => {
         const workspaceRoot = run.workspaceRoot ?? path.join(config.workspaceRoot ?? path.join(os.tmpdir(), 'redtrace-workspaces'), run.projectId)
         const originId = run.graphId ? store.projectGraph(run.projectId, run.graphId).originId : 'origin'
         const scopeText = store.node<Fact>(run.projectId, originId, 'fact').description
@@ -152,7 +184,7 @@ export function graphTools(context: TaskContext, finish: (error?: string) => voi
   }
   if (!reporting && !isGraphPlannerRole(step?.role) && hasOfflineKnowledge(config, run.projectId)) tools.push(...knowledgeTools(evidenceRoot, context))
   const roleToolNames = new Set(roleTools.map(t => t.name))
-  const plannerTools = new Set(['read_graph','read_graph_delta','read_frontier','evidence_read','project_evidence_read', ...roleToolNames])
+  const plannerTools = new Set(['read_graph','read_graph_delta','read_surface','mark_surface','evidence_read','project_evidence_read', ...roleToolNames])
   return tools.filter(t => !isGraphPlannerRole(step?.role) || plannerTools.has(t.name)).map(t => ({ ...t, execute: async (...args) => {
     if (!roleToolNames.has(t.name)) validateToolArguments(t.name, t.parameters, args[1])
     if (!efficiencyToolAvailable(context, t.name)) throw new Error('Efficiency tool plugin is disabled')
@@ -296,11 +328,38 @@ export async function runMock({ store, run, signal }: TaskContext) {
 
 export function plannerContext(store: Store, run: Run, maxSteps: number | null, incremental = false) {
   const graph=store.projectGraph(run.projectId,run.graphId!),planner=graph.planner!,scoped=store.forGraph(run.projectId,graph.id)
+  const isStandard=store.project(run.projectId).mode==='standard'
   const compact=(node:import('./types.ts').GraphNode)=>{const {projectId,graphId,creator,createdAt,...index}=nodeContent(node);return index}
   const page=(kind:'goal'|'step'|'fact'|'finding'|'hint',limit:number)=>{const order=kind==='fact'||kind==='finding'?'newest':'oldest',total=scoped.nodeCount(run.projectId,kind,true);return{items:scoped.nodes(run.projectId,[kind],{limit,context:true,order}).map(compact),total,offset:0,limit,order,nextOffset:total>limit?limit:null}}
   const changes=store.plannerEvents(planner),runs=scoped.runs(run.projectId,{activity:'execute',limit:12}),active=scoped.runs(run.projectId,{activity:'execute',statuses:['running','paused','unknown']}),queued=scoped.nodes<Step>(run.projectId,['step'],{statuses:['pending'],limit:40}),queueTotal=scoped.nodeCount(run.projectId,'step',false,['pending']),goal=scoped.node<Goal>(run.projectId,graph.goalId,'goal')
-  const progress=store.project(run.projectId).mode==='standard'?undefined:benchmarkPlatformView(store,run.projectId)[graph.taskKey!]
+  const progress=isStandard?undefined:benchmarkPlatformView(store,run.projectId)[graph.taskKey!]
   const initialPlanning = !incremental ? taskPlanningContext(scoped, planner) : undefined
+  const clip=(text:string,max=200)=>text.length>max?text.slice(0,max)+'…':text
+  const completedSteps=[...new Set(changes.events.filter(e=>e.nodeId&&/^execute\.(succeeded|failed|cancelled|unknown)$/.test(e.type)).map(e=>String(e.nodeId)))].slice(0,12).map(stepId=>{
+    const step=scoped.node<Step>(run.projectId,stepId,'step')
+    const latestRun=scoped.latestRun(run.projectId,stepId)
+    const facts=step.factIds.slice(-6).map(fid=>{const f=scoped.node<Fact>(run.projectId,fid,'fact');return{id:f.id,title:clip(f.title,200)}})
+    return{stepId:step.id,status:step.status,description:clip(step.description,160),facts,...(latestRun?.error?{error:clip(latestRun.error,200)}:{})}
+  })
+  const buildOverview=()=>{
+    const allSteps=scoped.nodes<Step>(run.projectId,['step'],{context:true,order:'newest'})
+    const liveSteps=allSteps.filter(s=>!['done','cancelled'].includes(s.status))
+    const settledSteps=allSteps.filter(s=>['done','cancelled'].includes(s.status))
+    const hotSettled=settledSteps.slice(0,8)
+    const coldSteps=settledSteps.slice(8)
+    const digests=scoped.coldDigests(run.projectId,graph.id)
+    const coveredIds=new Set(digests.flatMap(d=>d.memberIds))
+    const uncoveredCold=coldSteps.filter(s=>!coveredIds.has(s.id))
+    const doneByStatus=coldSteps.reduce<Record<string,number>>((acc,s)=>{acc[s.status]=(acc[s.status]??0)+1;return acc},{})
+    const coldDigest=coldSteps.length||digests.length?{
+      collapsedSteps:coldSteps.length,
+      doneByStatus,
+      ...(digests.length?{digests:digests.map(d=>({id:d.id,memberIds:d.memberIds,summary:d.summary}))}:{}),
+      ...(uncoveredCold.length?{uncoveredStepIds:uncoveredCold.slice(0,100).map(s=>s.id),sampleDescriptions:uncoveredCold.slice(0,12).map(s=>`${s.id}[${s.status}]: ${clip(s.description,100)}`)}:{}),
+      expandHint:'Use legion_inspect(action="node", id="<stepId>") or fgs_query(action="overview") to inspect any collapsed step or its facts on demand.',
+    }:undefined
+    return{goals:page('goal',20),steps:{items:[...liveSteps,...hotSettled].map(compact),total:allSteps.length,hotCount:liveSteps.length+hotSettled.length,collapsedCount:coldSteps.length},facts:page('fact',16),findings:page('finding',24),hints:page('hint',12),...(coldDigest?{coldDigest}:{})}
+  }
   // Keep static task identity/scope/goal/routing ahead of volatile per-round state (platformProgress, capacity, todos, plannerRound).
   return { projectId:run.projectId, graphId:graph.id,
     ...(!incremental ? { scope:{id:graph.originId,description:scoped.node<Fact>(run.projectId,graph.originId,'fact').description}, goal:{id:goal.id,description:goal.description,status:goal.status,version:goal.version} } : {}),
@@ -310,8 +369,8 @@ export function plannerContext(store: Store, run: Run, maxSteps: number | null, 
     planningCapacity:scoped.planningCapacity(run.projectId,maxSteps),
     ...(initialPlanning ? (initialPlanning.planningTodos ? { planningTodos: initialPlanning.planningTodos } : {}) : { planningTodos:new CommanderTodos(scoped,run.projectId).list(graph.id).filter(t=>t.status!=='completed') }),
     plannerRound:{state:planner.handoff??'',
-    triggers:{...changes,events:changes.events.map(e=>({id:e.id,type:e.type,nodeId:e.nodeId,payload:e.payload,...(e.message?{message:e.message}:{}),...(!e.graphId?{projectEvent:true}:{})}))},
-    ...(incremental ? {frontier:{goals:scoped.nodes<Goal>(run.projectId,['goal'],{statuses:['open'],limit:20}).map(compact),changedNodes:[...new Set(changes.events.map(e=>e.nodeId).filter((id):id is string=>!!id))].slice(0,40).map(id=>scoped.readNode(run.projectId,id)).filter(node=>!(node.kind==='fact'&&((node as {observation?:{candidate?:boolean}}).observation?.candidate===true||(node as {creator?:string}).creator===INERT_SCAN_CREATOR)))}} : {overview:{goals:page('goal',20),steps:page('step',40),facts:page('fact',24),findings:page('finding',24),hints:page('hint',12)}}),
+    triggers:{...changes,events:changes.events.map(e=>({id:e.id,type:e.type,nodeId:e.nodeId,payload:e.payload,...(e.message?{message:e.message}:{}),...(!e.graphId?{projectEvent:true}:{})})),...(completedSteps.length?{completedSteps}:{})},
+    ...(incremental ? {frontier:{goals:scoped.nodes<Goal>(run.projectId,['goal'],{statuses:['open'],limit:20}).map(compact),changedNodes:[...new Set(changes.events.map(e=>e.nodeId).filter((id):id is string=>!!id))].slice(0,40).map(id=>scoped.readNode(run.projectId,id)).filter(node=>!(node.kind==='fact'&&(node as {creator?:string}).creator===INERT_SCAN_CREATOR))}} : {overview:buildOverview()}),
     activeSteps:active.map(r=>({stepId:r.stepId,runId:r.id,status:r.status})),
     queue:{ids:queued.map(s=>s.id),total:queueTotal,nextOffset:queueTotal>40?40:null},
     workers:runs.map(r=>({id:r.id,stepId:r.stepId,status:r.status,error:r.error,failureCode:r.failureCode})),totalRuns:scoped.runCount(run.projectId,'execute')}}

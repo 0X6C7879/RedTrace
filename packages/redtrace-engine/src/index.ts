@@ -14,6 +14,7 @@ import { LegionStore } from './legion-store.ts'
 import { ProjectEvidence } from './project-evidence.ts'
 import { Configuration } from './config.ts'
 import { Scheduler } from './scheduler.ts'
+import { ColdCompactor, createOpenAISummarizer } from './cold-compactor.ts'
 import type { RunTask, SelectWorker } from './scheduler.ts'
 import type { ProbeModel, DiscoverModels } from './config-api.ts'
 import { Router, send, queryNumber, body } from './http.ts'
@@ -32,7 +33,7 @@ import { probeRoutes } from './probe-api.ts'
 import { AutoEnricher } from './enrich.ts'
 
 export { Store, Scheduler, Configuration, Router, LegionStore, ProjectEvidence, ProbeRegistry, ProbeRunner, defaultRegistry, AutoEnricher }
-export type { Probe, AtomDraft, Handle, OperationTaskSpec } from './probe.ts'
+export type { Probe, SurfaceDraft, Handle, OperationTaskSpec, ProbeRunResult } from './probe.ts'
 export type * from './types.ts'
 export type { ProbeModel, DiscoverModels } from './config-api.ts'
 export type { StepUpdate } from './store.ts'
@@ -58,7 +59,8 @@ export async function createEngine(options: { root: string; database?: string; c
       throw new Error('DSH execution requires the DSH host; no alternate Agent executor is available')
     } finally { operations.releaseRunLeases(context.run.id) }
   }
-  const scheduler = new Scheduler(store,config,runTask,options.selectWorker), router = new Router()
+  const coldCompactor = new ColdCompactor(createOpenAISummarizer(() => config))
+  const scheduler = new Scheduler(store,config,runTask,options.selectWorker,coldCompactor), router = new Router()
   const enricher = new AutoEnricher(store, () => configuration.resolvedSnapshot().config)
   enricher.start()
   store.stepLimit = () => configuration.resolvedSnapshot().config.maxSteps

@@ -5,8 +5,6 @@ import type { RequestContext } from './http.ts'
 import { Store } from './store.ts'
 import { legacyIntent, legacyProjectInfo, legacySummary } from './legacy.ts'
 import { projectFgs, liveSteps } from './fgs.ts'
-import { projectFrontier } from './coverage.ts'
-import { projectTopology } from './topology.ts'
 import { HttpError } from './types.ts'
 import type { Json, Step } from './types.ts'
 import { goalUpdateSchema, stepUpdateSchema, specialistSchema } from './graph-contracts.ts'
@@ -56,10 +54,28 @@ export function graphRoutes(router: Router, store: Store, planningTodos?: (proje
   router.add('POST','/v2/projects/:project/graphs',async c=>send(c.res,store.createGraph(p(c),await body(c.req,Type.Object({taskKey:text,title:text,origin:text,goal:text}))),201))
   router.add('GET', '/v2/projects/:project/graph', c => {
     currentOnly(c)
-    const graph = view(c).graph(p(c))
+    const scoped = view(c)
+    const graph = scoped.graph(p(c))
     const projection = projectFgs(graph), live = liveSteps(graph)
+    const fgsNodes = [...projection.nodes, ...live.nodes]
+    const fgsEdges = [...projection.edges, ...live.edges]
+    const rawSurface = scoped.readSurface(p(c))
+    const surface = {
+      nodes: rawSurface.nodes.map(({ handle, status, prefix, factIds, facts, updatedAt }) => ({
+        handle, status, prefix, factIds, facts, updatedAt,
+      })),
+      edges: rawSurface.edges.map(({ src, dst, rel }) => ({ src, dst, rel })),
+    }
     // The live layer is a canvas-only virtual overlay; exports and tools keep the pure projection.
-    return { ...graphContent(graph, false), ...projection, attackSurface: projectFrontier(graph), topology: projectTopology(graph), ...(planningTodos ? { planningTodos: planningTodos(p(c), graph.graph!.id) } : {}), nodes: [...projection.nodes, ...live.nodes], edges: [...projection.edges, ...live.edges] }
+    return {
+      ...graphContent(graph, false),
+      ...projection,
+      ...(planningTodos ? { planningTodos: planningTodos(p(c), graph.graph!.id) } : {}),
+      nodes: fgsNodes,
+      edges: fgsEdges,
+      fgs: { nodes: fgsNodes, edges: fgsEdges },
+      surface,
+    }
   })
   router.add('GET', '/v2/projects/:project/nodes/:node', c => {
     const detail = c.url.searchParams.get('detail') ?? 'summary'

@@ -376,7 +376,7 @@ function auditPage() {
         'file.changed', 'run.completed', 'error', 'stderr'].includes(event.kind)) return false;
       if (!this.completeHistory && ['system.prompt', 'session.context', 'user.message', 'assistant.message', 'assistant.delta', 'thinking.message', 'thinking.delta'].includes(event.kind)
         && !String(event.content || '').trim()) return false;
-      if (!this.completeHistory && ['command.started', 'tool.started', 'skill.started'].includes(event.kind)) {
+      if ((!this.completeHistory || this.isSkill(event)) && ['command.started', 'tool.started', 'skill.started'].includes(event.kind)) {
         if (this.hasCompletion(event) || this.isRedundantStarted(event)) return false;
       }
       if (this.selectedRun !== 'all' && event.run_id !== this.selectedRun) return false;
