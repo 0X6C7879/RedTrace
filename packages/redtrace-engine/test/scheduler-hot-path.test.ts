@@ -141,54 +141,24 @@ test('Scheduler.dispatch continuously claims multiple ready steps in one scan wi
   }
 })
 
-test('convergenceGatedScheduling dispatches lower-convergence handle steps first when enabled, and preserves baseline order when off', async () => {
-  const runCase = async (convergenceGatedScheduling: boolean) => {
-    const store = new Store(':memory:'), id = store.createProject({ title: 'Conv gate', origin: '10.0.0.0/24', goal: 'Cover handles' }).project.id
-    // High-convergence handle (1/1 terminal = 1.0)
-    const highSeed = store.addFact(id, 'service 443 tested', {
-      evidence: [{ description: 'test' }],
-      observation: { subject: 'service:10.0.0.5:443/tcp', condition: { identity: 'anon', method: 'GET', payloadClass: 'TLS' }, outcome: 'not-applicable' },
-    })
-    // Mid-convergence handle (1/2 terminal = 0.5)
-    const midSeed = store.addFact(id, 'service 8080 seed', {
-      evidence: [{ description: 'seed' }],
-      observation: { subject: 'service:10.0.0.5:8080/tcp', outcome: 'inconclusive', candidate: true },
-    })
-    store.addFact(id, 'service 8080 checked', {
-      evidence: [{ description: 'test' }],
-      observation: { subject: 'service:10.0.0.5:8080/tcp', condition: { identity: 'anon', method: 'GET', payloadClass: 'XSS' }, outcome: 'not-applicable' },
-    })
-    // Low-convergence handle (0/1 terminal = 0.0)
-    const lowSeed = store.addFact(id, 'service 80 seed', {
-      evidence: [{ description: 'seed' }],
-      observation: { subject: 'service:10.0.0.5:80/tcp', outcome: 'inconclusive', candidate: true },
-    })
+test('Scheduler dispatches steps strictly by priority descending then FIFO without convergence gating', async () => {
+  const store = new Store(':memory:'), id = store.createProject({ title: 'Pure priority', origin: '10.0.0.0/24', goal: 'Cover handles' }).project.id
+  const sLow = store.addStep(id, { description: 'low priority', sourceIds: ['origin'], priority: 1 })
+  const sHighFirst = store.addStep(id, { description: 'high first', sourceIds: ['origin'], priority: 10 })
+  const sHighSecond = store.addStep(id, { description: 'high second', sourceIds: ['origin'], priority: 10 })
+  const sMid = store.addStep(id, { description: 'mid priority', sourceIds: ['origin'], priority: 5 })
 
-    // Enqueue high-convergence step first (higher priority) and low-convergence step last
-    const sHigh = store.addStep(id, { description: 'check 443', sourceIds: [highSeed.id], priority: 10 })
-    const sMid = store.addStep(id, { description: 'check 8080', sourceIds: [midSeed.id], priority: 5 })
-    const sLow = store.addStep(id, { description: 'check 80', sourceIds: [lowSeed.id], priority: 1 })
-
-    const order: string[] = []
-    const serialWorker: Worker = { ...worker, maxRunning: 1 }
-    const scheduler = new Scheduler(store, { ...config, convergenceGatedScheduling, maxProjectWorkers: 1, workers: [serialWorker] }, async ({ run }) => {
-      order.push(run.stepId!)
-    })
-    try {
-      scheduler.start()
-      await until(() => order.length === 3)
-      return { order, ids: { high: sHigh.id, mid: sMid.id, low: sLow.id } }
-    } finally {
-      await scheduler.close()
-      store.close()
-    }
+  const order: string[] = []
+  const serialWorker: Worker = { ...worker, maxRunning: 1 }
+  const scheduler = new Scheduler(store, { ...config, maxProjectWorkers: 1, workers: [serialWorker] }, async ({ run }) => {
+    order.push(run.stepId!)
+  })
+  try {
+    scheduler.start()
+    await until(() => order.length === 4)
+    assert.deepEqual(order, [sHighFirst.id, sHighSecond.id, sMid.id, sLow.id])
+  } finally {
+    await scheduler.close()
+    store.close()
   }
-
-  // Default OFF: strictly priority order (high -> mid -> low)
-  const off = await runCase(false)
-  assert.deepEqual(off.order, [off.ids.high, off.ids.mid, off.ids.low])
-
-  // Switch ON: lowest byHandle convergence dispatched first (0.0 -> 0.5 -> 1.0)
-  const on = await runCase(true)
-  assert.deepEqual(on.order, [on.ids.low, on.ids.mid, on.ids.high])
 })

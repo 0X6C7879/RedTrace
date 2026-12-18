@@ -28,12 +28,10 @@ export function graphContent(graph: Graph, fold = true) {
 export const INERT_SCAN_CREATOR = 'ingest_scan_inert'
 
 // Project-local IN sets are materialized once, not scanned once per Fact. IDs are Project-unique.
-// Candidate-only seed Facts (discovered attack-surface atoms) and inert scan intel Facts stay out of
-// full-graph context reads and SubGoal slices unless referenced by an active Step; planners inspect
-// candidates via read_frontier and read any individual Fact on demand by ID.
+// Inert scan intel Facts (raw banners, PTRs, out-of-scope lines) stay out of full-graph context
+// reads and SubGoal slices unless referenced by an active Step, while remaining readable by ID.
 export const CONTEXT_FACT_SQL = `(kind!='fact' OR (
-  COALESCE(json_extract(data,'$.observation.candidate'),0)=0
-  AND COALESCE(json_extract(data,'$.creator'),'')!='${INERT_SCAN_CREATOR}'
+  COALESCE(json_extract(data,'$.creator'),'')!='${INERT_SCAN_CREATOR}'
   AND id NOT IN (
     SELECT ref.value FROM nodes finding, json_each(finding.data,'$.factIds') ref
     WHERE finding.project_id=? AND finding.kind='finding'

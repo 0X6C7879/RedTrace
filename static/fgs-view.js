@@ -53,7 +53,9 @@ window.redtraceFgsView = {
       const head = handle === n.nodeType ? n.nodeType.toUpperCase() : `${n.nodeType.toUpperCase()} · ${handle}`;
       const meta = [n.factCount !== undefined ? `${n.factCount} Facts` : '', n.status ? n.status + (n.worker ? ` · ${n.worker}` : '') + (n.activeSteps ? ` · ${n.activeSteps} Steps` : '') : ''].filter(Boolean);
       const label = [head, short, ...meta].join('\n');
-      return { data: { ...n, label, fgs: true, width: 188, height: meta.length ? 100 : 82 } };
+      // ~23 mono columns fit text-max-width; CJK takes two. Size the box to the wrapped line count so text never spills.
+      const lines = [head, short, ...meta].reduce((sum, line) => sum + (Math.ceil(Array.from(line).reduce((w, c) => w + (c.charCodeAt(0) > 0x2e80 ? 2 : 1), 0) / 23) || 1), 0);
+      return { data: { ...n, label, fgs: true, width: 188, height: 30 + 16 * lines } };
     });
     const ids = new Set(nodes.map(n => n.data.id));
     const edges = this.fgs.edges.filter(e => ids.has(e.source) && ids.has(e.target)).map(e => ({ data: { ...e, fgs: true, label: this.fgsRelationLabel(e.relation) } }));
@@ -82,7 +84,7 @@ window.redtraceFgsView = {
   fgsStyles() {
     return [
       { selector: 'node[fgs]', style: { 'font-family': 'RedTrace Mono, Cascadia Mono, Consolas, monospace', 'font-weight': 'bold', 'text-outline-width': 1, 'text-outline-color': '#050a10', 'text-outline-opacity': 0.95 } },
-      { selector: 'node[fgs][nodeType="fact"], node[fgs][nodeType="goal"]', style: { 'background-opacity': 0.98, 'text-overflow-wrap': 'anywhere' } },
+      { selector: 'node[fgs]', style: { 'background-opacity': 0.98, 'text-overflow-wrap': 'anywhere', 'line-height': 1.25 } },
       { selector: 'node[fgs]', style: { shape: 'round-rectangle', label: 'data(label)', width: 'data(width)', height: 'data(height)', 'text-wrap': 'wrap', 'text-max-width': 172, 'font-size': 12, 'text-valign': 'center', 'text-halign': 'center', 'background-color': '#0c1a28', color: '#dbeeff', 'border-color': '#2c9ed0', 'border-width': 2 } },
       { selector: 'node[nodeType="scope"]', style: { 'background-color': '#0b241c', 'border-color': '#42df86', color: '#d9ffe8' } },
       { selector: 'node[fgs][nodeType="goal"], node[fgs][nodeType="subgoal"]', style: { 'background-color': '#321115', 'border-color': '#ff7a7d' } },

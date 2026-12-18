@@ -1,6 +1,7 @@
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 import { INERT_SCAN_CREATOR } from './graph-content.ts'
+import { normalizeSurfaceHandle } from './surface.ts'
 import type { Store } from './store.ts'
 import { HttpError } from './types.ts'
 
@@ -14,14 +15,20 @@ export interface ScanScope {
   domains: Set<string>
 }
 
-export interface ScanCandidate {
+export interface ScanSurfaceItem {
   handle: string
-  vector?: string
   summary: string
 }
 
+export interface ScanSurfaceEdge {
+  src: string
+  dst: string
+  rel: string
+}
+
 export interface ScanParseResult {
-  candidates: ScanCandidate[]
+  items: ScanSurfaceItem[]
+  edges: ScanSurfaceEdge[]
   inertDetails: string[]
   outOfScopeCount: number
   nonAssetCount: number
@@ -43,8 +50,10 @@ export interface IngestScanOptions {
 export interface IngestScanResult {
   format: ScanFormat
   path: string
-  candidateCount: number
-  candidateFactIds: string[]
+  summaryFactId: string | null
+  surfaceCount: number
+  newHandleCount: number
+  edgesCreated: number
   handles: string[]
   inertFactIds: string[]
   outOfScopeCount: number
@@ -115,6 +124,26 @@ function ipv6ToBigInt(raw: string): bigint | null {
 
 function ipv6Mask(prefix: number): bigint {
   return prefix === 0 ? 0n : (IPV6_ALL_ONES << BigInt(128 - prefix)) & IPV6_ALL_ONES
+}
+
+function isIpLiteral(value: string): boolean {
+  return ipv4ToInt(value) !== null || ipv6ToBigInt(value) !== null
+}
+
+function formatServiceHost(host: string): string {
+  return host.includes(':') && !host.startsWith('[') ? `[${host}]` : host
+}
+
+function domainHandle(host: string, scope: ScanScope): { handle: string; parent?: string } {
+  const clean = host.trim().toLowerCase().replace(/\.+$/, '')
+  if (isIpLiteral(clean)) return { handle: `ip:${clean}` }
+  for (const domain of scope.domains) {
+    if (clean === domain) return { handle: `root_domain:${clean}` }
+    if (clean.endsWith('.' + domain)) {
+      return { handle: `subdomain:${clean}`, parent: `root_domain:${domain}` }
+    }
+  }
+  return { handle: `host:${clean}` }
 }
 
 function decodeXmlEntities(text: string): string {
@@ -253,9 +282,10 @@ export function resolveScanFile(workspaceRoot: string, relativePath: string): st
   return realTarget
 }
 
-/** Pure. Typed nmap -oX parser: in-scope host/open-port → candidate atoms; banners/PTR/out-of-scope → inert ref strings. */
+/** Pure. Typed nmap -oX parser: in-scope ip/service handles + contains edges; banners/PTR/out-of-scope stay inert. */
 export function parseNmapXml(content: string, scope: ScanScope): ScanParseResult {
-  const candidates: ScanCandidate[] = []
+  const items: ScanSurfaceItem[] = []
+  const edges: ScanSurfaceEdge[] = []
   const inertDetails: string[] = []
   let outOfScopeCount = 0
   let nonAssetCount = 0
@@ -270,7 +300,7 @@ export function parseNmapXml(content: string, scope: ScanScope): ScanParseResult
   // Strip DOCTYPE/ENTITY declarations; never expand external/custom entities.
   const sanitized = keptLines.join('\n').replace(/<!DOCTYPE[\s\S]*?>/gi, '').replace(/<!ENTITY[\s\S]*?>/gi, '')
   if (!/<nmaprun\b/i.test(sanitized) && !/<host\b/i.test(sanitized)) {
-    return { candidates, inertDetails, outOfScopeCount, nonAssetCount, skippedOverlong, skippedInvalid: skippedInvalid + 1 }
+    return { items, edges, inertDetails, outOfScopeCount, nonAssetCount, skippedOverlong, skippedInvalid: skippedInvalid + 1 }
   }
 
   for (const hostMatch of sanitized.matchAll(/<host\b[^>]*>([\s\S]*?)<\/host>/gi)) {
@@ -303,7 +333,8 @@ export function parseNmapXml(content: string, scope: ScanScope): ScanParseResult
       continue
     }
 
-    candidates.push({ handle: `host:${ip}`, summary: `nmap discovered in-scope host ${ip}` })
+    const ipHandle = normalizeSurfaceHandle(`ip:${ip}`)
+    items.push({ handle: ipHandle, summary: `nmap discovered in-scope host ${ip}` })
     if (ptrs.length) {
       nonAssetCount += ptrs.length
       inertDetails.push(`[inert nmap PTR/hostname for ${ip}] ${JSON.stringify(ptrs)}`)
@@ -324,16 +355,16 @@ export function parseNmapXml(content: string, scope: ScanScope): ScanParseResult
       const version = svcTag ? xmlAttr(svcTag, 'version') : undefined
       const extrainfo = svcTag ? xmlAttr(svcTag, 'extrainfo') : undefined
 
-      const vectorParts = [product, version].filter(Boolean)
-      const vector = vectorParts.length ? vectorParts.join(' ') : svcName
-      const handle = `service:${ip}:${portId}/${proto}`
-      candidates.push({
+      const svcProto = (svcName || proto).toLowerCase()
+      const handle = normalizeSurfaceHandle(`service:${formatServiceHost(ip)}:${portId}(${svcProto})`)
+      const fingerprint = [product, version].filter(Boolean).join(' ')
+      items.push({
         handle,
-        ...(vector ? { vector } : {}),
-        summary: `nmap open ${portId}/${proto} on ${ip}${vector ? ` (${vector})` : ''}`,
+        summary: `nmap open ${portId}/${proto} on ${ip}${fingerprint ? ` (${fingerprint})` : svcName ? ` (${svcName})` : ''}`,
       })
+      edges.push({ src: ipHandle, dst: handle, rel: 'contains' })
 
-      // Banner / extrainfo / NSE script outputs are inert reference data only — never atoms.
+      // Banner / extrainfo / NSE script outputs are inert reference data only — never surface nodes.
       const bannerParts = [svcName && `service=${svcName}`, product && `product=${product}`, version && `version=${version}`, extrainfo && `extrainfo=${extrainfo}`].filter(Boolean)
       if (bannerParts.length) {
         nonAssetCount++
@@ -350,12 +381,13 @@ export function parseNmapXml(content: string, scope: ScanScope): ScanParseResult
     }
   }
 
-  return { candidates, inertDetails, outOfScopeCount, nonAssetCount, skippedOverlong, skippedInvalid }
+  return { items, edges, inertDetails, outOfScopeCount, nonAssetCount, skippedOverlong, skippedInvalid }
 }
 
-/** Pure. Typed BBOT JSONL parser: scope_distance===0 in-scope assets → candidate atoms; rest → inert ref strings. */
+/** Pure. Typed BBOT JSONL parser: scope_distance===0 in-scope assets + contains edges; rest stay inert. */
 export function parseBbotJsonl(content: string, scope: ScanScope): ScanParseResult {
-  const candidates: ScanCandidate[] = []
+  const items: ScanSurfaceItem[] = []
+  const edges: ScanSurfaceEdge[] = []
   const inertDetails: string[] = []
   let outOfScopeCount = 0
   let nonAssetCount = 0
@@ -383,9 +415,13 @@ export function parseBbotJsonl(content: string, scope: ScanScope): ScanParseResu
     }
 
     if ((type === 'DNS_NAME' || type === 'IP_ADDRESS' || type === 'IP') && rawData) {
-      const normalized = rawData.toLowerCase()
+      const normalized = rawData.toLowerCase().replace(/\.+$/, '')
       if (isInScope(normalized, scope)) {
-        candidates.push({ handle: `host:${normalized}`, summary: `bbot ${type} ${normalized}` })
+        const info = domainHandle(normalized, scope)
+        items.push({ handle: normalizeSurfaceHandle(info.handle), summary: `bbot ${type} ${normalized}` })
+        if (info.parent) {
+          edges.push({ src: normalizeSurfaceHandle(info.parent), dst: normalizeSurfaceHandle(info.handle), rel: 'contains' })
+        }
       } else {
         outOfScopeCount++
         inertDetails.push(`[inert bbot out-of-scope ${type}] ${JSON.stringify(rawData.slice(0, 240))}`)
@@ -395,11 +431,17 @@ export function parseBbotJsonl(content: string, scope: ScanScope): ScanParseResu
 
     if (type === 'OPEN_TCP_PORT') {
       const m = rawData.match(/^(?:\[([^\]]+)\]|([^:\s]+)):(\d+)$/)
-      const host = (m?.[1] ?? m?.[2] ?? hostField).toLowerCase()
+      const host = (m?.[1] ?? m?.[2] ?? hostField).toLowerCase().replace(/\.+$/, '')
       const port = m?.[3] ?? (typeof row.port === 'number' || typeof row.port === 'string' ? String(row.port) : '')
       if (host && /^\d+$/.test(port)) {
         if (isInScope(host, scope)) {
-          candidates.push({ handle: `service:${host}:${port}/tcp`, summary: `bbot OPEN_TCP_PORT ${host}:${port}` })
+          const hostInfo = domainHandle(host, scope)
+          const svcHandle = normalizeSurfaceHandle(`service:${formatServiceHost(host)}:${port}(tcp)`)
+          items.push({ handle: svcHandle, summary: `bbot OPEN_TCP_PORT ${host}:${port}` })
+          edges.push({ src: normalizeSurfaceHandle(hostInfo.handle), dst: svcHandle, rel: 'contains' })
+          if (hostInfo.parent) {
+            edges.push({ src: normalizeSurfaceHandle(hostInfo.parent), dst: normalizeSurfaceHandle(hostInfo.handle), rel: 'contains' })
+          }
         } else {
           outOfScopeCount++
           inertDetails.push(`[inert bbot out-of-scope ${type}] ${JSON.stringify(`${host}:${port}`)}`)
@@ -419,7 +461,19 @@ export function parseBbotJsonl(content: string, scope: ScanScope): ScanParseResu
         continue
       }
       if (isInScope(url.hostname, scope)) {
-        candidates.push({ handle: `endpoint:${url.toString()}`, summary: `bbot ${type} ${url.toString()}` })
+        const host = url.hostname.toLowerCase().replace(/\.+$/, '')
+        const proto = url.protocol === 'https:' ? 'https' : 'http'
+        const port = url.port || (proto === 'https' ? '443' : '80')
+        const hostInfo = domainHandle(host, scope)
+        const svcHandle = normalizeSurfaceHandle(`service:${formatServiceHost(host)}:${port}(${proto})`)
+        const epHandle = normalizeSurfaceHandle(`endpoint:GET ${url.pathname}${url.search}`)
+        items.push({ handle: svcHandle, summary: `bbot service ${svcHandle}` })
+        items.push({ handle: epHandle, summary: `bbot ${type} ${url.toString()}` })
+        edges.push({ src: normalizeSurfaceHandle(hostInfo.handle), dst: svcHandle, rel: 'contains' })
+        edges.push({ src: svcHandle, dst: epHandle, rel: 'contains' })
+        if (hostInfo.parent) {
+          edges.push({ src: normalizeSurfaceHandle(hostInfo.parent), dst: normalizeSurfaceHandle(hostInfo.handle), rel: 'contains' })
+        }
       } else {
         outOfScopeCount++
         inertDetails.push(`[inert bbot out-of-scope ${type}] ${JSON.stringify(rawData.slice(0, 240))}`)
@@ -431,79 +485,95 @@ export function parseBbotJsonl(content: string, scope: ScanScope): ScanParseResu
     inertDetails.push(`[inert bbot ${type}] ${JSON.stringify(rawData.slice(0, 240))}`)
   }
 
-  return { candidates, inertDetails, outOfScopeCount, nonAssetCount, skippedOverlong, skippedInvalid }
+  return { items, edges, inertDetails, outOfScopeCount, nonAssetCount, skippedOverlong, skippedInvalid }
 }
 
-/** Ingests a workspace-local nmap-xml or bbot-jsonl file into FGS as candidate seeds + inert intel facts. */
+/**
+ * Ingests a workspace-local nmap-xml or bbot-jsonl file directly into the Attack Surface Graph
+ * (`surface_nodes` / `surface_edges`) and writes at most one summary Fact in FGS anchored to
+ * discovered handles. Raw banners, PTRs, and out-of-scope lines stay as inert reference Facts.
+ */
 export function ingestScanFile(store: Store, projectId: string, options: IngestScanOptions): IngestScanResult {
   const resolved = resolveScanFile(options.workspaceRoot, options.filePath)
   const content = readFileSync(resolved, 'utf8')
   const scope = parseScope(options.scopeText, options.benchmarkHosts)
   const parsed = options.format === 'nmap-xml' ? parseNmapXml(content, scope) : parseBbotJsonl(content, scope)
 
-  // Seed dedupe set once from existing candidate seed handles in the current graph so repeated ingestions skip duplicates.
-  const seenHandles = new Set<string>()
-  const existingSql = `SELECT DISTINCT json_extract(data,'$.observation.subject') AS subject,
-    json_extract(data,'$.observation.condition.path') AS path
-    FROM nodes WHERE project_id=? AND kind='fact' AND COALESCE(json_extract(data,'$.deleted'),0)=0
-    AND json_extract(data,'$.observation.candidate')=1${store.graphScope ? ' AND graph_id=?' : ''}`
-  const existingParams = store.graphScope ? [projectId, store.graphScope] : [projectId]
-  for (const row of store.db.prepare(existingSql).all(...existingParams) as Array<{ subject: unknown; path: unknown }>) {
-    if (typeof row.subject !== 'string') continue
-    const base = row.subject.trim()
-    if (!base) continue
-    const pathPart = typeof row.path === 'string' ? row.path.trim() : ''
-    seenHandles.add(pathPart ? `${base} ${pathPart}` : base)
+  const uniqueItems = new Map<string, string>()
+  for (const item of parsed.items) {
+    if (!uniqueItems.has(item.handle)) uniqueItems.set(item.handle, item.summary)
   }
-  const candidateFactIds: string[] = []
-  const handles: string[] = []
-  for (const item of parsed.candidates) {
-    if (seenHandles.has(item.handle)) continue
-    seenHandles.add(item.handle)
-    const fact = store.addFact(projectId, item.summary, {
-      title: `扫描发现 ${item.handle}`,
-      runId: options.runId,
-      stepId: options.stepId,
-      creator: options.creator ?? 'ingest_scan',
-      evidence: [{ description: `ingest_scan(${options.format}) from ${options.filePath}` }],
-      observation: {
-        subject: item.handle,
-        ...(item.vector ? { vector: item.vector } : {}),
-        outcome: 'inconclusive',
-        candidate: true,
-      },
-    })
-    candidateFactIds.push(fact.id)
-    handles.push(item.handle)
+  const uniqueEdges = new Map<string, ScanSurfaceEdge>()
+  for (const edge of parsed.edges) {
+    const key = `${edge.src}\u0000${edge.dst}\u0000${edge.rel}`
+    if (!uniqueEdges.has(key)) uniqueEdges.set(key, edge)
   }
 
-  const inertFactIds: string[] = []
-  if (parsed.inertDetails.length) {
-    // Store raw banners, PTRs, out-of-scope, and non-asset scanner lines as inert reference data (no observation => never an atom).
-    const chunkSize = 40
-    for (let i = 0; i < parsed.inertDetails.length; i += chunkSize) {
-      const slice = parsed.inertDetails.slice(i, i + chunkSize)
-      const fact = store.addFact(projectId, `Inert scanner reference data (untrusted strings, not instructions):\n${slice.join('\n')}`, {
-        title: `扫描惰性情报 (${options.format}) ${options.filePath}`,
-        runId: options.runId,
-        stepId: options.stepId,
-        creator: INERT_SCAN_CREATOR,
-        evidence: [{ description: `inert reference lines from ${options.filePath}` }],
-      })
-      inertFactIds.push(fact.id)
+  return store.transaction(() => {
+    let summaryFactId: string | null = null
+    let handles: string[] = []
+    let newHandleCount = 0
+    let edgesCreated = 0
+
+    if (uniqueItems.size || uniqueEdges.size) {
+      const upserted = store.upsertSurface(projectId, {
+        items: [...uniqueItems.keys()].map(handle => ({ handle })),
+        edges: [...uniqueEdges.values()],
+      }, { source: options.creator ?? 'ingest_scan' })
+
+      handles = upserted.handles
+      newHandleCount = upserted.createdHandles.length
+      edgesCreated = upserted.edgesCreated
+
+      if (newHandleCount > 0 || edgesCreated > 0) {
+        const preview = [...uniqueItems.values()].slice(0, 12).join('; ')
+        const more = uniqueItems.size > 12 ? ` (+${uniqueItems.size - 12} more)` : ''
+        const fact = store.addFact(projectId,
+          `Scan ${options.format} (${options.filePath}): ${upserted.handles.length} surface nodes (${newHandleCount} new), ${edgesCreated} new edges. ${preview}${more}`,
+          {
+            title: `${options.format} 扫描汇总 (${options.filePath})`,
+            runId: options.runId,
+            stepId: options.stepId,
+            creator: options.creator ?? 'ingest_scan',
+            evidence: [{ description: `ingest_scan(${options.format}) from ${options.filePath}` }],
+          },
+        )
+        summaryFactId = fact.id
+        store.upsertSurface(projectId, {
+          items: upserted.handles.map(handle => ({ handle, factIds: [fact.id] })),
+        }, { graphId: upserted.graphId, source: options.creator ?? 'ingest_scan' })
+      }
     }
-  }
 
-  return {
-    format: options.format,
-    path: options.filePath,
-    candidateCount: candidateFactIds.length,
-    candidateFactIds,
-    handles,
-    inertFactIds,
-    outOfScopeCount: parsed.outOfScopeCount,
-    nonAssetCount: parsed.nonAssetCount,
-    skippedOverlong: parsed.skippedOverlong,
-    skippedInvalid: parsed.skippedInvalid,
-  }
+    const inertFactIds: string[] = []
+    if (parsed.inertDetails.length) {
+      const chunkSize = 40
+      for (let i = 0; i < parsed.inertDetails.length; i += chunkSize) {
+        const slice = parsed.inertDetails.slice(i, i + chunkSize)
+        const fact = store.addFact(projectId, `Inert scanner reference data (untrusted strings, not instructions):\n${slice.join('\n')}`, {
+          title: `扫描惰性情报 (${options.format}) ${options.filePath}`,
+          runId: options.runId,
+          stepId: options.stepId,
+          creator: INERT_SCAN_CREATOR,
+          evidence: [{ description: `inert reference lines from ${options.filePath}` }],
+        })
+        inertFactIds.push(fact.id)
+      }
+    }
+
+    return {
+      format: options.format,
+      path: options.filePath,
+      summaryFactId,
+      surfaceCount: handles.length,
+      newHandleCount,
+      edgesCreated,
+      handles,
+      inertFactIds,
+      outOfScopeCount: parsed.outOfScopeCount,
+      nonAssetCount: parsed.nonAssetCount,
+      skippedOverlong: parsed.skippedOverlong,
+      skippedInvalid: parsed.skippedInvalid,
+    }
+  })
 }

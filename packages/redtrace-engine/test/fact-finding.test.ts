@@ -54,49 +54,33 @@ test('Fact stores title/summary plus immutable external doc, file bytes and prod
   assert.equal(new ProjectEvidence(store, root).promoteFacts(project.id).factsReady, true)
 })
 
-test('submit_fact observation facet is optional, round-trips and surfaces at title level unstripped', async t => {
+test('submit_fact supports optional surfaces[] atomic anchoring and rejects obsolete observation field', async t => {
   const { store, project, activate } = fixture(t)
-  const { call: callWithout } = activate(store.addStep(project.id, { description: 'probe identity A', sourceIds: ['origin'] }))
-  const plain: Fact = await callWithout('submit_fact', { title: 'No observation', description: 'Legacy-shaped submission still works', evidence: [{ description: 'n/a' }] })
-  assert.equal(plain.observation, undefined)
+  const { call, tools } = activate(store.addStep(project.id, { description: 'probe admin', sourceIds: ['origin'] }))
+  const plain: Fact = await call('submit_fact', { title: 'Plain fact', description: 'Submission without surfaces still works', evidence: [{ description: 'n/a' }] })
+  assert.equal(plain.title, 'Plain fact')
 
-  const { call } = activate(store.addStep(project.id, { description: 'probe identity B', sourceIds: ['origin'] }))
-  const fact: Fact = await call('submit_fact', { title: '403 for identity B', description: 'Endpoint denied identity B on all tested methods',
-    evidence: [{ description: 'n/a' }],
-    observation: { subject: '/admin', vector: 'identity-B', outcome: 'denied-for-identity', leavesUntested: ['identity-C', 'identity-D'] } })
-  assert.deepEqual(fact.observation, { subject: '/admin', vector: 'identity-B', outcome: 'denied-for-identity', leavesUntested: ['identity-C', 'identity-D'] })
-  const indexed = (await call('read_graph', {})).facts.find((f: any) => f.id === fact.id)
-  assert.deepEqual(indexed.observation, fact.observation)
-})
-
-test('submit_fact contract requires observation for scoped negative results, without changing its schema', async t => {
-  const { store, project, activate } = fixture(t)
-  const { tools } = activate(store.addStep(project.id, { description: 'probe', sourceIds: ['origin'] }))
-  const submitFact = tools.find(t => t.name === 'submit_fact')!
-  assert.match(submitFact.description, /必须填 observation/)
-  assert.match(submitFact.description, /denied-for-identity/)
-  assert.match(submitFact.description, /leavesUntested/)
-  const schema = submitFact.parameters as { properties: Record<string, { type: string }>; required?: string[] }
-  assert.equal(schema.properties.observation.type, 'object') // schema stays optional/unchanged; this is a prompt-only requirement
-  assert.ok(!schema.required?.includes('observation'))
-})
-
-test('submit_fact observation carries an optional structured condition tuple that round-trips and is boundary-checked', async t => {
-  const { store, project, activate } = fixture(t)
-  const { call, tools } = activate(store.addStep(project.id, { description: 'probe identity B on admin', sourceIds: ['origin'] }))
-  const fact: Fact = await call('submit_fact', { title: '403 for identity B', description: 'Endpoint denied identity B',
-    evidence: [{ description: 'n/a' }],
-    observation: { subject: '/admin', outcome: 'denied-for-identity',
-      condition: { identity: 'identity-B', method: 'GET', path: '/admin', payloadClass: 'none' }, leavesUntested: ['identity-C'] } })
-  assert.deepEqual(fact.observation!.condition, { identity: 'identity-B', method: 'GET', path: '/admin', payloadClass: 'none' })
-  const indexed = (await call('read_graph', {})).facts.find((f: any) => f.id === fact.id)
-  assert.deepEqual(indexed.observation.condition, fact.observation!.condition) // condition surfaces unstripped at the title index
+  const anchored: Fact = await call('submit_fact', {
+    title: '403 on admin endpoint',
+    description: 'Identity B received 403 on GET /admin',
+    evidence: [{ description: 'http capture' }],
+    surfaces: [{ handle: 'endpoint:get /admin', status: 'done' }],
+  })
+  const surface = store.readSurface(project.id)
+  const ep = surface.nodes.find(n => n.handle === 'endpoint:GET /admin')!
+  assert.ok(ep)
+  assert.equal(ep.status, 'done')
+  assert.deepEqual(ep.facts, [{ id: anchored.id, title: '403 on admin endpoint' }])
 
   const submitFact = tools.find(t => t.name === 'submit_fact')!
-  const nested = (submitFact.parameters as any).properties.observation.properties.condition
-  assert.equal(nested.type, 'object'); assert.deepEqual(nested.required, ['identity']) // condition optional, but identity required within it
-  await assert.rejects(submitFact.execute('fixture', { title: 'missing identity', description: 'x', evidence: [{ description: 'n/a' }],
-    observation: { subject: '/admin', outcome: 'denied-for-identity', condition: { method: 'GET' } } }), /Invalid tool arguments/)
+  const schema = submitFact.parameters as { properties: Record<string, unknown> }
+  assert.equal(schema.properties.observation, undefined, 'legacy observation schema must be removed')
+  await assert.rejects(submitFact.execute('fixture', {
+    title: 'Legacy observation rejected',
+    description: 'x',
+    evidence: [{ description: 'n/a' }],
+    observation: { subject: '/admin', outcome: 'blocked' },
+  }), /Invalid tool arguments/)
 })
 
 test('Fact promotes native HTTP evidence IDs and Run-local tool spills without losing Graph isolation', async t => {

@@ -129,9 +129,6 @@ function commandOnPath(command: string): boolean {
   return found
 }
 
-/** Benchmark-only skills excluded from Standard mode workers. */
-const STANDARD_EXCLUDED_SKILLS = ['tsecbench-api', 'ctf-web', 'ctf-pwn', 'ctf-reverse', 'ctf-crypto', 'ctf-forensics'] as const
-
 /** Whether a local Ghidra headless installation is reachable on this host. */
 function ghidraAvailable(): boolean {
   const configured = process.env.GHIDRA_HOME ?? process.env.GHIDRA_INSTALL_DIR
@@ -227,9 +224,7 @@ export async function mountExecutionTools(scoped: ScopedContext, config: Executi
     includeDefaultRoots: false,
     customSkillDirs: [config.skillsDir],
   })
-  const excludedSkills: string[] = []
-  if (config.task.type === executorRole('standard')) excludedSkills.push(...STANDARD_EXCLUDED_SKILLS)
-  if (!ghidraAvailable()) excludedSkills.push('ghidra-headless')
+  const excludedSkills = ghidraAvailable() ? [] : ['ghidra-headless']
   await mount(scoped, `${VENDOR}/skill/tool-skill/lib/index.js`,
     excludedSkills.length ? { excludedSkills } : undefined)
   config.onSchemas?.('redtrace-core', definitions())

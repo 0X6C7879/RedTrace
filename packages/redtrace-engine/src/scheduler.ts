@@ -3,11 +3,11 @@ import { RECOVERABLE_MODEL_FAILURES, recoverableModelFailure, isPermanentCredent
 import { chatSlots } from './chat.ts'
 import { LegionStore } from './legion-store.ts'
 import { Store, ACTIVE_NODE_SQL } from './store.ts'
-import { projectFrontier } from './coverage.ts'
 import path from 'node:path'
 import { HttpError } from './types.ts'
 import type { EngineConfig, Goal, Run, RunStatus, Worker, Step, TaskAssignment, GraphPlanner } from './types.ts'
 import type { Operations } from './operations.ts'
+import type { ColdCompactor } from './cold-compactor.ts'
 
 export interface TaskContext { store: Store; run: Run; worker: Worker; config: EngineConfig; signal: AbortSignal; operations?: Operations; currentMaxSteps?: () => number | null; featureAvailable?: (id: string) => boolean }
 export type RunTask = (context: TaskContext) => Promise<void>
@@ -22,55 +22,6 @@ export function capacityFull(config:EngineConfig,worker:Pick<Worker,'name'|'maxR
     if(!projects.has(projectId)&&projects.size>=config.maxRunningProjects)return 'projects'
   }
   return null
-}
-
-type ConvergenceIndex = { byHandle: Map<string, number>; factHandles: Map<string, string>; goalMin: Map<string, number> }
-
-function buildConvergenceIndex(store: Store, projectId: string, graphId?: string | null): ConvergenceIndex {
-  const scoped = graphId ? store.forGraph(projectId, graphId) : store.forProject(projectId)
-  const graph = scoped.graph(projectId)
-  const view = projectFrontier(graph)
-  const byHandle = new Map<string, number>()
-  const goalMin = new Map<string, number>()
-  for (const h of view.byHandle) {
-    byHandle.set(h.handle, h.convergence)
-    for (const gid of h.goalIds) {
-      const prev = goalMin.get(gid)
-      if (prev === undefined || h.convergence < prev) goalMin.set(gid, h.convergence)
-    }
-  }
-  const factHandles = new Map<string, string>()
-  for (const fact of graph.facts) {
-    const obs = fact.observation
-    if (!obs) continue
-    const base = typeof obs.subject === 'string' ? obs.subject.trim() : ''
-    if (!base) continue
-    const p = obs.condition?.path?.trim()
-    factHandles.set(fact.id, p ? `${base} ${p}` : base)
-  }
-  return { byHandle, factHandles, goalMin }
-}
-
-function stepConvergence(step: Step, index: ConvergenceIndex): number {
-  let best = Infinity
-  for (const sourceId of step.sourceIds) {
-    const handle = index.factHandles.get(sourceId)
-    if (handle !== undefined) {
-      const conv = index.byHandle.get(handle)
-      if (conv !== undefined && conv < best) best = conv
-    }
-  }
-  if (best === Infinity && index.byHandle.size) {
-    const text = `${step.specialist?.scope ?? ''}\n${step.description}`
-    for (const [handle, conv] of index.byHandle) {
-      if (text.includes(handle) && conv < best) best = conv
-    }
-  }
-  if (best === Infinity) {
-    const goalConv = index.goalMin.get(step.goalId)
-    if (goalConv !== undefined) best = goalConv
-  }
-  return best
 }
 
 function freezeSnapshot<T>(value: T): T {
@@ -97,7 +48,8 @@ export class Scheduler {
   private cursor = 0
   private readonly changed = () => this.wake()
   private readonly selectWorker: SelectWorker
-  constructor(store: Store, config: EngineConfig, execute: RunTask, selectWorker: SelectWorker = worker => worker) { this.store = store; this.legion = new LegionStore(store); this.config = freezeSnapshot(config); this.store.runFingerprint = this.config.runFingerprint; this.execute = execute; this.selectWorker = selectWorker; this.store.stepLimit = () => this.config.maxSteps }
+  private readonly coldCompactor?: ColdCompactor
+  constructor(store: Store, config: EngineConfig, execute: RunTask, selectWorker: SelectWorker = worker => worker, coldCompactor?: ColdCompactor) { this.store = store; this.legion = new LegionStore(store); this.config = freezeSnapshot(config); this.store.runFingerprint = this.config.runFingerprint; this.execute = execute; this.selectWorker = selectWorker; this.coldCompactor = coldCompactor; this.store.stepLimit = () => this.config.maxSteps }
   start() { if (!this.closed) return; this.closed = false; this.store.recover(); this.store.changes.on('change', this.changed); this.wake() }
   update(config: EngineConfig) { this.config = freezeSnapshot(config); this.store.runFingerprint = this.config.runFingerprint; this.wake() }
   get activeRuns() { return this.store.runsByStatus('running') }
@@ -132,17 +84,7 @@ export class Scheduler {
         const questionLimit = this.config.maxBenchmarkTasks ?? null
         const activeQuestions = new Set(project.mode==='benchmark' && questionLimit!==null ? [...active.filter(r=>r.projectId===project.id), ...this.store.runsByStatus('unknown',project.id)].map(r=>r.graphId) : [])
         const rawSteps=this.store.nodes<Step>(project.id,['step'],{statuses:['pending','paused']}).filter(s=>!s.deleted&&!s.replacementPending&&(isReportStep(s)||project.status==='active'&&openGoals.has(s.goalId)))
-        const convergenceByStep = new Map<string, number>()
-        if (this.config.convergenceGatedScheduling && rawSteps.length > 1) {
-          const indexes = new Map<string, ConvergenceIndex>()
-          for (const s of rawSteps) {
-            const key = s.graphId ?? ''
-            let index = indexes.get(key)
-            if (!index) { index = buildConvergenceIndex(this.store, project.id, s.graphId); indexes.set(key, index) }
-            convergenceByStep.set(s.id, stepConvergence(s, index))
-          }
-        }
-        const steps=rawSteps.sort((a,b)=>(project.mode==='benchmark' && questionLimit!==null && activeQuestions.size<questionLimit ? Number(activeQuestions.has(a.graphId))-Number(activeQuestions.has(b.graphId)) : 0)||(this.config.convergenceGatedScheduling ? (convergenceByStep.get(a.id) ?? Infinity) - (convergenceByStep.get(b.id) ?? Infinity) : 0)||b.priority-a.priority||a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id))
+        const steps=rawSteps.sort((a,b)=>(project.mode==='benchmark' && questionLimit!==null && activeQuestions.size<questionLimit ? Number(activeQuestions.has(a.graphId))-Number(activeQuestions.has(b.graphId)) : 0)||b.priority-a.priority||a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id))
         const planners=this.store.projectGraphs(project.id).map(g=>g.planner).filter((p):p is GraphPlanner=>!!p&&['pending','paused'].includes(p.status)&&openGoals.has(p.goalId))
         const queue:TaskAssignment[]=[...planners,...steps]
         const runs=this.store.runs(project.id,{statuses:['paused']})
@@ -200,7 +142,11 @@ export class Scheduler {
           if (this.store.run(run.id).pendingTools.length) { status = 'unknown'; error = 'Activity stopped with an unconfirmed tool result; verify before retrying' }
           this.store.finishRun(run.id, status, error, abort.signal.aborted ? String(abort.signal.reason) : null)
           const step = this.store.assignment(run) as Step
-          if(run.activity==='plan'){if(this.store.project(run.projectId).mode==='benchmark')this.legion.completeBenchmark(run.projectId);return}
+          if(run.activity==='plan'){
+            if(this.store.project(run.projectId).mode==='benchmark')this.legion.completeBenchmark(run.projectId)
+            if(run.graphId&&status==='succeeded')void this.coldCompactor?.maybeCompact(this.store,run.projectId,run.graphId)
+            return
+          }
           if (step.handoffPending && status==='cancelled' && this.store.project(run.projectId).status==='active') this.resumeHandoff(run.projectId,step)
           if(this.store.project(run.projectId).mode==='benchmark')this.legion.completeBenchmark(run.projectId)
           // Deleting a project mid-abort cascades its runs away; there is nothing left to finish.

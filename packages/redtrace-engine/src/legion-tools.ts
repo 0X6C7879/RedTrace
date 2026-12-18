@@ -104,12 +104,24 @@ export function legionTools(store: Store, actor: string, projectId: string | und
   const plannerRoundTools = (mode: 'benchmark' | 'standard') => {
     const scoped = store.forGraph(projectId!, step!.graphId!)
     const executorLabel = mode === 'benchmark' ? 'Soldier' : 'Worker'
-    const dispatch = (args: any) => legion.spawn(projectId!, { ...args, role: executorRole(mode), graphId: step!.graphId!, taskKey: step!.taskKey!, parentRunId: actor })
+    const spawnOne = (item: any) => legion.spawn(projectId!, { ...item, role: executorRole(mode), graphId: step!.graphId!, taskKey: step!.taskKey!, parentRunId: actor })
+    const dispatch = (args: any) => {
+      if (Array.isArray(args.steps)) return { steps: args.steps.map((item: any) => spawnOne(item)) }
+      if (typeof args.description !== 'string' || !Array.isArray(args.sourceIds) || !args.sourceIds.length) throw new HttpError(422, 'Provide steps[] or description + sourceIds')
+      return spawnOne(args)
+    }
+    const singleStepSchema = Type.Object(stepDefinition, { additionalProperties: false })
+    const stepToolSchema = Type.Object({
+      ...stepDefinition,
+      description: Type.Optional(text),
+      sourceIds: Type.Optional(Type.Array(text, { minItems: 1 })),
+      steps: Type.Optional(Type.Array(singleStepSchema, { minItems: 1, maxItems: 8 })),
+    }, { additionalProperties: false })
     return [
       tool('legion_step', mode === 'benchmark'
-        ? "本任务排队 Step（同轮可并发调用多次排多个独立方向）：sourceIds 为已有证据，dependsOn 等前置 Step 完成并有 Fact 才 claim，不等执行。平台完成后仅派实例清理/验收所需留存证据，不再攻击。"
-        : "本任务排队 Step（同轮可并发调用多次排多个独立方向）：sourceIds 为已有证据，dependsOn 等前置 Step 完成并有 Fact 才 claim，不等执行。",
-        Type.Object(stepDefinition, { additionalProperties: false }), dispatch),
+        ? "本任务排队 Step（支持 steps 数组一次批量提交多个独立方向，或单条参数）：sourceIds 为已有证据，dependsOn 等前置 Step 完成并有 Fact 才 claim，不等执行。平台完成后仅派实例清理/验收所需留存证据，不再攻击。"
+        : "本任务排队 Step（推荐用 steps 数组一次批量提交最多 8 个独立方向，也兼容单条参数）：sourceIds 为已有证据，dependsOn 等前置 Step 完成并有 Fact 才 claim，不等执行。",
+        stepToolSchema, dispatch),
       tool('legion_update_step', `修订、重试或取消本任务 ${executorLabel} Step；重试前检查 Trace/输出，不改其他任务。`, Type.Object({ id: text, expectedVersion: Type.Integer({ minimum: 1 }), description: Type.Optional(text), sourceIds: Type.Optional(Type.Array(text, { minItems: 1 })), status: Type.Optional(Type.Union([Type.Literal('pending'), Type.Literal('cancelled')])), mode: Type.Optional(Type.Union([Type.Literal('amend'), Type.Literal('replace')])) }, { additionalProperties: false }), args => {
         const target = scoped.node<Step>(projectId!, args.id, 'step')
         if (target.id === step!.id) throw new HttpError(422, 'Use legion_plan_done to finish a planning round')
