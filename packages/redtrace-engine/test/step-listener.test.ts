@@ -4,7 +4,7 @@ import { Store } from '../src/store.ts'
 import { graphUpdate } from '../src/runner.ts'
 
 const cordisPath = '../compat/cordis.mjs'
-const { listenGraphChanges } = await import(cordisPath)
+const { listenGraphChanges, steerGraphNotice, PLANNER_NOTICE_LIMIT } = await import(cordisPath)
 const turn = () => new Promise<void>(resolve => setImmediate(resolve))
 const worker = { name: 'fixture', backend: 'mock' as const }
 
@@ -48,4 +48,30 @@ test('Step scans use the scoped index and never parse unrelated FGS events', () 
     const plan = store.db.prepare('EXPLAIN QUERY PLAN SELECT * FROM events WHERE project_id=? AND node_id=? AND id>? ORDER BY id LIMIT ?').all(id, step.id, 0, 500)
     assert.ok(plan.some(row => String(row.detail).includes('events_step')), JSON.stringify(plan))
   } finally { store.close() }
+})
+
+test('a running Planner is signalled when Workers end, at most 3 times; legion_triggers still delivers everything', () => {
+  const store = new Store(':memory:')
+  const p = store.createProject({ mode: 'standard', title: 'Notices', origin: 'Local', goal: 'Check' }).project
+  const graph = store.projectGraphs(p.id)[0], scoped = store.forGraph(p.id, graph.id)
+  const plan = scoped.claim(p.id, 'plan', worker)
+  let pushes = 0, serial = 0
+  const agent = {
+    status: 'running',
+    inbox: { nextStep: [] as any[], remove: (id: string) => { agent.inbox.nextStep = agent.inbox.nextStep.filter(m => m.id !== id); return true }, replace: (id: string, next: any) => { agent.inbox.nextStep = agent.inbox.nextStep.map(m => m.id === id ? next : m); pushes++; return true } },
+    steer: (m: any) => { agent.inbox.nextStep.push(m); pushes++ },
+    inject: (m: any) => { agent.inbox.nextStep.push(m); pushes++ },
+  }
+  const message = (text: string, source: object) => ({ id: 'm' + serial++, content: [{ type: 'text', text }], source: { kind: 'user', ...source } })
+  const notices = { cursor: store.run(plan.id).deliveredGraphCursor ?? 0, pushed: 0, limited: true }
+  for (let i = 0; i < PLANNER_NOTICE_LIMIT + 2; i++) {
+    const step = scoped.addStep(p.id, { description: 'probe ' + i, sourceIds: [graph.originId] })
+    store.finishRun(store.claim(p.id, 'execute', worker, step.id).id, 'failed', 'boom')
+    steerGraphNotice(scoped, store.run(plan.id), agent, notices, message, true)
+    if (!i) assert.equal(pushes, 1, 'a Worker ending signals the running Planner')
+  }
+  assert.equal(pushes, PLANNER_NOTICE_LIMIT)
+  const planner = store.projectGraph(p.id, graph.id).planner!
+  assert.equal(store.plannerEvents(planner).events.filter(e => e.type === 'execute.failed').length, PLANNER_NOTICE_LIMIT + 2)
+  store.close()
 })

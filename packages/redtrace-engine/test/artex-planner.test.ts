@@ -216,6 +216,27 @@ test('Planner wake ignores its own actions and inert/enrich Facts, while Worker 
   assert(Number.isFinite(wake()),'a Worker Fact wakes the Planner')
 })
 
+test('events read through legion_triggers are acknowledged by legion_plan_done and do not wake the Planner again',async t=>{
+  const root=mkdtempSync(path.join(os.tmpdir(),'planner-ack-')),store=new Store(root+'/engine.db')
+  t.after(()=>{store.close();rmSync(root,{recursive:true,force:true})})
+  const p=store.createProject({mode:'standard',title:'Ack',origin:'authorized fixture',goal:'verify'}).project
+  const graph=store.projectGraphs(p.id)[0],scoped=store.forGraph(p.id,graph.id)
+  const w={name:'std-planner',backend:'mock' as const,provider:'fixture',model:'fixture',enabled:true,roles:['planner','worker'] as ('planner'|'worker')[],priority:0,maxRunning:4}
+  const wake=()=>store.plannerWakeAt(store.projectGraph(p.id,graph.id).planner!)
+  const first=scoped.claim(p.id,'plan',w)
+  const tools=legionTools(scoped,first.id,p.id,null,()=>{},{workers:[w],providers:{},maxProjectWorkers:4,maxRunningProjects:1,maxSteps:null,workspaceRoot:root} as EngineConfig)
+  const call=async(name:string,args:object)=>(await tools.find(t=>t.name===name)!.execute(name,args)).details as any
+  const step=scoped.addStep(p.id,{description:'probe',sourceIds:[graph.originId]})
+  store.finishRun(store.claim(p.id,'execute',w,step.id).id,'failed','boom')
+  scoped.addFact(p.id,'mid-round proof',{evidence:[]})
+  const {cursor}=await call('legion_triggers',{})
+  await call('legion_plan_done',{state:'handoff',through:cursor})
+  store.finishRun(first.id,'succeeded')
+  assert.equal(wake(),Infinity,'events delivered and acknowledged in the round must not wake the next one')
+  scoped.addFact(p.id,'after the round',{evidence:[]})
+  assert(Number.isFinite(wake()),'events after the acknowledged cursor still wake it')
+})
+
 test('standard mode Planner uses ARTEX-style fresh Session, batch legion_step, completion-triggered wake with inline facts, and coldDigest',async t=>{
   const root=mkdtempSync(path.join(os.tmpdir(),'artex-std-planner-')),store=new Store(root+'/engine.db')
   t.after(()=>{store.close();rmSync(root,{recursive:true,force:true})})

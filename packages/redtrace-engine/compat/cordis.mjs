@@ -97,6 +97,16 @@ export function queueGraphNotice(agent, update, message) {
   return true
 }
 
+export const PLANNER_NOTICE_LIMIT = 3
+
+/** A Planner Run is pushed at most PLANNER_NOTICE_LIMIT notices so it can wrap up; later events wake the next round. */
+export function steerGraphNotice(store, run, agent, notices, message, critical) {
+  if (notices.limited && notices.pushed >= PLANNER_NOTICE_LIMIT) return
+  const update = graphUpdate(store, run.projectId, notices.cursor, run.stepId, run.id, critical)
+  if (queueGraphNotice(agent, update, message) && notices.limited) notices.pushed++
+  notices.cursor = update.cursor
+}
+
 export function listenGraphChanges(store, run, changed) {
   const event = run.stepId ? `step:${run.projectId}:${run.stepId}` : 'change'
   const listener = run.stepId ? () => changed(run.projectId) : changed
@@ -351,14 +361,11 @@ export async function apply(ctx, options) {
     const message = (text, metadata = {}) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user', ...metadata } })
     const prompt = text => handle.agent.followup(message(text))
     // Mid-run graph notices enter the native Agent inbox.
-    let cursor = store.run(run.id).deliveredGraphCursor ?? 0
+    const notices = { cursor: store.run(run.id).deliveredGraphCursor ?? 0, pushed: 0, limited: planning }
     const steer = projectId => {
       if (projectId !== run.projectId || finished || concludeOnly || signal.aborted || !handle) return
       refreshLiveTools()
-      if(planning||reporting)return
-      const update = graphUpdate(store, projectId, cursor, run.stepId, run.id, manager.running('redtrace-critical-events'))
-      queueGraphNotice(handle.agent, update, message)
-      cursor = update.cursor
+      if (!reporting) steerGraphNotice(store, run, handle.agent, notices, message, manager.running('redtrace-critical-events'))
     }
     const unlistenGraph = listenGraphChanges(store, run, steer)
     const CANCEL_IDLE_ESCAPE_MS = 10_000
@@ -403,7 +410,7 @@ export async function apply(ctx, options) {
       handle = await activateAgent(ctx.get('agents'), SessionId(run.id), cwd, { agentOptions: { provider: route, model: worker.model, ...(effort ? { reasoningEffort: effort } : {}) }, setup }, resume)
       signal.addEventListener('abort', cancel, { once: true }); if (signal.aborted) { cancel(); return }
       store.checkpoint(run.id, { sessionId: run.id })
-      cursor = Math.max(cursor, pendingGraphNotice(handle.agent)?.update.cursor ?? 0)
+      notices.cursor = Math.max(notices.cursor, pendingGraphNotice(handle.agent)?.update.cursor ?? 0)
       if (!reporting && step?.role) legionMailbox = attachLegionMailbox(ctx, engine.legion, { projectId: run.projectId, actor: run.id, sessionId: run.id, agent: handle.agent, message, closing: () => finished || signal.aborted })
       if (reporting) prompt(JSON.stringify({ ...(resume ? { continue: true } : {}), ...reportContext(store, run, step.reportFindingId??step.sourceIds[0]) }))
       else prompt(resume ? JSON.stringify({continue:true,...(planning ? launchContext(store,run.id,context.currentMaxSteps?context.currentMaxSteps():config.maxSteps,true) : step ? taskPlanningContext(store, step) : {})}) : JSON.stringify(launchContext(store, run.id,
