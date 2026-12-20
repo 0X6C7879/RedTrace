@@ -184,8 +184,6 @@ test('workspace Mission detail preserves Park and paused distinction instead of 
   assert.equal(app.legionStatus('paused'),'执行暂停（非 Park）')
   const step={id:'paused-step',status:'paused',worker:'old',executionProfile:'direct'}
   app.fgs={project:{status:'active'},steps:[step]};app.project=app.fgs;app.fgsSelection={type:'step',id:step.id}
-  assert.equal(app.selectedEditableStepRecord(),step)
-  step.status='parked';assert.equal(app.selectedEditableStepRecord(),null)
   assert.equal(app.legionTaskFinished({steps:[{taskKey:'a',status:'done'}]},'a'),true)
   assert.equal(app.legionTaskFinished({steps:[]},'a'),false)
 })
@@ -287,30 +285,16 @@ test('initial project loading cannot clear the loading state or selection of a u
 })
 
 
-test('human Goal acceptance selects a captured project evidence list, retains version checks and keeps rejected choices',async()=>{
-  const {graphRoutes}=await import('../src/graph-api.ts'),{Readable}=await import('node:stream'),store=new Store(':memory:')
+test('users cannot edit Goals or Steps directly: routes and front-end entry points are gone',async()=>{
+  const {graphRoutes}=await import('../src/graph-api.ts'),store=new Store(':memory:'),handlers=new Map<string,any>()
   try{
-    const p=store.createProject({title:'Human acceptance',origin:'local fixture scope',goal:'Accept evidence'}).project,f=store.addFact(p.id,'Actual fixture proof'),app=page(),handlers=new Map<string,any>()
     graphRoutes({add:(method:string,url:string,handler:any)=>handlers.set(method+' '+url,handler)} as any,store)
-    app.project={project:{id:p.id}};app.fgs=store.graph(p.id);app.fgsSelection={type:'goal',id:'goal'}
-    app.$nextTick=(fn:any)=>fn();let closed=0;app.$refs={fgsAcceptanceDialog:{showModal(){},close(){closed++}}}
-    await app.setFgsStatus('achieved')
-    assert.equal(app.fgsAcceptance.evidence.some((e:any)=>e.id==='origin'),false)
-    assert.equal(app.fgsAcceptanceEvidence()[0].id,f.id)
-    const version=app.fgsAcceptance.version;app.fgs={facts:[{id:'foreign',description:'Another project'}],findings:[]}
-    assert.equal(app.fgsAcceptanceEvidence()[0].id,f.id)
-    app.fgsAcceptance.evidenceIds=[f.id];app.loadProject=async()=>{};app.updateGraph=()=>{};app.selectFgsNode=()=>{}
-    app.api=async(method:string,url:string,value:any)=>{
-      assert.equal(method,'PATCH');assert.equal(url,'/v2/projects/'+p.id+'/goals/goal');assert.equal(value.expectedVersion,version)
-      return handlers.get('PATCH /v2/projects/:project/goals/:node')({url:new URL(url,'http://localhost'),params:{project:p.id,node:'goal'},req:Object.assign(Readable.from([Buffer.from(JSON.stringify(value))]),{headers:{'content-type':'application/json'}})})
-    }
-    await app.submitFgsAcceptance();assert.equal(store.node<any>(p.id,'goal').status,'achieved');assert.equal(closed,1)
-    await app.submitFgsAcceptance();assert.ok(app.fgsAcceptance.error);assert.equal(app.fgsAcceptance.evidenceIds[0],f.id);assert.equal(closed,1)
+    for(const key of ['POST /v2/projects/:project/goals','PATCH /v2/projects/:project/goals/:node','PATCH /v2/projects/:project/steps/:node'])assert.equal(handlers.has(key),false,key)
+    const app=page()
+    for(const name of ['setFgsStatus','submitFgsAcceptance','fgsAcceptanceEvidence','toggleSelectedStepExecutionProfile','selectedEditableStepRecord'])assert.equal(app[name],undefined,name)
+    assert.doesNotMatch(html,/fgsAcceptance|setFgsStatus|toggleSelectedStepExecutionProfile/)
   }finally{store.close()}
 })
-
-test('Goal acceptance retains the captured Graph when the user switches task pages',async()=>{const app=page();app.selectedProjectId='p';app.selectedGraphId='B';app.fgsAcceptance={projectId:'p',graphId:'A',goalId:'goal-A',version:1,evidenceIds:['fact-A']};let opened='';app.$refs={fgsAcceptanceDialog:{close(){}}};app.loadProject=async()=>{};app.updateGraph=()=>{};app.selectFgsNode=()=>{};app.openProject=async(_p:string,g:string)=>{opened=g};app.api=async(_method:string,url:string)=>{assert.equal(url,'/v2/projects/p/goals/goal-A?graphId=A')};await app.submitFgsAcceptance();assert.equal(app.fgsAcceptance.error,'');assert.equal(opened,'A')})
-
 
 test('FGS Todo stays read-only in a compact anchored popover, not a full detail tab',()=>{
   const app=page();assert.equal(app.todoCompleted([{status:'completed'},{status:'in_progress'}]),1);

@@ -938,16 +938,10 @@
                 <p x-show="fgsSelectionRecord()?.severity" class="text-xs text-violet-600" x-text="'Severity: '+fgsSelectionRecord()?.severity+' · Assets: '+(fgsSelectionRecord()?.assetIds || []).join(', ')"></p>
                 <p x-show="fgsDocumentLoaded && fgsSelection?.type === 'fact' && !fgsSelectionRecord()?.doc" class="text-xs text-slate-400">未提供独立 Doc；可查现有 Evidence 与产出 Step 执行记录。</p>
               </div>
-              <div class="flex flex-wrap gap-1.5" x-show="project.project.status === 'active' && (fgsSelection?.type !== 'step' || fgs.steps.some(s => s.id === fgsSelection.id))">
-                <button x-show="fgsSelection?.type === 'goal' && fgsSelectionRecord()?.status === 'open'" @click="setFgsStatus('achieved')" class="px-2.5 py-1 rounded-lg border border-teal-200 text-xs text-teal-600 hover:bg-teal-50 transition">验收目标</button>
-                <button x-show="['goal', 'step'].includes(fgsSelection?.type) && fgsSelection?.id !== 'goal' && !['achieved', 'done', 'cancelled'].includes(fgsSelectionRecord()?.status)" @click="setFgsStatus('cancelled')" class="px-2.5 py-1 rounded-lg border border-slate-200 text-xs text-slate-500 hover:bg-slate-50 transition">Cancel</button>
-                <button x-show="fgsSelection?.type === 'step' && ['blocked', 'cancelled'].includes(fgsSelectionRecord()?.status)" @click="setFgsStatus('pending')" title="未知结果未核验时，服务端会拒绝重试" class="px-2.5 py-1 rounded-lg border border-amber-200 text-xs text-amber-700 hover:bg-amber-50 transition">核验后重试</button>
-              </div>
               <template x-if="fgsSelection?.type === 'step'">
                 <div class="space-y-2">
                   <div class="flex flex-wrap gap-1.5" x-show="projectIsActive() && fgs.steps.some(s => s.id === fgsSelection.id)">
                     <button @click="selectedOpenStepRecord() && openConcludeStep(selectedOpenStepRecord())" :disabled="!selectedOpenStepRecord()" class="px-2.5 py-1 rounded-lg border border-teal-200 text-xs text-teal-600 hover:bg-teal-50 transition disabled:opacity-30 disabled:cursor-not-allowed">结论</button>
-                    <button @click="toggleSelectedStepExecutionProfile()" :disabled="!selectedEditableStepRecord()" class="px-2.5 py-1 rounded-lg border border-violet-200 text-xs text-violet-700 hover:bg-violet-50 transition disabled:opacity-30 disabled:cursor-not-allowed">隔离设置</button>
                   </div>
                   <div class="space-y-2" x-show="fgs.steps.some(s => s.id === fgsSelection.id)">
                     <button @click="openIntentLog(fgsSelection?.id)" class="px-2.5 py-1 rounded-lg border border-slate-200 text-xs text-slate-600 hover:bg-slate-50 transition">执行日志</button>
@@ -2074,7 +2068,6 @@
   </main>
 </div>
 
-<dialog x-ref="fgsAcceptanceDialog" class="legion-dialog fgs-acceptance" aria-labelledby="fgs-acceptance-title"><form class="legion-form" @submit.prevent="submitFgsAcceptance()"><header class="legion-heading"><h2 id="fgs-acceptance-title">验收目标</h2><button type="button" class="legion-button" @click="$refs.fgsAcceptanceDialog.close()">取消</button></header><p x-text="fgsAcceptance.title"></p><p class="legion-muted">选择此项目已有的 Fact / Finding。服务器会校验目标版本和证据归属；不能把原始范围当作验收成果。</p><fieldset><legend>验收依据</legend><template x-for="item in fgsAcceptanceEvidence()" :key="item.id"><label class="legion-check"><input type="checkbox" :value="item.id" x-model="fgsAcceptance.evidenceIds"><span x-text="item.description||item.title||item.id"></span><code x-text="item.id"></code></label></template><p x-show="!fgsAcceptanceEvidence().length">没有可用成果，请先完成实际验证。</p></fieldset><p class="legion-alert" role="alert" x-show="fgsAcceptance.error" x-text="fgsAcceptance.error"></p><footer class="legion-actions"><button class="legion-button legion-primary" :disabled="fgsAcceptance.saving||!fgsAcceptance.evidenceIds.length" x-text="fgsAcceptance.saving?'正在验收…':'以所选成果验收'"></button></footer></form></dialog>
 
 <!-- New Project -->
 <div x-show="showNewProject" x-cloak class="fixed inset-0 z-50 flex items-center justify-center overlay" @click.self="showNewProject = false">
@@ -2459,7 +2452,6 @@ function redtraceApp() {
     projects: [],
     project: null,
     fgs: null,
-    fgsAcceptance: {projectId:'',goalId:'',version:null,title:'',evidence:[],evidenceIds:[],saving:false,error:''},
     fgsSelection: null,
     tokenUsage: null,
     globalUsage: null,
@@ -3689,11 +3681,7 @@ function redtraceApp() {
       const project = encodeURIComponent(this.project.project.id);
       try {
         let payload;
-        if (type === 'goal') {
-          const description = prompt('Sub Goal'); if (!description?.trim()) return;
-          const parentId = prompt('Parent Goal ID（留空使用根 Goal）', this.fgs?.goals?.[0]?.id || 'goal')?.trim() || undefined;
-          payload = { description: description.trim(), parentId, creator: 'human' };
-        } else if (type === 'step') {
+        if (type === 'step') {
           const description = prompt('Step'); if (!description?.trim()) return;
           const sourceIds = (prompt('Source Scope / Fact / Finding IDs（逗号分隔）', this.fgs?.facts?.at(-1)?.id || 'origin') || '').split(',').map(v => v.trim()).filter(Boolean); if (!sourceIds.length) return;
           const goalId = prompt('Goal ID（可留空）', this.fgs?.goals?.[0]?.id || 'goal')?.trim() || undefined;
@@ -3707,40 +3695,8 @@ function redtraceApp() {
           const assetIds = (prompt('受影响资产引用（逗号分隔，未提供可留空）') || '').split(',').map(v => v.trim()).filter(Boolean);
           payload = { title: title.trim(), description: description.trim(), type: type.trim(), severity: severity.trim(), assetIds, factIds, creator: 'human' };
         }
-        const created = await this.api('POST', `/v2/projects/${project}/${type === 'goal' ? 'goals' : type === 'step' ? 'steps' : 'findings'}`, payload);
+        const created = await this.api('POST', `/v2/projects/${project}/${type === 'step' ? 'steps' : 'findings'}`, payload);
         await this.loadProject(this.project.project.id); this.updateGraph(); this.selectFgsNode(type, created.id); this.showToast(`${type} 已创建`);
-      } catch (e) { this.showToast(e.message, 'error'); }
-    },
-    fgsAcceptanceEvidence() { return this.fgsAcceptance.evidence || []; },
-    async submitFgsAcceptance() {
-      const form=this.fgsAcceptance;form.saving=true;form.error='';
-      try {
-        await this.api('PATCH','/v2/projects/'+encodeURIComponent(form.projectId)+'/goals/'+encodeURIComponent(form.goalId)+(form.graphId?'?graphId='+encodeURIComponent(form.graphId):''),{status:'achieved',expectedVersion:form.version,evidenceIds:[...form.evidenceIds]});
-        this.$refs.fgsAcceptanceDialog.close();if(form.graphId&&form.graphId!==this.selectedGraphId)await this.openProject(form.projectId,form.graphId);else await this.loadProject(form.projectId);this.updateGraph();this.selectFgsNode('goal',form.goalId);this.showToast('目标已按所选本项目成果验收');
-      }catch(error){form.error=error.message}finally{form.saving=false}
-    },
-
-    async setFgsStatus(status) {
-      if (!this.fgsSelection || !['goal', 'step'].includes(this.fgsSelection.type)) return;
-      try {
-        const type = this.fgsSelection.type, kind = type === 'goal' ? 'goals' : 'steps', id = this.fgsSelection.id, node = this.fgsSelectionRecord(), projectId = this.project.project.id, graphId = this.selectedGraphId, payload = { status };
-        if (type === 'step' && status === 'cancelled') payload.expectedVersion = node.version;
-        if (type === 'step' && status === 'cancelled' && !await this.requestDangerConfirm({
-          title: '取消 Mission',
-          description: '取消此 Mission，保留节点、历史和已提交证据。',
-          note: '取消不会删除节点，后续可核验结果并重新规划。',
-          subject: `${node.id} · ${node.description}`,
-          confirmLabel: '取消 Mission',
-        })) return;
-        if (type === 'goal' && status === 'achieved') {
-          const goal = this.fgsSelectionRecord();
-          this.fgsAcceptance = {projectId:this.project.project.id,graphId:this.selectedGraphId,goalId:id,version:goal.version,title:goal.description,evidence:[...(this.fgs?.facts||[]).filter(f=>f.id!==(this.fgs?.graph?.originId||'origin')),...(this.fgs?.findings||[])],evidenceIds:[],saving:false,error:''};
-          this.$nextTick(()=>this.$refs.fgsAcceptanceDialog.showModal());
-          return;
-        }
-        await this.api('PATCH', `/v2/projects/${encodeURIComponent(projectId)}/${kind}/${encodeURIComponent(id)}` + (graphId ? '?graphId=' + encodeURIComponent(graphId) : ''), payload);
-        if (projectId !== this.selectedProjectId || graphId !== this.selectedGraphId) return;
-        await this.loadProject(projectId); this.updateGraph(); this.selectFgsNode(type, id); this.showToast(`${type} 已更新`);
       } catch (e) { this.showToast(e.message, 'error'); }
     },
 
@@ -4060,7 +4016,6 @@ function redtraceApp() {
 
     selectedStepRecord() { return this.fgsSelection?.type === 'step' ? this.fgsSelectionRecord() : null; },
     selectedOpenStepRecord() { const step = this.selectedStepRecord(); return this.projectIsActive() && step && ['pending', 'running', 'paused'].includes(step.status) ? step : null; },
-    selectedEditableStepRecord() { const step = this.selectedOpenStepRecord(); return step && !(step.bootstrap && step.attempts) && (step.status === 'paused' || !step.worker) ? step : null; },
 
     factDisplayId(factId) {
       if (!factId) return '';
@@ -4089,20 +4044,6 @@ function redtraceApp() {
         await this.loadProjects();
         await this.openProject(data.project.id);
         this.showToast('项目已创建');
-      } catch(e) { this.showToast(e.message, 'error'); }
-    },
-
-    async toggleSelectedStepExecutionProfile() {
-      const step = this.selectedEditableStepRecord();
-      if (!step) return;
-      const executionProfile = step.executionProfile === 'isolated' ? 'direct' : 'isolated', projectId = this.selectedProjectId, graphId = this.selectedGraphId;
-      try {
-        const updated = await this.api('PATCH', `/v2/projects/${encodeURIComponent(projectId)}/steps/${encodeURIComponent(step.id)}` + (graphId ? '?graphId=' + encodeURIComponent(graphId) : ''), { executionProfile, expectedVersion: step.version, mode: step.attempts ? 'replace' : 'amend' });
-        if (projectId !== this.selectedProjectId || graphId !== this.selectedGraphId) return;
-        await this.loadProject(projectId);
-        this.updateGraph();
-        this.selectFgsNode('step', updated.id);
-        this.showToast(`Mission 隔离模式：${executionProfile}`);
       } catch(e) { this.showToast(e.message, 'error'); }
     },
 

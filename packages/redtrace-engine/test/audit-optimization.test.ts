@@ -41,35 +41,17 @@ function fixture() {
 }
 const body = (value: unknown) => Object.assign(Readable.from([Buffer.from(JSON.stringify(value))]), { headers: { 'content-type': 'application/json' } })
 
-test('FGS exposes cancellation only, never evidence or Hint deletion', () => {
+test('FGS exposes no direct Goal/Step edits, evidence or Hint deletion', () => {
   const html = source('static/index.html')
   assert.doesNotMatch(html, /releaseSelectedFact|deleteHint|deleteSelectedIntent|evidence\/manage/)
   const page = app()
-  assert.equal(typeof page.setFgsStatus, 'function')
+  assert.equal(page.setFgsStatus, undefined)
   const {store} = fixture()
   try {
     const router = routes(); graphRoutes(router, store)
     assert.ok(![...router.handlers.keys()].some(key => key.startsWith('DELETE ')))
-    assert.ok(router.handlers.has('PATCH /v2/projects/:project/steps/:node'))
+    assert.ok(!router.handlers.has('PATCH /v2/projects/:project/steps/:node'))
   } finally { store.close() }
-})
-
-test('front-end cancellation changes status without deleting the Mission or its evidence', async () => {
-  const {store,project}=fixture()
-  try {
-    const step=store.addStep(project.id,{description:'Retained Mission',sourceIds:['origin']})
-    const page=app();page.fgs=store.graph(project.id);page.project=page.fgs;page.selectedProjectId=project.id
-    page.fgsSelection={type:'step',id:step.id}
-    page.requestDangerConfirm=async()=>true;page.loadProject=async()=>{};page.updateGraph=()=>{};page.selectFgsNode=()=>{};page.showToast=()=>{}
-    const router=routes();graphRoutes(router,store)
-    page.api=async(method:string,url:string,value:any)=>{
-      assert.equal(method,'PATCH');assert.equal(value.status,'cancelled');assert.equal(value.expectedVersion,step.version)
-      return router.handlers.get('PATCH /v2/projects/:project/steps/:node')!({req:body(value),params:{project:project.id,node:step.id}})
-    }
-    await page.setFgsStatus('cancelled')
-    assert.equal(store.node(project.id,step.id,'step').status,'cancelled')
-    assert.deepEqual(store.node(project.id,step.id,'step').sourceIds,['origin'])
-  } finally {store.close()}
 })
 
 test('container entry and healthcheck share a concrete IPv4 host', async () => {
@@ -249,34 +231,20 @@ test('Run validation and project/adapter guards remain active', () => {
   } finally { store.close() }
 })
 
-test('native Step actions read the selected record, persist isolation and conclusion, and keep Park closed', async () => {
+test('native Step conclusion reads the selected record and keeps Park closed', async () => {
   const page=app(),{store,project}=fixture()
   try {
     const step=store.addStep(project.id,{description:'assigned',sourceIds:['origin'],role:'worker',taskKey:'initial',bootstrap:true})
     page.selectedProjectId=project.id;page.fgsSelection={type:'step',id:step.id}
     page.loadProject=async()=>{page.fgs=store.graph(project.id);page.project=page.fgs};page.updateGraph=()=>{};page.showToast=(message:string,type:string)=>{assert.notEqual(type,'error',message)}
-    await page.loadProject();assert.equal(page.selectedOpenStepRecord(),page.fgs.steps[0]);assert.equal(page.selectedEditableStepRecord(),page.fgs.steps[0])
+    await page.loadProject();assert.equal(page.selectedOpenStepRecord(),page.fgs.steps[0])
     const router=routes();graphRoutes(router,store)
     page.api=async(method:string,url:string,value:any)=>{
       const node=page.fgsSelection.id
-      if(method==='PATCH')assert.equal(url,`/v2/projects/${project.id}/steps/${node}`)
-      return router.handlers.get(method==='PATCH'?'PATCH /v2/projects/:project/steps/:node':'POST /projects/:project/intents/:node/conclude')!({req:body(value),params:{project:project.id,node}})
+      return router.handlers.get('POST /projects/:project/intents/:node/conclude')!({req:body(value),params:{project:project.id,node}})
     }
-    await page.toggleSelectedStepExecutionProfile();assert.equal(store.node(project.id,step.id,'step').executionProfile,'isolated')
     page.openConcludeStep(page.selectedOpenStepRecord());page.concludeForm.description='Verified native Step output'
     await page.concludeStep();assert.equal(store.node(project.id,step.id,'step').status,'done');assert.equal(store.graph(project.id).facts.at(-1)!.description,'Verified native Step output')
-    const paused=store.addStep(project.id,{description:'paused',sourceIds:['origin'],role:'worker',taskKey:'paused'})
-    const run=store.claim(project.id,'execute',{name:'fixture-worker',backend:'mock'},paused.id);store.finishRun(run.id,'paused')
-    page.fgsSelection={type:'step',id:paused.id};await page.loadProject()
-    await page.toggleSelectedStepExecutionProfile()
-    const replaced=store.node(project.id,paused.id,'step'),replacement=store.node(project.id,replaced.replacedBy,'step')
-    assert.equal(replaced.status,'cancelled');assert.equal(store.run(run.id).status,'cancelled')
-    assert.equal(replacement.executionProfile,'isolated');assert.equal(replacement.status,'pending');assert.equal(page.fgsSelection.id,replacement.id)
-    const bootstrap=store.addStep(project.id,{description:'bootstrap',sourceIds:['origin'],bootstrap:true})
-    const bootstrapRun=store.claim(project.id,'execute',{name:'bootstrap-worker',backend:'mock'},bootstrap.id);store.finishRun(bootstrapRun.id,'paused')
-    page.fgsSelection={type:'step',id:bootstrap.id};await page.loadProject()
-    assert.equal(page.selectedEditableStepRecord(),null);await page.toggleSelectedStepExecutionProfile()
-    assert.equal(store.node(project.id,bootstrap.id,'step').executionProfile,'direct');assert.equal(store.run(bootstrapRun.id).status,'paused')
     const parked=store.addStep(project.id,{description:'blocked',sourceIds:['origin'],role:'worker',taskKey:'parked'})
     const{LegionStore}=await import('../src/legion-store.ts');new LegionStore(store).park(project.id,'parked','blocked','new evidence')
     page.fgsSelection={type:'step',id:parked.id};await page.loadProject();assert.equal(page.fgsSelectionRecord().status,'parked');assert.equal(page.selectedOpenStepRecord(),null)

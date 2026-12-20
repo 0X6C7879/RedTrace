@@ -57,6 +57,4 @@ test('Step HTTP contracts ignore retired declarations and validate active fields
   assert.equal(step.status, 201); assert.equal(Object.hasOwn(step.data, 'plugins'), false)
   assert.equal((await request(base, 'POST', { ...input, plugins: null, requires: {} })).status, 201)
   assert.equal((await request(base, 'POST', { ...input, sourceIds: [] })).status, 422)
-  const cleared = await request(`${base}/${step.data.id}`, 'PATCH', { plugins: [], expectedVersion: step.data.version })
-  assert.equal(cleared.status, 200); assert.equal(Object.hasOwn(cleared.data, 'plugins'), false)
 })
