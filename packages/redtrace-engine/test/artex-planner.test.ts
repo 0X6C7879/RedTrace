@@ -12,6 +12,7 @@ import { ProjectEvidence } from '../src/project-evidence.ts'
 import { legionTools } from '../src/legion-tools.ts'
 import { Scheduler } from '../src/scheduler.ts'
 import { ColdCompactor } from '../src/cold-compactor.ts'
+import { INERT_SCAN_CREATOR } from '../src/graph-content.ts'
 import type { EngineConfig, Fact, Goal, Step, Run, TaskAssignment, GraphPlanner } from '../src/types.ts'
 
 const worker = {name:'fixture',backend:'mock' as const,provider:'fixture',model:'fixture',enabled:true,roles:['general','soldier'] as ('general'|'soldier')[],priority:0,maxRunning:8}
@@ -188,6 +189,33 @@ test('quiet Planner keeps its reusable route despite unrelated load when that ro
  }finally{await scheduler.close()}
 })
 
+test('Planner wake ignores its own actions and inert/enrich Facts, while Worker Facts wake it',async t=>{
+  const root=mkdtempSync(path.join(os.tmpdir(),'planner-wake-')),store=new Store(root+'/engine.db')
+  t.after(()=>{store.close();rmSync(root,{recursive:true,force:true})})
+  const p=store.createProject({mode:'standard',title:'Wake',origin:'authorized fixture',goal:'verify'}).project
+  const graph=store.projectGraphs(p.id)[0],scoped=store.forGraph(p.id,graph.id)
+  const w={name:'std-planner',backend:'mock' as const,provider:'fixture',model:'fixture',enabled:true,roles:['planner','worker'] as ('planner'|'worker')[],priority:0,maxRunning:4}
+  const wake=()=>store.plannerWakeAt(store.projectGraph(p.id,graph.id).planner!)
+  const first=scoped.claim(p.id,'plan',w),initial=launchContext(scoped,first.id) as any
+  const tools=legionTools(scoped,first.id,p.id,null,()=>{},{workers:[w],providers:{},maxProjectWorkers:4,maxRunningProjects:1,maxSteps:null,workspaceRoot:root} as EngineConfig)
+  const call=async(name:string,args:object)=>(await tools.find(t=>t.name===name)!.execute(name,args)).details as any
+  const version=(id:string)=>scoped.node<Step>(p.id,id,'step').version
+  const [a,b]=(await call('legion_step',{steps:[{description:'a',sourceIds:[graph.originId]},{description:'b',sourceIds:[graph.originId]}]})).steps as Step[]
+  const ra=store.claim(p.id,'execute',w,a.id),rb=store.claim(p.id,'execute',w,b.id)
+  const goal=await call('legion_goal',{description:'sub'})
+  await call('legion_update_goal',{id:goal.id,expectedVersion:goal.version,status:'cancelled'})
+  await call('legion_message',{receiver:ra.id,type:'MESSAGE',content:'extra context'})
+  await call('legion_update_step',{id:a.id,expectedVersion:version(a.id),status:'cancelled'})
+  store.finishRun(ra.id,'cancelled')
+  store.finishRun(rb.id,'paused')
+  await call('legion_update_step',{id:b.id,expectedVersion:version(b.id),description:'b2',mode:'replace'})
+  store.completePlanning(first.id,initial.plannerRound.triggers.cursor,'handoff');store.finishRun(first.id,'succeeded')
+  assert.equal(wake(),Infinity,'goal/message/cancel/replace done by the Planner itself must not wake it')
+  for(const creator of [INERT_SCAN_CREATOR,'enrich']){scoped.addFact(p.id,'noise from '+creator,{creator,evidence:[]});assert.equal(wake(),Infinity,creator+' Facts must not wake the Planner')}
+  scoped.addFact(p.id,'worker proof',{evidence:[]})
+  assert(Number.isFinite(wake()),'a Worker Fact wakes the Planner')
+})
+
 test('standard mode Planner uses ARTEX-style fresh Session, batch legion_step, completion-triggered wake with inline facts, and coldDigest',async t=>{
   const root=mkdtempSync(path.join(os.tmpdir(),'artex-std-planner-')),store=new Store(root+'/engine.db')
   t.after(()=>{store.close();rmSync(root,{recursive:true,force:true})})
@@ -205,7 +233,7 @@ test('standard mode Planner uses ARTEX-style fresh Session, batch legion_step, c
   assert.equal(store.plannerWakeAt(store.projectGraph(p.id,graph.id).planner!),Infinity,'step.added must not re-wake standard Planner')
   const wRun=store.claim(p.id,'execute',stdWorker,batchRes.steps[0].id)
   scoped.addFact(p.id,'discovered /admin login',{runId:wRun.id,evidence:[{description:'literal stdout'}]})
-  assert.equal(store.plannerWakeAt(store.projectGraph(p.id,graph.id).planner!),Infinity,'mid-run fact.added must not prematurely wake standard Planner')
+  assert(Number.isFinite(store.plannerWakeAt(store.projectGraph(p.id,graph.id).planner!)),'a Worker fact.added wakes the standard Planner')
   const beforeFinish=Date.now()
   store.finishRun(wRun.id,'succeeded')
   const wakeAt=store.plannerWakeAt(store.projectGraph(p.id,graph.id).planner!)

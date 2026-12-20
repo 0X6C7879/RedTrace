@@ -11,7 +11,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { promisify } from 'node:util'
-import { CONTEXT_FACT_SQL, factTitle, nodeContent } from './graph-content.ts'
+import { CONTEXT_FACT_SQL, INERT_SCAN_CREATOR, factTitle, nodeContent } from './graph-content.ts'
 import { assertSurfaceStatus, normalizeSurfaceHandle, surfacePrefix } from './surface.ts'
 import { cacheHitRate } from './token-usage.ts'
 import { activeEvidence, DEFAULT_TACTICS, HttpError, integer, now, requiredText, isScopeId } from './types.ts'
@@ -41,7 +41,7 @@ export interface StepUpdate { description?: string; sourceIds?: string[]; goalId
 function graphEventPayload(payload: unknown, observation = false): Record<string, Json> {
   if (!payload || typeof payload !== 'object') return {}
   const values = payload as Record<string, unknown>, result: Record<string, Json> = {}
-  for (const key of ['runId', 'targetId', 'reason', 'mode', 'graphId', 'goalId', 'factSeq', 'endedSeq', 'evidenceSeq', 'hintSeq', 'criticalSeq', 'baseRevision', 'retryAfter', 'version', 'planVersion', 'taskKey', 'difficulty', 'messageId', 'type', 'sender', 'receiver', ...(observation ? ['projectId', 'stepId', 'commit', 'dirty', 'treeHash', 'skillsHash', 'configHash', 'profileHash', 'reasoningEffort', 'thinkingBudget', 'recordedAt', 'error', 'status', 'failureCode', 'cancelReason', 'timedOut', 'endedAt', 'accepted', 'observedAt'] : [])]) {
+  for (const key of ['runId', 'targetId', 'reason', 'mode', 'graphId', 'goalId', 'factSeq', 'endedSeq', 'evidenceSeq', 'hintSeq', 'criticalSeq', 'baseRevision', 'retryAfter', 'version', 'planVersion', 'taskKey', 'difficulty', 'messageId', 'type', 'sender', 'receiver', 'cancelReason', ...(observation ? ['projectId', 'stepId', 'commit', 'dirty', 'treeHash', 'skillsHash', 'configHash', 'profileHash', 'reasoningEffort', 'thinkingBudget', 'recordedAt', 'error', 'status', 'failureCode', 'timedOut', 'endedAt', 'accepted', 'observedAt'] : [])]) {
     const value = values[key]
     if (value === null || ['string', 'number', 'boolean'].includes(typeof value)) result[key] = value as Json
   }
@@ -924,7 +924,7 @@ export class Store {
         if (prior?.status === 'paused') {
           prior.status = prior.pendingTools.length ? 'unknown' : 'cancelled'
           prior.cancelReason='step_replaced'; prior.endedAt = now(); this.saveRun(prior)
-          this.event(id, `execute.${prior.status}`, step, { runId: prior.id, reason: 'Paused Step replaced' })
+          this.event(id, `execute.${prior.status}`, step, { runId: prior.id, reason: 'Paused Step replaced', cancelReason: 'step_replaced' })
         }
         if (!prior || !['running', 'paused', 'unknown'].includes(prior.status)) this.releaseReplacement(step)
         return this.node<Step>(id, replacement.id, 'step')
@@ -937,7 +937,7 @@ export class Store {
       }
       if (JSON.stringify(next) === JSON.stringify(step)) return step
       if (definition) next.planVersion = (step.planVersion ?? 1) + 1
-      if(input.status==='cancelled'){const prior=this.latestRun(id,step.id);if(prior?.status==='paused'){prior.status=prior.pendingTools.length?'unknown':'cancelled';prior.cancelReason=cancelReason;prior.endedAt=now();this.saveRun(prior);this.event(id,`execute.${prior.status}`,next,{runId:prior.id})}}
+      if(input.status==='cancelled'){const prior=this.latestRun(id,step.id);if(prior?.status==='paused'){prior.status=prior.pendingTools.length?'unknown':'cancelled';prior.cancelReason=cancelReason;prior.endedAt=now();this.saveRun(prior);this.event(id,`execute.${prior.status}`,next,{runId:prior.id,cancelReason})}}
       this.saveNode(next,input.status==='cancelled'?cancelReason:null); this.initializeTaskTodos(next); this.event(id, definition ? 'step.revised' : 'step.updated', next, next); return next
     })
   }
@@ -1477,8 +1477,15 @@ export class Store {
     const runs=this.forGraph(planner.projectId,planner.graphId).runs(planner.projectId,{activity:'plan',limit:1})
     if(runs.some(r=>['running','unknown'].includes(r.status)))return Infinity
     if(!runs.length||runs.some(r=>r.status==='paused'))return planner.retryAfter??0
-    const wakeEvents="'finding.added','hint.added','goal.added','goal.updated','step.cancelled','step.handoff_ready','execute.succeeded','execute.failed','execute.cancelled','execute.unknown','legion.message','planning.capacity_changed','planner.stalled'"
-    const event=this.db.prepare(`SELECT created_at FROM events WHERE project_id=? AND (graph_id=? OR graph_id IS NULL) AND id>? AND type IN (${wakeEvents}) ORDER BY id DESC LIMIT 1`).get(planner.projectId,planner.graphId,planner.cursor.acknowledged)
+    // Planner-originated events (own messages, cancels/replacements, report hints) and inert/enrich Facts never wake it.
+    const event=this.db.prepare(`SELECT e.created_at FROM events e LEFT JOIN nodes n ON n.project_id=e.project_id AND n.id=e.node_id
+      WHERE e.project_id=? AND (e.graph_id=? OR e.graph_id IS NULL) AND e.id>? AND (
+        e.type IN ('finding.added','step.cancelled','execute.succeeded','execute.failed','planning.capacity_changed','planner.stalled')
+        OR e.type='fact.added' AND COALESCE(json_extract(n.data,'$.creator'),'') NOT IN (?,'enrich')
+        OR e.type='hint.added' AND COALESCE(json_extract(n.data,'$.creator'),'')!='planner'
+        OR e.type='legion.message' AND COALESCE(json_extract(e.data,'$.sender'),'') NOT IN (SELECT id FROM runs WHERE project_id=e.project_id AND activity='plan' AND json_extract(data,'$.graphId')=?)
+        OR e.type IN ('execute.cancelled','execute.unknown') AND COALESCE(json_extract(e.data,'$.cancelReason'),'') NOT IN ('planner_cancelled','step_replaced','goal_achieved','goal_cancelled')
+      ) ORDER BY e.id DESC LIMIT 1`).get(planner.projectId,planner.graphId,planner.cursor.acknowledged,INERT_SCAN_CREATOR,planner.graphId)
     if(runs.at(-1)?.status==='cancelled'&&planner.nextWorker)return planner.retryAfter??0
     if(runs.at(-1)?.status==='failed')return planner.retryAfter??0
     return event?Math.max(planner.retryAfter??0,Date.parse(String(event.created_at))+2500):Infinity
@@ -1571,7 +1578,7 @@ export class Store {
         const step = this.node<Step>(run.projectId, run.stepId, 'step')
         if (!['cancelled', 'parked'].includes(step.status)) step.status = status === 'succeeded' ? 'done' : status === 'paused' ? 'paused' : status === 'cancelled' ? 'cancelled' : 'blocked'
         step.failure = error; step.endedAt = run.endedAt; this.saveNode(step); this.initializeTaskTodos(step)
-        this.event(run.projectId, `execute.${status}`, step, { runId, error })
+        this.event(run.projectId, `execute.${status}`, step, { runId, error, cancelReason: run.cancelReason ?? null })
         if (!['running', 'paused', 'unknown'].includes(status)) this.releaseReplacement(step)
       } else {
         const p = this.project(run.projectId)
