@@ -28,5 +28,5 @@ test('compact benchmark Skill documents CLI discovery, scoring, lifecycle and bu
 
 test('task planning describes reusable concurrent Step slots, not a lifetime attempt budget',()=>{
  for(const role of ['general','soldier'] as const){const prompt=legionMission(role);assert.match(prompt,/并发执行，非终身尝试/);assert.match(prompt,/完成释槽/)}
- assert.match(legionMission('general'),/Worker 的既有 Skill\/注入凭据/)
+ assert.match(legionMission('general'),/Soldier 的既有 Skill\/注入凭据/)
 })
