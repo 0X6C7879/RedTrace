@@ -233,11 +233,10 @@ test('standard mode Planner uses ARTEX-style fresh Session, batch legion_step, c
   assert.equal(store.plannerWakeAt(store.projectGraph(p.id,graph.id).planner!),Infinity,'step.added must not re-wake standard Planner')
   const wRun=store.claim(p.id,'execute',stdWorker,batchRes.steps[0].id)
   scoped.addFact(p.id,'discovered /admin login',{runId:wRun.id,evidence:[{description:'literal stdout'}]})
-  assert(Number.isFinite(store.plannerWakeAt(store.projectGraph(p.id,graph.id).planner!)),'a Worker fact.added wakes the standard Planner')
-  const beforeFinish=Date.now()
+  const factWakeAt=store.plannerWakeAt(store.projectGraph(p.id,graph.id).planner!)
+  assert(Number.isFinite(factWakeAt)&&factWakeAt<=Date.now()+500,'a Worker fact.added wakes the standard Planner after a short debounce')
   store.finishRun(wRun.id,'succeeded')
-  const wakeAt=store.plannerWakeAt(store.projectGraph(p.id,graph.id).planner!)
-  assert(wakeAt>=beforeFinish+2000&&wakeAt<=beforeFinish+3500,'standard Planner applies 2500ms debounce on execute.succeeded')
+  assert.equal(store.plannerWakeAt(store.projectGraph(p.id,graph.id).planner!),factWakeAt,'later events do not push the wake time back')
   // Create 10 extra settled steps so coldDigest folds the older ones beyond the hot 8
   for(let i=0;i<10;i++){
     const s=scoped.addStep(p.id,{description:'old angle '+i,sourceIds:[graph.originId]})

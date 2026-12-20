@@ -19,6 +19,8 @@ import type { Activity, Evidence, Fact, Finding, Goal, Graph, GraphEvent, GraphN
 import { auditRole, conversationAuditEvents, HISTORICAL_STANDARD_ROLES } from './audit-projection.ts'
 
 export const ACTIVE_NODE_SQL = "COALESCE(json_extract(data,'$.deleted'),0)=0"
+// Anchored at the earliest unacknowledged wake event; later events never push it back.
+const PLANNER_WAKE_DEBOUNCE_MS = 500
 export const STATE_EVENT_SQL = "type NOT IN ('run.fingerprint','run.completed','step.completed','task.started','task.completed','surface.updated')"
 const execFileAsync = promisify(execFile)
 type SourceFingerprint = { commit: Json; dirty: Json; treeHash: Json; skillsHash: Json; profileHash: Json; error?: Json }
@@ -1485,10 +1487,10 @@ export class Store {
         OR e.type='hint.added' AND COALESCE(json_extract(n.data,'$.creator'),'')!='planner'
         OR e.type='legion.message' AND COALESCE(json_extract(e.data,'$.sender'),'') NOT IN (SELECT id FROM runs WHERE project_id=e.project_id AND activity='plan' AND json_extract(data,'$.graphId')=?)
         OR e.type IN ('execute.cancelled','execute.unknown') AND COALESCE(json_extract(e.data,'$.cancelReason'),'') NOT IN ('planner_cancelled','step_replaced','goal_achieved','goal_cancelled')
-      ) ORDER BY e.id DESC LIMIT 1`).get(planner.projectId,planner.graphId,planner.cursor.acknowledged,INERT_SCAN_CREATOR,planner.graphId)
+      ) ORDER BY e.id LIMIT 1`).get(planner.projectId,planner.graphId,planner.cursor.acknowledged,INERT_SCAN_CREATOR,planner.graphId)
     if(runs.at(-1)?.status==='cancelled'&&planner.nextWorker)return planner.retryAfter??0
     if(runs.at(-1)?.status==='failed')return planner.retryAfter??0
-    return event?Math.max(planner.retryAfter??0,Date.parse(String(event.created_at))+2500):Infinity
+    return event?Math.max(planner.retryAfter??0,Date.parse(String(event.created_at))+PLANNER_WAKE_DEBOUNCE_MS):Infinity
   }
   private claimPlanner(id: string, worker: Pick<Worker,'name'|'backend'>): Run {
     if(!this.graphScope)throw new HttpError(422,'Planner requires its Graph')

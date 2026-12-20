@@ -119,11 +119,11 @@ test('native stale/nested domain calls cannot bypass per-action role policy',asy
  }finally{await ctx.fiber.dispose();await engine.close();rmSync(root,{recursive:true,force:true})}
 })
 
-test('Graph Planner debounce is 800 ms after the latest relevant event, not the first burst event',()=>{
+test('Graph Planner debounce is anchored at the earliest unacknowledged event; later events do not push it back',()=>{
  const store=new Store(':memory:'),p=store.createProject({mode:'benchmark',title:'debounce',origin:'local',goal:'verify'}).project,g=store.createGraph(p.id,{taskKey:'A',title:'A',origin:'local',goal:'verify'}),scope=store.forGraph(p.id,g.id)
  try{spawnTask(new LegionStore(store),p.id,{role:'general',taskKey:'A',description:'plan',sourceIds:[g.originId]});const run=scope.claim(p.id,'plan',worker),changes=store.plannerEvents(store.projectGraph(p.id,g.id).planner!);store.completePlanning(run.id,changes.cursor,'wait for evidence');store.finishRun(run.id,'succeeded');const first=scope.addInput(p.id,'hint','first'),last=scope.addInput(p.id,'hint','latest')
  store.db.prepare('UPDATE events SET created_at=? WHERE node_id=?').run(new Date(Date.now()-2000).toISOString(),first.id);store.db.prepare('UPDATE events SET created_at=? WHERE node_id=?').run(new Date(Date.now()-100).toISOString(),last.id)
- assert(store.plannerWakeAt(store.projectGraph(p.id,g.id).planner!)>Date.now()+500)
+ assert(store.plannerWakeAt(store.projectGraph(p.id,g.id).planner!)<=Date.now())
  }finally{store.close()}
 })
 
