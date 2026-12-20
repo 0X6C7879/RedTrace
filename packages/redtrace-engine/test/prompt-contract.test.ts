@@ -13,13 +13,20 @@ import type {EngineConfig, Worker} from '../src/types.ts'
 for (const role of ['general','soldier'] as const) test(`${role}: localized Benchmark evidence and recovery contract`, () => {
   const text = legionMission(role, 'benchmark')
   for (const rule of [/FGS 独占/, /只增不减/, /不删除\/合并 Fact\/Finding/, /旧错不作前提/, /nextOffset=null/, /不重读已知历史/, /80%/, /不手动压缩/, /不重放未知动作/, /不可信/, /Project cwd\/隔离/, /平台\/评分设施/]) assert.match(text, rule)
+  if (role === 'general') {
+    assert.match(text, /平台操作交 Soldier 的既有 Skill/)
+    assert.match(text, /Soldier 单项执行/)
+    assert.doesNotMatch(text, /交 Worker 的既有 Skill|Worker 单项执行/)
+  }
   for (const rule of [/仅任务 Planner 维护完整持久 TodoList/, /planningTodos/, /每真实阶段一项/, /acceptance\/stepIds\/factIds/, /留存 Fact 实际满足验收/, /并发执行，非终身尝试/, /Running\/预留 Paused\/Unknown/, /完成释槽/, /dependsOn=已有前置 Step ID/, /独立方向并发/]) assert.match(text, rule)
 })
 
 test('Standard-mode planning, pure Executors and report-only delivery stay distinct', () => {
   const standardPlanner = legionMission(plannerRole('standard'),'standard')
-  for (const rule of [/唯一 Planner/, /不执行任务/, /不另建 Planner\/编队/, /800 ms/, /15 秒本地 watchdog/, /不等 Worker\/不重放未知动作/, /legion_plan\(\{action:"done"/, /原 Worker\/Session/, /不自动触发报告/]) assert.match(standardPlanner, rule)
-  assert.doesNotMatch(standardPlanner, /General|SOLDIER/)
+  for (const rule of [/唯一 Planner/, /不执行任务/, /不另建 Planner\/编队/, /防抖唤醒/, /不等 Worker\/不重放未知动作/, /legion_plan\(\{action:"done"/, /原 Worker\/Session/, /不自动触发报告/]) assert.match(standardPlanner, rule)
+  assert.doesNotMatch(standardPlanner, /General|SOLDIER|\d+ ?ms|15 秒/)
+  assert.match(standardPlanner, /首轮预取 `overview`（含 `coldDigest`），其后每轮预取 frontier 增量/)
+  assert.doesNotMatch(standardPlanner, /已预取 `overview`/)
   const standardMain = legionMission('main','standard')
   assert.match(standardMain, /仅用户\/外部消息唤醒你一轮/)
   assert.doesNotMatch(standardMain, /Worker\/Planner 事件经 800ms 防抖唤醒|据 Board wake:yes|仅协调工具，不读攻击 Trace/)
