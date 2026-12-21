@@ -216,6 +216,23 @@ test('Planner wake ignores its own actions and inert/enrich Facts, while Worker 
   assert(Number.isFinite(wake()),'a Worker Fact wakes the Planner')
 })
 
+test('a Worker handoff (cancelled Run of a handoffPending Step) does not wake the Planner, a real failure does',()=>{
+  const root=mkdtempSync(path.join(os.tmpdir(),'planner-handoff-')),store=new Store(root+'/engine.db')
+  try{
+    const p=store.createProject({mode:'standard',title:'Handoff',origin:'authorized fixture',goal:'verify'}).project
+    const graph=store.projectGraphs(p.id)[0],scoped=store.forGraph(p.id,graph.id)
+    const w={name:'std-planner',backend:'mock' as const,provider:'fixture',model:'fixture',enabled:true,roles:['planner','worker'] as ('planner'|'worker')[],priority:0,maxRunning:4}
+    const wake=()=>store.plannerWakeAt(store.projectGraph(p.id,graph.id).planner!)
+    const first=scoped.claim(p.id,'plan',w);store.completePlanning(first.id,(launchContext(scoped,first.id) as any).plannerRound.triggers.cursor,'handoff');store.finishRun(first.id,'succeeded')
+    const step=scoped.addStep(p.id,{description:'long task',sourceIds:[graph.originId]}),run=store.claim(p.id,'execute',w,step.id)
+    const running=scoped.node<Step>(p.id,step.id);running.handoffPending=true;scoped.saveNode(running)
+    store.finishRun(run.id,'cancelled')
+    assert.equal(wake(),Infinity,'a handoff is not a result for the Planner')
+    store.finishRun(store.claim(p.id,'execute',w,scoped.addStep(p.id,{description:'other',sourceIds:[graph.originId]}).id).id,'failed','boom')
+    assert(Number.isFinite(wake()),'a real Worker failure wakes it')
+  }finally{store.close();rmSync(root,{recursive:true,force:true})}
+})
+
 test('events read through legion_triggers are acknowledged by legion_plan_done and do not wake the Planner again',async t=>{
   const root=mkdtempSync(path.join(os.tmpdir(),'planner-ack-')),store=new Store(root+'/engine.db')
   t.after(()=>{store.close();rmSync(root,{recursive:true,force:true})})

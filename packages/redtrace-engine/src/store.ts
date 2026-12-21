@@ -1479,14 +1479,14 @@ export class Store {
     const runs=this.forGraph(planner.projectId,planner.graphId).runs(planner.projectId,{activity:'plan',limit:1})
     if(runs.some(r=>['running','unknown'].includes(r.status)))return Infinity
     if(!runs.length||runs.some(r=>r.status==='paused'))return planner.retryAfter??0
-    // Planner-originated events (own messages, cancels/replacements, report hints) and inert/enrich Facts never wake it.
+    // Planner-originated events (own messages, cancels/replacements, report hints) and Worker handoffs and inert/enrich Facts never wake it.
     const event=this.db.prepare(`SELECT e.created_at FROM events e LEFT JOIN nodes n ON n.project_id=e.project_id AND n.id=e.node_id
       WHERE e.project_id=? AND (e.graph_id=? OR e.graph_id IS NULL) AND e.id>? AND (
         e.type IN ('finding.added','step.cancelled','execute.succeeded','execute.failed','planning.capacity_changed','planner.stalled')
         OR e.type='fact.added' AND COALESCE(json_extract(n.data,'$.creator'),'') NOT IN (?,'enrich')
         OR e.type='hint.added' AND COALESCE(json_extract(n.data,'$.creator'),'')!='planner'
         OR e.type='legion.message' AND COALESCE(json_extract(e.data,'$.sender'),'') NOT IN (SELECT id FROM runs WHERE project_id=e.project_id AND activity='plan' AND json_extract(data,'$.graphId')=?)
-        OR e.type IN ('execute.cancelled','execute.unknown') AND COALESCE(json_extract(e.data,'$.cancelReason'),'') NOT IN ('planner_cancelled','step_replaced','goal_achieved','goal_cancelled')
+        OR e.type IN ('execute.cancelled','execute.unknown') AND COALESCE(json_extract(e.data,'$.cancelReason'),'') NOT IN ('planner_cancelled','step_replaced','goal_achieved','goal_cancelled','handoff','confirmed_stopped_session')
       ) ORDER BY e.id LIMIT 1`).get(planner.projectId,planner.graphId,planner.cursor.acknowledged,INERT_SCAN_CREATOR,planner.graphId)
     if(runs.at(-1)?.status==='cancelled'&&planner.nextWorker)return planner.retryAfter??0
     if(runs.at(-1)?.status==='failed')return planner.retryAfter??0
