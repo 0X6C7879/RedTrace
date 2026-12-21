@@ -125,7 +125,7 @@ test('verb registry: channel reuse, selection rules, unattended execution withou
     const tools = verbTools({ store: engine.store, run: { projectId: project.id, stepId: step.id } as any, worker: { name: 'worker-1' } as any, config: {} as any, signal: new AbortController().signal }, runtime)
     assert.ok(tools.some(t => t.name === 'remote_command')); assert.ok(tools.some(t => t.name === 'remote_task')); assert.ok(tools.some(t => t.name === 'remote_file_read'))
     const api = await request(`/v2/projects/${project.id}/steps`, 'POST', { description: 'api step', sourceIds: ['origin'] })
-    assert.equal(api.status, 201)
+    assert.ok([404, 405].includes(api.status))
   } finally {
     await engine.close(); remote.close(); rmSync(root, { recursive: true, force: true })
   }

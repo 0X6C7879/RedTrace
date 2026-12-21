@@ -216,7 +216,7 @@ test('runtime prompt keeps only summary/method with existing evidence interfaces
   assert.ok(markup.includes("reporter: 'Reporter'"))
 })
 
-test('REST accepts Markdown Doc before any Run, keeps legacy clients and exposes only titles by default', async () => {
+test('Markdown Doc Facts before any Run keep legacy summaries and expose only titles by default', async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'redtrace-layers-api-')), engine = await serveEngine({ root, port: 0, autoStart: false })
   const base = 'http://127.0.0.1:'+(engine.server.address() as any).port
   const call = async (route: string, body?: unknown) => {
@@ -225,11 +225,14 @@ test('REST accepts Markdown Doc before any Run, keeps legacy clients and exposes
   }
   try {
     const created = await call('/v2/projects', { mode: 'standard', title: 'REST fixture', origin: 'authorized fixture only', goal: 'verify' }), prefix = '/v2/projects/'+created.project.id
-    const fact = await call(prefix+'/facts', { title: 'Verified response', description: 'Original summary', doc: '# Real fixture execution\nLiteral stdout: proof', evidence: [{ description: 'fixture stdout: proof' }] })
-    assert.ok(fact.doc.artifactId)
-    const legacy = await call(prefix+'/facts', { description: 'Historical client summary。Unchanged body', evidence: [] })
+    mkdirSync(path.join(engine.configuration.workspaceRoot, created.project.id), { recursive: true })
+    const scoped = engine.store.forGraph(created.project.id, engine.store.projectGraphs(created.project.id)[0].id)
+    const docDescription = 'Verified response — doc', docArtifact = engine.evidence.publish(created.project.id, Buffer.from('# Real fixture execution\nLiteral stdout: proof'), { description: docDescription })
+    const fact = scoped.addFact(created.project.id, 'Original summary', { title: 'Verified response', doc: { artifactId: docArtifact.id, description: docDescription }, creator: 'human', evidence: [{ description: 'fixture stdout: proof' }] })
+    assert.ok(fact.doc!.artifactId)
+    const legacy = scoped.addFact(created.project.id, 'Historical client summary。Unchanged body', { creator: 'human', evidence: [] })
     assert.equal(legacy.title, 'Historical client summary'); assert.equal(legacy.description, 'Historical client summary。Unchanged body')
-    const finding = await call(prefix+'/findings', { title: 'Legacy finding', description: 'Original description', factIds: [fact.id], details: { body: 'original detail' } })
+    const finding = scoped.addFinding(created.project.id, { title: 'Legacy finding', description: 'Original description', factIds: [fact.id], details: { body: 'original detail' }, creator: 'human' })
     const graph = await call(prefix+'/graph')
     assert.ok(graph.facts.every((f: any) => !('description' in f) && !('doc' in f)))
     assert.ok(!('description' in graph.findings[0])); assert.equal(graph.nodes.find((n: any) => n.id === fact.id).folded, true)

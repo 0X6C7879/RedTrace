@@ -42,19 +42,15 @@ test('paused Steps retain their execution and real replacements retain lifecycle
 test('Planner Mission schemas do not select plugins and preserve native FGS routing',async()=>{const store=new Store(':memory:');try{const id=store.createProject({title:'Task',origin:'Scope',goal:'Analyze'}).project.id;const g=store.projectGraphs(id)[0],planRun=store.forGraph(id,g.id).claim(id,'plan',{name:'fixture',backend:'mock'});const tools=legionTools(store.forGraph(id,g.id),planRun.id,id,null,()=>{}),spawn=tools.find(t=>t.name==='legion_step')!;const schema=JSON.parse(JSON.stringify(spawn.parameters)).properties;assert.equal(schema.plugins,undefined);assert.equal(schema.requires,undefined);const result=await spawn.execute('create',{description:'Analyze fixture',sourceIds:['origin']});assert.equal(Object.hasOwn(result.details as Step,'plugins'),false);assert.ok(!tools.some(t=>/reverse_tools|start_plugin/.test(t.name)))}finally{store.close()}})
 
 
-test('Step HTTP contracts ignore retired declarations and validate active fields', async t => {
+test('Steps cannot be created over HTTP; creation stays with the Store', async t => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'redtrace-step-plugins-api-'))
   const engine = await serveEngine({ root, port: 0, autoStart: false })
   t.after(async () => { await engine.close(); rmSync(root, { recursive: true, force: true }) })
   const port = (engine.server.address() as { port: number }).port
   const request = async (url: string, method: string, data: unknown) => {
     const r = await fetch(`http://127.0.0.1:${port}${url}`, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) })
-    return { status: r.status, data: await r.json() as Step & { project: { id: string } } }
+    return { status: r.status, data: await r.json() as { project: { id: string } } }
   }
   const project = await request('/v2/projects', 'POST', { mode:'standard', title: 'Task', origin: 'Scope', goal: 'Analyze', bootstrap: false })
-  const base = `/v2/projects/${project.data.project.id}/steps`
-  const step = await request(base, 'POST', input)
-  assert.equal(step.status, 201); assert.equal(Object.hasOwn(step.data, 'plugins'), false)
-  assert.equal((await request(base, 'POST', { ...input, plugins: null, requires: {} })).status, 201)
-  assert.equal((await request(base, 'POST', { ...input, sourceIds: [] })).status, 422)
+  assert.ok([404, 405].includes((await request(`/v2/projects/${project.data.project.id}/steps`, 'POST', input)).status))
 })

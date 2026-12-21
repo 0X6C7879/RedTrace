@@ -6,18 +6,11 @@ import { Store } from './store.ts'
 import { legacyProjectInfo, legacySummary } from './legacy.ts'
 import { projectFgs, liveSteps } from './fgs.ts'
 import { HttpError } from './types.ts'
-import type { Json, Step } from './types.ts'
-import { specialistSchema } from './graph-contracts.ts'
 import { graphContent, nodeContent } from './graph-content.ts'
-import { ProjectEvidence } from './project-evidence.ts'
-import { mkdirSync } from 'node:fs'
-import path from 'node:path'
 
-const text = Type.String({ minLength: 1, pattern: '\\S' }), refs = Type.Array(text, { minItems: 1 })
-const profile = Type.Union([Type.Literal('direct'), Type.Literal('isolated')])
-const stepSchema = Type.Object({ dependsOn:Type.Optional(Type.Array(text,{uniqueItems:true})), specialist:Type.Optional(specialistSchema), role: Type.Optional(Type.Union([Type.Literal('worker'), Type.Literal('soldier')])), taskKey: Type.Optional(text), parentStepId: Type.Optional(text), description: text, sourceIds: refs, goalId: Type.Optional(text), creator: Type.Optional(text), priority: Type.Optional(Type.Integer()), executionProfile: Type.Optional(profile) })
+const text = Type.String({ minLength: 1, pattern: '\\S' })
 
-export function graphRoutes(router: Router, store: Store, planningTodos?: (projectId: string, graphId: string) => Todo[], workspaceRoot?: string) {
+export function graphRoutes(router: Router, store: Store, planningTodos?: (projectId: string, graphId: string) => Todo[]) {
   const view = (c:RequestContext) => {
     if(!c.params.project)return store
     const id=c.params.project, graphId=c.url.searchParams.get('graphId')
@@ -90,25 +83,7 @@ export function graphRoutes(router: Router, store: Store, planningTodos?: (proje
     if (view(c).run(c.params.run).projectId !== p(c)) throw new HttpError(404, 'Run not found')
     return view(c).resolveUnknown(c.params.run, (await body(c.req, Type.Object({ resolution: text }))).resolution)
   })
-  router.add('POST', '/v2/projects/:project/steps', async c => send(c.res, view(c).addStep(p(c), await body(c.req, stepSchema)), 201))
-  router.add('POST', '/v2/projects/:project/facts', async c => {
-    const b = await body(c.req, Type.Object({ title: Type.Optional(text), description: text, doc: Type.Optional(text), creator: Type.Optional(text), evidence: Type.Array(Type.Object({ description: text, path: Type.Optional(text), artifactId: Type.Optional(text), runId: Type.Optional(text), toolCallId: Type.Optional(text) })) }))
-    let doc, evidence = b.evidence
-    if (b.doc || b.evidence.some(e => e.path || e.artifactId)) {
-      if (!workspaceRoot) throw new HttpError(503, 'Project workspace unavailable')
-      mkdirSync(path.join(workspaceRoot, p(c)), { recursive: true })
-      const storage = new ProjectEvidence(view(c), workspaceRoot)
-      evidence = b.evidence.map(source => {
-        if (source.artifactId) storage.read(p(c), source.artifactId)
-        return source.path ? { ...source, artifactId: storage.promoteFile(p(c), source).id } : source
-      })
-      if (b.doc) doc = { artifactId: storage.publish(p(c), Buffer.from(b.doc), { description: (b.title ?? 'Fact')+' — doc' }).id, description: (b.title ?? 'Fact')+' — doc' }
-    }
-    send(c.res, view(c).addFact(p(c), b.description, { title: b.title, doc, creator: b.creator ?? 'human', evidence }), 201)
-  })
-  router.add('POST', '/v2/projects/:project/findings', async c => send(c.res, view(c).addFinding(p(c), await body(c.req, Type.Object({ title: text, description: text, type: Type.Optional(text), severity: Type.Optional(Type.Union((['critical','high','medium','low'] as const).map(v=>Type.Literal(v)))), assetIds: Type.Optional(Type.Array(text)), details: Type.Optional(Type.Unsafe<Json>({})), factIds: refs, creator: Type.Optional(text) }))), 201))
   router.add('POST', '/v2/projects/:project/findings/:node/report', c => view(c).requestFindingReport(p(c), c.params.node))
-  router.add('POST', '/v2/projects/:project/observations', async c => { const b = await body(c.req, Type.Object({ content: text, creator: Type.Optional(text), stepId: Type.Optional(text) })); send(c.res, view(c).addInput(p(c), 'observation', b.content, b.creator, b.stepId), 201) })
   router.add('GET', '/v2/projects/:project/events', c => view(c).events(p(c), queryNumber(c.url, 'after', 0), queryNumber(c.url, 'limit', 100, 1, 500)))
   router.add('POST', '/projects/:project/reopen', async c => { const b = await body(c.req, Type.Object({ description: text, creator: text })), hint = view(c).reopen(p(c), b.description, b.creator); return { project: legacyProjectInfo(view(c).project(p(c))), hint } })
 }

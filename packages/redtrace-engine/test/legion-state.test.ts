@@ -221,7 +221,7 @@ test('Campaign cursor, STATE and pending messages survive Store reopen', t => {
 })
 
 
-test('HTTP Step schema persists roles and Project artifact endpoint enforces bounded scoped reads', async t => {
+test('Store Step creation persists roles, HTTP cannot create Steps, and Project artifact endpoint enforces bounded scoped reads', async t => {
   const root = mkdtempSync(path.join(tmpdir(), 'redtrace-legion-http-'))
   const engine = await serveEngine({ root, port: 0, autoStart: false })
   t.after(async () => { await engine.close(); rmSync(root, { recursive: true, force: true }) })
@@ -230,9 +230,8 @@ test('HTTP Step schema persists roles and Project artifact endpoint enforces bou
   const created = await fetch(base + '/v2/projects', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode:'standard', title: 'fixture', origin: 'local fixture', goal: 'proof' }) })
   assert.equal(created.status, 201)
   const project = (await created.json()).project
-  const stepResponse = await fetch(base + '/v2/projects/' + project.id + '/steps', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(mission) })
-  assert.equal(stepResponse.status, 201)
-  assert.equal((await stepResponse.json()).role, 'worker')
+  assert.ok([404, 405].includes((await fetch(base + '/v2/projects/' + project.id + '/steps', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(mission) })).status))
+  assert.equal(engine.store.forGraph(project.id, engine.store.projectGraphs(project.id)[0].id).addStep(project.id, mission).role, 'worker')
   mkdirSync(path.join(engine.configuration.workspaceRoot, project.id), { recursive: true })
   const artifact = engine.evidence.publish(project.id, Buffer.from('http proof'), { description: 'fixture' })
   const response = await fetch(base + '/v2/projects/' + project.id + '/evidence/' + artifact.id + '?length=4')

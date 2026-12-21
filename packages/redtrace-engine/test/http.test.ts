@@ -25,15 +25,15 @@ test('native Step creation and Worker conclusion survive reopening the database'
     assert.equal((await request(`${base}/status`, 'PUT', { status: 'stopped' })).status, 404)
     assert.equal((await request(`${base}/hints`, 'POST', { content: 'Retired Hint', creator: 'human' })).status, 404)
     assert.equal((await request(`${base}/intents`, 'POST', { from: ['origin'], description: 'Retired creation', creator: 'human' })).status, 404)
-    const step = await request(`/v2${base}/steps`, 'POST', { sourceIds: ['origin'], description: 'Check input', creator: 'human' })
-    assert.equal(step.status, 201)
-    const run = engine.store.claim(id, 'execute', { name: 'w1', backend: 'dsh' }, step.data.id)
-    assert.ok([404, 405].includes((await request(`${base}/intents/${step.data.id}/conclude`, 'POST', { worker: 'w1', description: 'Users cannot conclude a Mission' })).status))
+    const scoped = engine.store.forGraph(id, engine.store.projectGraphs(id)[0].id)
+    for (const kind of ['steps', 'facts', 'findings', 'observations']) assert.ok([404, 405].includes((await request(`/v2${base}/${kind}`, 'POST', { sourceIds: ['origin'], description: 'Users cannot write the FGS directly', creator: 'human' })).status))
+    const step = scoped.addStep(id, { sourceIds: ['origin'], description: 'Check input', creator: 'human' })
+    const run = engine.store.claim(id, 'execute', { name: 'w1', backend: 'dsh' }, step.id)
+    assert.ok([404, 405].includes((await request(`${base}/intents/${step.id}/conclude`, 'POST', { worker: 'w1', description: 'Users cannot conclude a Mission' })).status))
     const detail = await request(`/v2${base}`)
     assert.equal(detail.status, 200); assert.equal(detail.data.facts.length, 1); assert.equal(detail.data.goals.length, 1)
-    const scoped = engine.store.forGraph(id, engine.store.projectGraphs(id)[0].id)
     const fact = scoped.addFact(id, 'Input checked', { runId: run.id, creator: 'w1' }); scoped.finishRun(run.id, 'succeeded')
-    assert.equal(scoped.node<Step>(id, step.data.id, 'step').status, 'done')
+    assert.equal(scoped.node<Step>(id, step.id, 'step').status, 'done')
     assert.ok([404, 405].includes((await request(`${base}/complete`, 'POST', { from: [fact.id], description: 'Result verified', worker: 'w1' })).status))
     scoped.updateGoal(id, 'goal', { status: 'achieved', evidenceIds: [fact.id] })
     assert.equal((await request(`/v2${base}/hints`, 'POST', { content: 'Review later', creator: 'human' })).status, 201)
@@ -59,7 +59,7 @@ test('native Step creation and Worker conclusion survive reopening the database'
       assert.ok([404,405].includes(old.status))
     }
     assert.equal((await request(`/v2${base}/graph?revision=999999`)).status, 422)
-    const runs = (await request(`/v2${base}/steps/${step.data.id}/runs`)).data
+    const runs = (await request(`/v2${base}/steps/${step.id}/runs`)).data
     assert.equal(runs.length, 1)
     engine.store.runEvent(runs[0].id, 'assistant.message', { content: 'Traceable execution' })
     const logs = (await request(`/v2${base}/runs/${runs[0].id}/events`)).data

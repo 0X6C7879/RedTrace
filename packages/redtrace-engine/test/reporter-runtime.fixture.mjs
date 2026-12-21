@@ -7,6 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Configuration } from '../src/config.ts'
+import { seedStep } from './seed-step.ts'
 
 const root = path.resolve(import.meta.dirname, '../../..'), work = mkdtempSync(path.join(os.tmpdir(), 'redtrace-reporter-native-'))
 symlinkSync(root+'/static', work+'/static')
@@ -81,13 +82,12 @@ try {
     raw.tasks = { soldier: { timeout: 30, conclude_timeout: 3 }, worker: { timeout: 30, conclude_timeout: 3 } }
   })
   const reservation = createServer(); await new Promise(r => reservation.listen(0, '127.0.0.1', r)); const port = reservation.address().port; await new Promise(r => reservation.close(r)); api = 'http://127.0.0.1:'+port
+  projectId = seedStep(work, { mode: 'standard', title: 'Fact / Finding / Reporter native fixture', origin: 'Authorized intentionally vulnerable loopback fixture only: '+target, goal: 'Verify retained baseline, proof and report', bootstrap: false }, { role: 'worker', taskKey: 'fixture', description: 'Verify local fixture auth baseline and debug bypass, register supporting Facts and Finding, then deliver the requested ARTEX report in the same Session', sourceIds: ['origin'] }).projectId
   child = spawn(process.execPath, [root+'/scripts/run-redtrace-node.mjs', '--root', work, '--host', '127.0.0.1', '--port', String(port)], { cwd: root, env: { ...process.env, DSH_HOME: work+'/.dsh', REDTRACE_DATA_ROOT: work+'/.redtrace', REDTRACE_SOURCE_ROOT: root }, stdio: ['ignore','pipe','pipe'] })
   child.once('close', () => { ended = true }); for (const stream of [child.stdout, child.stderr]) stream.on('data', b => { logs = (logs+b).slice(-100000) })
   const until = async (fn, ready) => { const deadline = Date.now()+45000; while (Date.now()<deadline) { if (ended || modelErrors.length) throw Error(logs+'\n'+modelErrors.join('\n')); const value = await fn(); if (ready(value)) return value; await delay(40) }; throw Error('Fixture timed out\n'+logs) }
   await until(async () => { try { return (await fetch(api+'/health')).ok } catch { return false } }, Boolean)
   const call = async (route, body) => { const response = await fetch(api+route, body ? { method: 'POST', headers: { 'Content-Type':'application/json' }, body: JSON.stringify(body) } : {}); const value = await response.json(); assert.ok(response.ok, JSON.stringify(value)); return value }
-  const created = await call('/v2/projects', { mode: 'standard', title: 'Fact / Finding / Reporter native fixture', origin: 'Authorized intentionally vulnerable loopback fixture only: '+target, goal: 'Verify retained baseline, proof and report', bootstrap: false }); projectId = created.project.id
-  await call('/v2/projects/'+projectId+'/steps', { role: 'worker', taskKey: 'fixture', description: 'Verify local fixture auth baseline and debug bypass, register supporting Facts and Finding, then deliver the requested ARTEX report in the same Session', sourceIds: ['origin'] })
   if(resumeReport){const verified=await until(()=>call('/v2/projects/'+projectId),g=>g.findings.length&&g.steps.every(s=>s.status==='done'));reportRequested=true;await call('/v2/projects/'+projectId+'/findings/'+verified.findings[0].id+'/report',{})}
   const graph = await until(() => call('/v2/projects/'+projectId), g => g.findings[0]?.report && g.steps.every(s => s.status === 'done'))
   assert.equal(graph.facts.length, 3); assert.equal(graph.steps.length, 1); assert.ok(graph.steps.every(s => s.role==='worker'))
