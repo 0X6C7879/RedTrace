@@ -99,11 +99,12 @@ export function queueGraphNotice(agent, update, message) {
 
 export const PLANNER_NOTICE_LIMIT = 3
 
-/** A Planner Run is pushed at most PLANNER_NOTICE_LIMIT notices so it can wrap up; later events wake the next round. */
+/** A Planner Run gets at most PLANNER_NOTICE_LIMIT new notices (merging into a pending one is free) so it can wrap up; later events wake the next round. */
 export function steerGraphNotice(store, run, agent, notices, message, critical) {
   if (notices.limited && notices.pushed >= PLANNER_NOTICE_LIMIT) return
+  const fresh = !pendingGraphNotice(agent)
   const update = graphUpdate(store, run.projectId, notices.cursor, run.stepId, run.id, critical)
-  if (queueGraphNotice(agent, update, message) && notices.limited) notices.pushed++
+  if (queueGraphNotice(agent, update, message) && fresh && notices.limited) notices.pushed++
   notices.cursor = update.cursor
 }
 

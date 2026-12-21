@@ -50,28 +50,41 @@ test('Step scans use the scoped index and never parse unrelated FGS events', () 
   } finally { store.close() }
 })
 
-test('a running Planner is signalled when Workers end, at most 3 times; legion_triggers still delivers everything', () => {
+function runningPlanner() {
   const store = new Store(':memory:')
   const p = store.createProject({ mode: 'standard', title: 'Notices', origin: 'Local', goal: 'Check' }).project
   const graph = store.projectGraphs(p.id)[0], scoped = store.forGraph(p.id, graph.id)
   const plan = scoped.claim(p.id, 'plan', worker)
   let pushes = 0, serial = 0
-  const agent = {
-    status: 'running',
-    inbox: { nextStep: [] as any[], remove: (id: string) => { agent.inbox.nextStep = agent.inbox.nextStep.filter(m => m.id !== id); return true }, replace: (id: string, next: any) => { agent.inbox.nextStep = agent.inbox.nextStep.map(m => m.id === id ? next : m); pushes++; return true } },
-    steer: (m: any) => { agent.inbox.nextStep.push(m); pushes++ },
-    inject: (m: any) => { agent.inbox.nextStep.push(m); pushes++ },
-  }
+  const inbox = { nextStep: [] as any[], remove: (id: string) => { inbox.nextStep = inbox.nextStep.filter(m => m.id !== id); return true }, replace: (id: string, next: any) => { inbox.nextStep = inbox.nextStep.map(m => m.id === id ? next : m); return true } }
+  const agent = { status: 'running', inbox, steer: (m: any) => { inbox.nextStep.push(m); pushes++ }, inject: (m: any) => { inbox.nextStep.push(m); pushes++ } }
   const message = (text: string, source: object) => ({ id: 'm' + serial++, content: [{ type: 'text', text }], source: { kind: 'user', ...source } })
   const notices = { cursor: store.run(plan.id).deliveredGraphCursor ?? 0, pushed: 0, limited: true }
-  for (let i = 0; i < PLANNER_NOTICE_LIMIT + 2; i++) {
-    const step = scoped.addStep(p.id, { description: 'probe ' + i, sourceIds: [graph.originId] })
-    store.finishRun(store.claim(p.id, 'execute', worker, step.id).id, 'failed', 'boom')
-    steerGraphNotice(scoped, store.run(plan.id), agent, notices, message, true)
-    if (!i) assert.equal(pushes, 1, 'a Worker ending signals the running Planner')
+  return {
+    store, p, graph, scoped, notices, pushes: () => pushes,
+    workerFails: () => { const step = scoped.addStep(p.id, { description: 'probe ' + serial, sourceIds: [graph.originId] }); store.finishRun(store.claim(p.id, 'execute', worker, step.id).id, 'failed', 'boom') },
+    consume: () => { inbox.nextStep = [] },
+    signal: () => steerGraphNotice(scoped, store.run(plan.id), agent, notices, message, true),
   }
-  assert.equal(pushes, PLANNER_NOTICE_LIMIT)
-  const planner = store.projectGraph(p.id, graph.id).planner!
-  assert.equal(store.plannerEvents(planner).events.filter(e => e.type === 'execute.failed').length, PLANNER_NOTICE_LIMIT + 2)
-  store.close()
+}
+
+test('a running Planner is signalled when Workers end, at most 3 times; legion_triggers still delivers everything', () => {
+  const t = runningPlanner()
+  for (let i = 0; i < PLANNER_NOTICE_LIMIT + 2; i++) {
+    t.workerFails(); t.signal()
+    if (!i) assert.equal(t.pushes(), 1, 'a Worker ending signals the running Planner')
+    t.consume()
+  }
+  assert.equal(t.pushes(), PLANNER_NOTICE_LIMIT)
+  assert.equal(t.store.plannerEvents(t.store.projectGraph(t.p.id, t.graph.id).planner!).events.filter(e => e.type === 'execute.failed').length, PLANNER_NOTICE_LIMIT + 2)
+  t.store.close()
+})
+
+test('merging into a pending signal does not spend the limit; a consumed signal frees the next push', () => {
+  const t = runningPlanner()
+  for (let i = 0; i < PLANNER_NOTICE_LIMIT + 2; i++) { t.workerFails(); t.signal() }
+  assert.equal(t.pushes(), 1); assert.equal(t.notices.pushed, 1)
+  t.consume(); t.workerFails(); t.signal()
+  assert.equal(t.pushes(), 2); assert.equal(t.notices.pushed, 2)
+  t.store.close()
 })
