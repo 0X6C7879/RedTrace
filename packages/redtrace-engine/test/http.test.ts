@@ -34,7 +34,8 @@ test('native Step creation and Worker conclusion survive reopening the database'
     const scoped = engine.store.forGraph(id, engine.store.projectGraphs(id)[0].id)
     const fact = scoped.addFact(id, 'Input checked', { runId: run.id, creator: 'w1' }); scoped.finishRun(run.id, 'succeeded')
     assert.equal(scoped.node<Step>(id, step.data.id, 'step').status, 'done')
-    assert.equal((await request(`${base}/complete`, 'POST', { from: [fact.id], description: 'Result verified', worker: 'w1' })).data.to, 'goal')
+    assert.ok([404, 405].includes((await request(`${base}/complete`, 'POST', { from: [fact.id], description: 'Result verified', worker: 'w1' })).status))
+    scoped.updateGoal(id, 'goal', { status: 'achieved', evidenceIds: [fact.id] })
     assert.equal((await request(`/v2${base}/hints`, 'POST', { content: 'Review later', creator: 'human' })).status, 201)
     const beforeReopen = engine.store.graph(id), runsBeforeReopen = engine.store.runs(id).length
     const reopened = await request(`${base}/reopen`, 'POST', { description: 'One more check', creator: 'human' })

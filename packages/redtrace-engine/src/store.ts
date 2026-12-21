@@ -1221,21 +1221,6 @@ export class Store {
     if(this.graphScope && run.graphId!==this.graphScope) throw new HttpError(404,'Run belongs to another Graph')
     return run
   }
-  complete(id: string, description: string, evidenceIds: string[], worker: string): Step {
-    return this.transaction(() => {
-      this.active(id)
-      const step = this.addStep(id, { description, sourceIds: evidenceIds, creator: worker })
-      step.factIds = [...new Set(step.sourceIds.flatMap(source => {
-        const evidence = this.node<Fact | Finding>(id, source)
-        return evidence.kind === 'fact' ? [evidence.id] : evidence.factIds
-      }))]
-      this.saveNode(step)
-      const run = this.claim(id, 'execute', { name: worker, backend: 'dsh' }, step.id)
-      this.finishRun(run.id, 'succeeded'); const saved = this.node<Step>(id, step.id, 'step'); saved.resultGoalId = this.rootGoalId(id); this.saveNode(saved)
-      this.event(id, 'step.updated', saved, saved)
-      this.updateGoal(id, 'goal', { status: 'achieved', evidenceIds }); return saved
-    })
-  }
   reopen(id: string, description: string, creator: string) {
     return this.transaction(() => {
       const p = this.project(id); if (p.status !== 'completed') throw new HttpError(403, `Project is ${p.status}`)
