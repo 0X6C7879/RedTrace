@@ -94,7 +94,7 @@ manifest 语义:默认开启的插件用 `disabled` 记录停用;默认关闭的
 
 ## 验证
 
-`packages/redtrace-engine/test` 覆盖事务并发、Decide 不重入、并行事实唤醒、Step 唯一领取、规划不可用时继续执行、暂停恢复、崩溃副作用保护、旧 API、真实 DSH Bootstrap/Reason/direct/isolated Loop、暂停恢复、凭据轮换、原生 MCP、外围操作、配置和删除。`scripts/verify-node-ui.mjs` 驱动真实 Chromium 验证项目创建、FGS 操作、外围页面与持久化。
+`packages/redtrace-engine/test` 覆盖事务并发、Decide 不重入、并行事实唤醒、Step 唯一领取、规划不可用时继续执行、暂停恢复、崩溃副作用保护、旧 API、真实 DSH Bootstrap/Reason/direct/isolated Loop、暂停恢复、凭据轮换、原生 MCP、外围操作、配置和删除。
 
 ## Runtime correction contracts (2026-10-13)
 
