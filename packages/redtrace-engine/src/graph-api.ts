@@ -31,12 +31,6 @@ export function graphRoutes(router: Router, store: Store, planningTodos?: (proje
     if (c.url.searchParams.has('revision') || c.url.searchParams.has('includeInactive')) throw new HttpError(422, 'FGS history has been removed; read current state without revision/includeInactive')
   }
   const requireActive = (id: string) => { const project = store.project(id); if (project.status !== 'active') throw new HttpError(403, `Project is ${project.status}`) }
-  const intent = (id: string, sid: string) => { const step = store.node<Step>(id, sid, 'step'); if (step.deleted) throw new HttpError(404, 'Intent not found'); return legacyIntent(step, store.latestRun(id, sid)) }
-  const runFor = (id: string, sid: string, worker: string, claim = false) => {
-    const step = store.node<Step>(id, sid, 'step')
-    if (claim && step.status === 'pending') return store.claim(id, 'execute', { name: worker, backend: 'dsh' }, sid)
-    return store.ownedRun(id, 'execute', worker, sid)
-  }
   const createSchema = Type.Object({ mode: text, title: text, origin: text, goal: text, bootstrap: Type.Optional(Type.Boolean()), hints: Type.Optional(Type.Union([Type.Null(), Type.Array(Type.Object({ content: text, creator: text }))])) })
   router.add('POST', '/v2/projects', async c => {
     const input = await body(c.req, createSchema)
@@ -117,17 +111,6 @@ export function graphRoutes(router: Router, store: Store, planningTodos?: (proje
   router.add('POST', '/v2/projects/:project/findings/:node/report', c => view(c).requestFindingReport(p(c), c.params.node))
   router.add('POST', '/v2/projects/:project/observations', async c => { const b = await body(c.req, Type.Object({ content: text, creator: Type.Optional(text), stepId: Type.Optional(text) })); send(c.res, view(c).addInput(p(c), 'observation', b.content, b.creator, b.stepId), 201) })
   router.add('GET', '/v2/projects/:project/events', c => view(c).events(p(c), queryNumber(c.url, 'after', 0), queryNumber(c.url, 'limit', 100, 1, 500)))
-  router.add('POST', '/projects/:project/intents/:node/conclude', async c => {
-    const b = await body(c.req, Type.Object({ worker: text, description: text, complete_description: Type.Optional(Type.Union([text, Type.Null()])) })); requireActive(p(c))
-    return view(c).transaction(() => {
-      const s = view(c).node<Step>(p(c), c.params.node, 'step')
-      if (b.complete_description && s.creator !== 'dispatcher.bootstrap') throw new HttpError(422, 'Only bootstrap intents can conclude with completion')
-      const run = runFor(p(c), s.id, b.worker, true), fact = view(c).addFact(p(c), b.description, { runId: run.id, creator: b.worker })
-      view(c).finishRun(run.id, 'succeeded')
-      if (b.complete_description) view(c).complete(p(c), b.complete_description, [fact.id], b.worker)
-      return { fact: { id: fact.id, description: fact.description }, intent: intent(p(c), s.id), completed: !!b.complete_description }
-    })
-  })
   router.add('POST', '/projects/:project/complete', async c => {
     const b = await body(c.req, Type.Object({ from: refs, description: text, worker: text })); requireActive(p(c))
     if (b.from.includes('goal')) throw new HttpError(400, 'goal cannot be used in from')

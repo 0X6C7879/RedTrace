@@ -940,9 +940,6 @@
               </div>
               <template x-if="fgsSelection?.type === 'step'">
                 <div class="space-y-2">
-                  <div class="flex flex-wrap gap-1.5" x-show="projectIsActive() && fgs.steps.some(s => s.id === fgsSelection.id)">
-                    <button @click="selectedOpenStepRecord() && openConcludeStep(selectedOpenStepRecord())" :disabled="!selectedOpenStepRecord()" class="px-2.5 py-1 rounded-lg border border-teal-200 text-xs text-teal-600 hover:bg-teal-50 transition disabled:opacity-30 disabled:cursor-not-allowed">结论</button>
-                  </div>
                   <div class="space-y-2" x-show="fgs.steps.some(s => s.id === fgsSelection.id)">
                     <button @click="openIntentLog(fgsSelection?.id)" class="px-2.5 py-1 rounded-lg border border-slate-200 text-xs text-slate-600 hover:bg-slate-50 transition">执行日志</button>
                     <select x-show="fgsRuns.length" aria-label="执行会话" x-model="fgsRunId" @change="loadFgsRunLog()" class="w-full border rounded-lg px-2 py-1.5 text-xs"><template x-for="run in fgsRuns" :key="run.id"><option :value="run.id" x-text="`${run.worker} · ${legionStatus(run.status)} · ${run.id}`"></option></template></select>
@@ -2104,25 +2101,6 @@
   </div>
 </div>
 
-<!-- Conclude -->
-<div x-show="showConcludeModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center overlay" @click.self="showConcludeModal = false">
-  <div class="bg-white rounded-2xl shadow-2xl w-full max-w-lg p-6 border border-slate-200/60" @click.stop>
-    <h3 class="text-base font-semibold text-slate-700 mb-1">结束 Mission</h3>
-    <p class="text-xs text-slate-400 mb-4 font-mono" x-text="concludeForm.stepId"></p>
-    <div class="space-y-3">
-      <textarea x-model="concludeForm.description" placeholder="发现了什么？（新 fact）" rows="3" class="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-100 focus:border-brand-400 transition placeholder:text-slate-300"></textarea>
-      <div class="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-500">
-        Actor: <span class="font-medium text-slate-700" x-text="actorName()"></span>
-      </div>
-    </div>
-    <div class="flex justify-end gap-2 mt-5">
-      <button @click="showConcludeModal = false" class="px-4 py-2 text-sm text-slate-500 hover:bg-slate-50 rounded-xl transition">取消</button>
-      <button @click="concludeStep()" :disabled="!concludeForm.description"
-        class="px-5 py-2 text-sm bg-teal-500 text-white rounded-xl font-medium hover:bg-teal-600 transition disabled:opacity-30 shadow-sm shadow-teal-200">Conclude</button>
-    </div>
-  </div>
-</div>
-
 <!-- Hint -->
 <div x-show="showHintModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center overlay" @click.self="showHintModal = false">
   <div class="bg-white rounded-2xl shadow-2xl w-full max-w-lg p-6 border border-slate-200/60" @click.stop>
@@ -2465,7 +2443,6 @@ function redtraceApp() {
     isResizingPanel: false,
 
     showNewProject: false,
-    showConcludeModal: false,
     showHintModal: false,
     showReopenModal: false,
     showRenameModal: false,
@@ -2478,7 +2455,6 @@ function redtraceApp() {
     _dangerConfirmResolve: null,
 
     newProject: { mode:'', title: '', origin: '', goal: '', bootstrap: false, hints: [{ content: '' }] },
-    concludeForm: { description: '', stepId: '' },
     hintForm: { content: '' },
     reopenForm: { projectId: '', projectTitle: '', description: '' },
     renameForm: { projectId: '', originalTitle: '', title: '' },
@@ -2810,10 +2786,6 @@ function redtraceApp() {
 
     workingIntentBadgeText(count) {
       return `执行中 · ${count}`;
-    },
-
-    projectIsActive() {
-      return this.project?.project?.status === 'active';
     },
 
     countProjectsByStatus(status) {
@@ -3716,9 +3688,6 @@ function redtraceApp() {
       }
       if (this.selectedProjectId === projectId && this.project) {
         this.project.project.status = updated.status;
-        if (!this.projectIsActive()) {
-          this.showConcludeModal = false;
-        }
         if (!this.projectCanWriteHints()) {
           this.showHintModal = false;
         }
@@ -3991,9 +3960,6 @@ function redtraceApp() {
 
     clearSelection() { this.fgsSelection = null; this.fgsEdgeSelection = null; this.highlightFgsSelection(); },
 
-    selectedStepRecord() { return this.fgsSelection?.type === 'step' ? this.fgsSelectionRecord() : null; },
-    selectedOpenStepRecord() { const step = this.selectedStepRecord(); return this.projectIsActive() && step && ['pending', 'running', 'paused'].includes(step.status) ? step : null; },
-
     factDisplayId(factId) {
       if (!factId) return '';
       if (factId === 'origin' || factId.startsWith('origin-graph-')) return 'scope';
@@ -4045,19 +4011,6 @@ function redtraceApp() {
       this._dangerConfirmResolve = null;
       this.dangerConfirm.open = false;
       if (resolve) resolve(Boolean(confirmed));
-    },
-
-    openConcludeStep(step) { this.concludeForm = { description:'', stepId: step.id }; this.showConcludeModal = true; },
-
-    async concludeStep() {
-      try {
-        const actor = this.actorName();
-        await this.api('POST', `/projects/${this.selectedProjectId}/intents/${this.concludeForm.stepId}/conclude`, { worker: actor, description: this.concludeForm.description });
-        this.showConcludeModal = false;
-        await this.loadProject(this.selectedProjectId);
-        this.updateGraph();
-        this.showToast('Mission 已结束');
-      } catch(e) { this.showToast(e.message, 'error'); }
     },
 
     openHintModal() {

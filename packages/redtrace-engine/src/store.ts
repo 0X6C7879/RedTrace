@@ -1221,12 +1221,6 @@ export class Store {
     if(this.graphScope && run.graphId!==this.graphScope) throw new HttpError(404,'Run belongs to another Graph')
     return run
   }
-  ownedRun(id: string, activity: Activity, worker: string, stepId: string | null = null): Run {
-    const row = this.stmt('SELECT data FROM runs WHERE project_id=? AND activity=? AND step_id IS ? AND status=? LIMIT 1').get(id, activity, stepId, 'running') as { data: string } | undefined
-    const run = row ? JSON.parse(row.data) as Run : undefined
-    if (!run || run.worker !== worker) throw new HttpError(409, 'Activity is not owned by this worker')
-    return run
-  }
   complete(id: string, description: string, evidenceIds: string[], worker: string): Step {
     return this.transaction(() => {
       this.active(id)

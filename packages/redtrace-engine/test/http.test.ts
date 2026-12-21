@@ -4,8 +4,9 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { Configuration, serveEngine } from '../src/index.ts'
+import type { Step } from '../src/types.ts'
 
-test('native Step creation and atomic conclude survive reopening the database', async () => {
+test('native Step creation and Worker conclusion survive reopening the database', async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'redtrace-api-'))
   let engine = await serveEngine({ root, port: 0, autoStart: false })
   const request = async (pathname: string, method = 'GET', body?: unknown) => {
@@ -26,13 +27,14 @@ test('native Step creation and atomic conclude survive reopening the database', 
     assert.equal((await request(`${base}/intents`, 'POST', { from: ['origin'], description: 'Retired creation', creator: 'human' })).status, 404)
     const step = await request(`/v2${base}/steps`, 'POST', { sourceIds: ['origin'], description: 'Check input', creator: 'human' })
     assert.equal(step.status, 201)
-    engine.store.claim(id, 'execute', { name: 'w1', backend: 'dsh' }, step.data.id)
-    assert.equal((await request(`${base}/intents/${step.data.id}/conclude`, 'POST', { worker: 'w2', description: 'Invalid owner' })).status, 409)
+    const run = engine.store.claim(id, 'execute', { name: 'w1', backend: 'dsh' }, step.data.id)
+    assert.ok([404, 405].includes((await request(`${base}/intents/${step.data.id}/conclude`, 'POST', { worker: 'w1', description: 'Users cannot conclude a Mission' })).status))
     const detail = await request(`/v2${base}`)
     assert.equal(detail.status, 200); assert.equal(detail.data.facts.length, 1); assert.equal(detail.data.goals.length, 1)
-    const concluded = await request(`${base}/intents/${step.data.id}/conclude`, 'POST', { worker: 'w1', description: 'Input checked' })
-    assert.equal(concluded.status, 200); assert.equal(concluded.data.intent.to, concluded.data.fact.id)
-    assert.equal((await request(`${base}/complete`, 'POST', { from: [concluded.data.fact.id], description: 'Result verified', worker: 'w1' })).data.to, 'goal')
+    const scoped = engine.store.forGraph(id, engine.store.projectGraphs(id)[0].id)
+    const fact = scoped.addFact(id, 'Input checked', { runId: run.id, creator: 'w1' }); scoped.finishRun(run.id, 'succeeded')
+    assert.equal(scoped.node<Step>(id, step.data.id, 'step').status, 'done')
+    assert.equal((await request(`${base}/complete`, 'POST', { from: [fact.id], description: 'Result verified', worker: 'w1' })).data.to, 'goal')
     assert.equal((await request(`/v2${base}/hints`, 'POST', { content: 'Review later', creator: 'human' })).status, 201)
     const beforeReopen = engine.store.graph(id), runsBeforeReopen = engine.store.runs(id).length
     const reopened = await request(`${base}/reopen`, 'POST', { description: 'One more check', creator: 'human' })
@@ -52,7 +54,7 @@ test('native Step creation and atomic conclude survive reopening the database', 
     assert.equal((await request(`/v2${base}/graph?includeInactive=true`)).status, 422)
     assert.equal((await request(`/v2${base}/facts?includeInactive=false`)).status, 422)
     for (const operation of ['archive', 'restore']) {
-      const old = await request(`/v2${base}/evidence/manage`, 'POST', { operation, id: concluded.data.fact.id, expectedVersion: 1, reason: 'Old client' })
+      const old = await request(`/v2${base}/evidence/manage`, 'POST', { operation, id: fact.id, expectedVersion: 1, reason: 'Old client' })
       assert.ok([404,405].includes(old.status))
     }
     assert.equal((await request(`/v2${base}/graph?revision=999999`)).status, 422)

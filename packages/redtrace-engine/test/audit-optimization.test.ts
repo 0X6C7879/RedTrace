@@ -230,23 +230,3 @@ test('Run validation and project/adapter guards remain active', () => {
     assert.equal(unattended, true)
   } finally { store.close() }
 })
-
-test('native Step conclusion reads the selected record and keeps Park closed', async () => {
-  const page=app(),{store,project}=fixture()
-  try {
-    const step=store.addStep(project.id,{description:'assigned',sourceIds:['origin'],role:'worker',taskKey:'initial',bootstrap:true})
-    page.selectedProjectId=project.id;page.fgsSelection={type:'step',id:step.id}
-    page.loadProject=async()=>{page.fgs=store.graph(project.id);page.project=page.fgs};page.updateGraph=()=>{};page.showToast=(message:string,type:string)=>{assert.notEqual(type,'error',message)}
-    await page.loadProject();assert.equal(page.selectedOpenStepRecord(),page.fgs.steps[0])
-    const router=routes();graphRoutes(router,store)
-    page.api=async(method:string,url:string,value:any)=>{
-      const node=page.fgsSelection.id
-      return router.handlers.get('POST /projects/:project/intents/:node/conclude')!({req:body(value),params:{project:project.id,node}})
-    }
-    page.openConcludeStep(page.selectedOpenStepRecord());page.concludeForm.description='Verified native Step output'
-    await page.concludeStep();assert.equal(store.node(project.id,step.id,'step').status,'done');assert.equal(store.graph(project.id).facts.at(-1)!.description,'Verified native Step output')
-    const parked=store.addStep(project.id,{description:'blocked',sourceIds:['origin'],role:'worker',taskKey:'parked'})
-    const{LegionStore}=await import('../src/legion-store.ts');new LegionStore(store).park(project.id,'parked','blocked','new evidence')
-    page.fgsSelection={type:'step',id:parked.id};await page.loadProject();assert.equal(page.fgsSelectionRecord().status,'parked');assert.equal(page.selectedOpenStepRecord(),null)
-  } finally {store.close()}
-})
