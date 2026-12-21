@@ -343,23 +343,24 @@ export function plannerContext(store: Store, run: Run, maxSteps: number | null, 
     return{stepId:step.id,status:step.status,description:clip(step.description,160),facts,...(latestRun?.error?{error:clip(latestRun.error,200)}:{})}
   })
   const buildOverview=()=>{
-    const allSteps=scoped.nodes<Step>(run.projectId,['step'],{context:true,order:'newest'})
-    const liveSteps=allSteps.filter(s=>!['done','cancelled'].includes(s.status))
-    const settledSteps=allSteps.filter(s=>['done','cancelled'].includes(s.status))
-    const hotSettled=settledSteps.slice(0,8)
-    const coldSteps=settledSteps.slice(8)
+    const liveSteps=scoped.nodes<Step>(run.projectId,['step'],{statuses:['pending','running','paused','parked','blocked'],context:true,order:'newest',limit:200})
+    const COLD_SAMPLE=100
+    const settledWindow=scoped.nodes<Step>(run.projectId,['step'],{statuses:['done','cancelled'],context:true,order:'newest',limit:8+COLD_SAMPLE})
+    const hotSettled=settledWindow.slice(0,8)
+    const coldSample=settledWindow.slice(8)
+    const collapsedCount=Math.max(0,scoped.nodeCount(run.projectId,'step',false,['done','cancelled'])-hotSettled.length)
     const digests=scoped.coldDigests(run.projectId,graph.id)
     const coveredIds=new Set(digests.flatMap(d=>d.memberIds))
-    const uncoveredCold=coldSteps.filter(s=>!coveredIds.has(s.id))
-    const doneByStatus=coldSteps.reduce<Record<string,number>>((acc,s)=>{acc[s.status]=(acc[s.status]??0)+1;return acc},{})
-    const coldDigest=coldSteps.length||digests.length?{
-      collapsedSteps:coldSteps.length,
+    const uncoveredCold=coldSample.filter(s=>!coveredIds.has(s.id))
+    const doneByStatus=Object.fromEntries((['done','cancelled'] as const).map(status=>[status,scoped.nodeCount(run.projectId,'step',false,[status])-hotSettled.filter(x=>x.status===status).length] as [string,number]).filter(([,n])=>n>0))
+    const coldDigest=collapsedCount||digests.length?{
+      collapsedSteps:collapsedCount,
       doneByStatus,
       ...(digests.length?{digests:digests.map(d=>({id:d.id,memberIds:d.memberIds,summary:d.summary}))}:{}),
       ...(uncoveredCold.length?{uncoveredStepIds:uncoveredCold.slice(0,100).map(s=>s.id),sampleDescriptions:uncoveredCold.slice(0,12).map(s=>`${s.id}[${s.status}]: ${clip(s.description,100)}`)}:{}),
       expandHint:'Use legion_inspect(action="node", id="<stepId>") or fgs_query(action="overview") to inspect any collapsed step or its facts on demand.',
     }:undefined
-    return{goals:page('goal',20),steps:{items:[...liveSteps,...hotSettled].map(compact),total:allSteps.length,hotCount:liveSteps.length+hotSettled.length,collapsedCount:coldSteps.length},facts:page('fact',16),findings:page('finding',24),hints:page('hint',12),...(coldDigest?{coldDigest}:{})}
+    return{goals:page('goal',20),steps:{items:[...liveSteps,...hotSettled].map(compact),total:scoped.nodeCount(run.projectId,'step'),hotCount:liveSteps.length+hotSettled.length,collapsedCount},facts:page('fact',16),findings:page('finding',24),hints:page('hint',12),...(coldDigest?{coldDigest}:{})}
   }
   // Keep static task identity/scope/goal/routing ahead of volatile per-round state (platformProgress, capacity, todos, plannerRound).
   return { projectId:run.projectId, graphId:graph.id,
