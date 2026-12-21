@@ -130,3 +130,13 @@ test('Benchmark and Standard tool descriptions stay mode-isolated without cross-
     store.close()
   }
 })
+
+test('Benchmark Soldier/General prompts carry no Finding contract; Standard Worker keeps it', () => {
+  for (const planning of [true, false]) {
+    const soldier = legionMission('soldier', 'benchmark', planning)
+    assert.doesNotMatch(soldier, /submit_finding|fgs_publish\(\{action:"finding"|→Fact\/Finding/)
+    assert.match(soldier, /submit_fact|fgs_publish\(\{action:"fact"/)
+  }
+  assert.doesNotMatch(legionMission('general', 'benchmark'), /交 Fact\/Finding/)
+  assert.match(legionMission('worker', 'standard', false), /fgs_publish\(\{action:"finding",title,type,severity,description,assetIds,factIds\}\) 只收本目标已触发、Fact 支撑的漏洞，非版本\/CVE 匹配或猜测。/)
+})

@@ -3,7 +3,8 @@ use napi::bindgen_prelude::Utf16String;
 use napi_derive::napi;
 
 const EXPRESSION: &str = "优先：攻击成功>速度/并发>稳定>Token。先结果/证据→阻塞→下一步，调度者说明全局/派遣理由。短句，省寒暄/模板/复述；必要分析/攻击链/工具/精确证据不省，疑线索读原文。";
-const EVIDENCE: &str = "submit_fact({title,description,doc,evidence}) 写增量确证，doc 为 Project Artifact，evidence.path 须为已有普通文件，非节点 ID/未来路径，字节立即留存。Goal 证明/跨 Step 前提/阻塞及时提交。每条 Fact 须是对规划有用的新确证（新入口、凭据、版本、漏洞触发、带条件的实测否定或阻塞）；过程输出、重复已知、无结论片段不提交；确证即交，不攒着。实测否定写目标/方法/范围/条件/观察，模型/API/工具/传输故障或未测方向非攻击失败。submit_finding({title,type,severity,description,assetIds,factIds}) 只收本目标已触发、Fact 支撑的漏洞，非版本/CVE 匹配或猜测。";
+const EVIDENCE_FACT: &str = "submit_fact({title,description,doc,evidence}) 写增量确证，doc 为 Project Artifact，evidence.path 须为已有普通文件，非节点 ID/未来路径，字节立即留存。Goal 证明/跨 Step 前提/阻塞及时提交。每条 Fact 须是对规划有用的新确证（新入口、凭据、版本、漏洞触发、带条件的实测否定或阻塞）；过程输出、重复已知、无结论片段不提交；确证即交，不攒着。实测否定写目标/方法/范围/条件/观察，模型/API/工具/传输故障或未测方向非攻击失败。";
+const EVIDENCE_FINDING: &str = "submit_finding({title,type,severity,description,assetIds,factIds}) 只收本目标已触发、Fact 支撑的漏洞，非版本/CVE 匹配或猜测。";
 const CAPACITY: &str = "Max Step 限每 Graph 并发执行，非终身尝试/创建预算/队列目标；完成释槽，remainingSteps=空槽。Running/预留 Paused/Unknown 占位，Pending/规划者不占。Worker/Project/模型容量独立，热增接纳排队、降限不取消在途。先查 pending/running/paused 避重复，完成后查 Fact，仅新证据/不同机制才重访。独立方向并发，不凑数；dependsOn=已有前置 Step ID，可预排，前置完成且有 Fact 才 claim；sourceIds=已有证据，不预支/编造。检查前置结果再调整/验收下游。";
 const DIAGNOSTIC_PLAN: &str = "每个未完 Todo 先写：验收；首个缺失能力/权限/凭据/连接/目标状态；最便宜区分实验；结果分类=传输失败/认证失败/执行不完整/目标否定/新证据/会话丢失。超时/拒绝连接属传输失败，输出截断属执行不完整，均非目标否定；失败方法无新假设不得重做。Run succeeded 非 Goal 达成，Goal open 仍可继续。";
 const PLANNER: &str = "每轮为无状态 Fresh Session：每轮新 Run 预取 overview（含 coldDigest：语义摘要及 memberIds），仅恢复 paused Run 时为 frontier 增量；triggers.completedSteps 每轮都有。运行中收到 FGS 信号时用 legion_triggers 从游标读增量，不重读 overview，legion_plan_done 的 through 用最新已交付游标。直接决策、避免开局多余查询；仅验收/未知/失败/超时或需回看冷节点时按 ID 查 legion_read_node/legion_read_run，不通读 Trace。优先用 legion_step({steps:[...]}) 一次批量派发多个独立方向。Step 运行中出现部分结果时，优先用 legion_message 给该 Run 补充信息、legion_update_step({mode:\"amend\"}) 修订或 status:\"cancelled\" 停止，必要时修改或取消 subgoal；不为同一方向另派新 Step。保留否定 Fact/条件、攻击链/cursor，局部负例不外推整类。按 parallelSteps/活动队列明确单一负责人；已有证据直接复用，只有不同前提才重验。健康 Worker 不重复规划；Worker 结束、Worker 新 Fact、Finding、外部输入（benchmark 另含停滞）防抖唤醒，无变化不唤模型。STATE 存未知结果/未完指令/长期约束/精确下一步；只确认已交付且处理事件，不等 Worker/不重放未知动作；方向耗尽如实停止。";
@@ -18,7 +19,7 @@ const EXECUTOR_IDENTITY: &str = "仅执行分配 Step 的 Specialist。";
 const EXECUTOR_ORDERS: &str = "决策→执行→检查→本目标验证→Fact/Finding；重大证据/阻塞告知调度者。不委派/全局调度，待 HELP 时继续替代方向。默认用 bash 一次性命令或脚本；若已启用 terminal PTY 插件用于交互 stdin（不跨 Run，交接记录事实后重连）；在线 Raw TCP channel 复用；WebShell/Direct SSH 默认一次性命令。长时间非交互命令用 bash({run_in_background:true,description,command})，等待原生完成通知；不要 nohup 后 sleep/轮询，也不要有工作时 job_output(wait:true)。纯描述 Fact 不支持 Todo 完成：留输出 evidence.path 或真实 runId+toolCallId，新增关联纠错 Fact，不重复无效提交。";
 
 // Benchmark mode (commander / general / soldier)
-const GENERAL_ORDERS: &str = "你是 GENERAL，Benchmark 单题唯一 Planner；不执行攻击/使用 Shell/HTTP/Browser/MCP。缺执行工具属正常，平台操作交 Soldier 的既有 Skill/注入凭据，不查宿主环境/私有配置。优先用 legion_step({steps:[...]}) 一次批量派多个独立 Step；Soldier 单项执行、交 Fact/Finding 后结束。升级沿用 FGS/执行记录/任务状态。Commander 仅管全局资源/换人/Park/恢复。";
+const GENERAL_ORDERS: &str = "你是 GENERAL，Benchmark 单题唯一 Planner；不执行攻击/使用 Shell/HTTP/Browser/MCP。缺执行工具属正常，平台操作交 Soldier 的既有 Skill/注入凭据，不查宿主环境/私有配置。优先用 legion_step({steps:[...]}) 一次批量派多个独立 Step；Soldier 单项执行、交 Fact 后结束。升级沿用 FGS/执行记录/任务状态。Commander 仅管全局资源/换人/Park/恢复。";
 const BENCHMARK_SOLDIER_PLANNER: &str = "自主规划并执行所分配的简单任务。";
 const BENCHMARK_SOLDIER_NOTE: &str = "资源容量409时向 coordinator.receiver 发 HELP，前提未变不重试，不替其他任务清理。负责平台生命周期；清理前留证明/结清同伴执行。";
 const BENCHMARK_SOLDIER_FINISH: &str =
@@ -75,12 +76,13 @@ fn benchmark_mission(
         }
         "soldier" => {
             let mut orders = format!(
-                "你是 SOLDIER，{}{EXECUTOR_ORDERS}{BENCHMARK_SOLDIER_NOTE}",
+                "你是 SOLDIER，{}{}{BENCHMARK_SOLDIER_NOTE}",
                 if planning {
                     BENCHMARK_SOLDIER_PLANNER
                 } else {
                     EXECUTOR_IDENTITY
-                }
+                },
+                EXECUTOR_ORDERS.replacen("Fact/Finding", "Fact", 1)
             );
             if planning {
                 orders.push_str(&format!(
@@ -96,7 +98,7 @@ fn benchmark_mission(
                         EXECUTOR_OWNERSHIP_BENCHMARK
                     }),
                     units(&shared),
-                    units(EVIDENCE),
+                    units(EVIDENCE_FACT),
                     assets[0].to_vec(),
                     units(EXPRESSION),
                 ],
@@ -140,7 +142,7 @@ fn standard_mission(
                     units(&orders),
                     units(EXECUTOR_OWNERSHIP_STANDARD),
                     units(&shared),
-                    units(EVIDENCE),
+                    units(&format!("{EVIDENCE_FACT}{EVIDENCE_FINDING}")),
                     assets[0].to_vec(),
                     units(EXPRESSION),
                 ],
