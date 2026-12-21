@@ -752,7 +752,7 @@
       <div x-show="sideTab === 'steps'" class="flex-1 overflow-y-auto p-4 space-y-3">
         <select aria-label="按目标筛选执行" x-model="fgsStepFilter" class="w-full border rounded p-2 text-xs"><option value="">所有目标的执行</option><template x-for="goal in (fgs?.goals || [])" :key="goal.id"><option :value="goal.id" x-text="`${goal.id} · ${goal.description}`"></option></template></select>
         <section>
-          <div class="mb-2 flex items-center justify-between"><h3 class="text-[10px] font-semibold uppercase tracking-widest text-amber-600">Mission</h3><div class="flex items-center gap-2"><span class="text-[10px] text-slate-400" x-text="fgs?.steps?.length || 0"></span><button type="button" x-show="project.project.status === 'active'" @click="createFgs('step')" class="rounded-md border border-amber-200 bg-white px-1.5 py-0.5 text-[10px] text-amber-700" aria-label="新增 Mission">＋</button></div></div>
+          <div class="mb-2 flex items-center justify-between"><h3 class="text-[10px] font-semibold uppercase tracking-widest text-amber-600">Mission</h3><div class="flex items-center gap-2"><span class="text-[10px] text-slate-400" x-text="fgs?.steps?.length || 0"></span></div></div>
           <div class="space-y-2"><template x-for="step in fgsVisibleSteps()" :key="step.id"><button type="button" @click="selectFgsNode('step', step.id)" class="block w-full rounded-xl border border-amber-200 bg-white p-3 text-left shadow-sm transition" :class="fgsSelection?.type === 'step' && fgsSelection.id === step.id ? 'border-amber-400 ring-1 ring-amber-300' : 'hover:bg-amber-50/40'">
             <div class="flex items-center justify-between gap-2"><span class="font-mono text-[10px] text-slate-400" x-text="step.id"></span><span class="text-[9px] uppercase text-amber-700" x-text="legionStatus(step.status)"></span></div>
             <p class="mt-1 text-xs leading-relaxed text-slate-700" x-text="step.description"></p><p class="mt-1 text-[10px] text-slate-400" x-text="legionRole(step.role)+' · '+(step.taskKey||'未标注题目')+' · '+step.executionProfile"></p>
@@ -3677,29 +3677,6 @@ function redtraceApp() {
       const source = this.fgsSelection.type === 'goal' ? this.fgs.goals : this.fgsSelection.type === 'step' ? this.fgsReferenceSteps() : this.fgsSelection.type === 'finding' ? this.fgs.findings : this.fgs.facts;
       return source?.find(item => item.id === this.fgsSelection.id) || null;
     },
-    async createFgs(type) {
-      const project = encodeURIComponent(this.project.project.id);
-      try {
-        let payload;
-        if (type === 'step') {
-          const description = prompt('Step'); if (!description?.trim()) return;
-          const sourceIds = (prompt('Source Scope / Fact / Finding IDs（逗号分隔）', this.fgs?.facts?.at(-1)?.id || 'origin') || '').split(',').map(v => v.trim()).filter(Boolean); if (!sourceIds.length) return;
-          const goalId = prompt('Goal ID（可留空）', this.fgs?.goals?.[0]?.id || 'goal')?.trim() || undefined;
-          payload = { description: description.trim(), sourceIds, goalId, creator: 'human', executionProfile: 'direct' };
-        } else {
-          const title = prompt('Finding 标题'); if (!title?.trim()) return;
-          const description = prompt('Finding 内容'); if (!description?.trim()) return;
-          const factIds = (prompt('Evidence Fact IDs（逗号分隔）', this.fgs?.facts?.at(-1)?.id || 'origin') || '').split(',').map(v => v.trim()).filter(Boolean); if (!factIds.length) return;
-          const type = prompt('漏洞类别（vulnclass）'); if (!type?.trim()) return;
-          const severity = prompt('严重程度：critical / high / medium / low'); if (!severity?.trim()) return;
-          const assetIds = (prompt('受影响资产引用（逗号分隔，未提供可留空）') || '').split(',').map(v => v.trim()).filter(Boolean);
-          payload = { title: title.trim(), description: description.trim(), type: type.trim(), severity: severity.trim(), assetIds, factIds, creator: 'human' };
-        }
-        const created = await this.api('POST', `/v2/projects/${project}/${type === 'step' ? 'steps' : 'findings'}`, payload);
-        await this.loadProject(this.project.project.id); this.updateGraph(); this.selectFgsNode(type, created.id); this.showToast(`${type} 已创建`);
-      } catch (e) { this.showToast(e.message, 'error'); }
-    },
-
     formatTokens(value) {
       const n = Number(value) || 0;
       if (n < 1000) return `${n}`;

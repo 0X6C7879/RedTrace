@@ -291,8 +291,8 @@ test('users cannot edit Goals or Steps directly: routes and front-end entry poin
     graphRoutes({add:(method:string,url:string,handler:any)=>handlers.set(method+' '+url,handler)} as any,store)
     for(const key of ['POST /v2/projects/:project/goals','PATCH /v2/projects/:project/goals/:node','PATCH /v2/projects/:project/steps/:node'])assert.equal(handlers.has(key),false,key)
     const app=page()
-    for(const name of ['setFgsStatus','submitFgsAcceptance','fgsAcceptanceEvidence','toggleSelectedStepExecutionProfile','selectedEditableStepRecord'])assert.equal(app[name],undefined,name)
-    assert.doesNotMatch(html,/fgsAcceptance|setFgsStatus|toggleSelectedStepExecutionProfile/)
+    for(const name of ['setFgsStatus','submitFgsAcceptance','fgsAcceptanceEvidence','toggleSelectedStepExecutionProfile','selectedEditableStepRecord','createFgs'])assert.equal(app[name],undefined,name)
+    assert.doesNotMatch(html,/fgsAcceptance|setFgsStatus|toggleSelectedStepExecutionProfile|createFgs/)
   }finally{store.close()}
 })
 
