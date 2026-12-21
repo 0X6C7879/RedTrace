@@ -264,3 +264,8 @@ The direct Workbench route and Commander composition share `projectWorkbench()`.
 ## Audit detail Run selection (Batch78)
 
 The local Runs reader requires its actual Project ID; its uncalled global branch is deleted. The detail route keeps the complete consumed Run metadata and ordering. Graph Events select existing `audit_events` candidates with the original Project/cursor/limit bindings and use a correlated `EXISTS` lookup by the existing `audit_runs` primary key for Graph membership. No global Run-ID set, second query path, new index or cache remains. SQL paging still precedes the unchanged conversation projection and response sort. Graph validation, no/empty-Graph behavior and existing 404/403 errors keep their owners. Writer-produced JSON remains the contract; no promise is made that indexed selection evaluates unrelated malformed Run JSON or that every event-density distribution has the same cost.
+
+
+## User FGS writes (Batch79)
+
+Users change the FGS only through Main-written Hints. Deleted: `POST /v2/projects/:project/{goals,steps,facts,findings,observations}`, `PATCH /v2/projects/:project/{goals,steps}/:node`, `POST /projects/:project/intents/:node/conclude`, `POST /projects/:project/complete`, and the matching console entries (Goal acceptance, Goal/Step cancel and retry, execution-profile toggle, Mission creation and conclusion). Kept: `POST /v2/projects/:project/hints`, `POST /projects/:project/reopen`, `POST /v2/projects/:project/findings/:node/report`. Store methods (`addStep`, `addFact`, `addFinding`, `addInput`) remain the only writers; tests and child-process fixtures seed data through them.
