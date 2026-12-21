@@ -29,7 +29,7 @@ test('fixed role schemas preserve planning ownership and specialists inherit Sol
     else {
      assert(names.includes('submit_fact'));assert(names.includes('legion_handoff'))
      assert.equal(names.includes('TodoWrite'),mode==='benchmark'&&['general','soldier'].includes(role))
-     assert(names.includes('submit_finding'))
+     assert.equal(names.includes('submit_finding'),mode==='standard')
      const resources=resourceTools(context,{operations:{}} as any).map(t=>t.name)
      assert(resources.includes('resource_register'))
     }
