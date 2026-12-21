@@ -11,7 +11,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { promisify } from 'node:util'
-import { CONTEXT_FACT_SQL, INERT_SCAN_CREATOR, factTitle, nodeContent } from './graph-content.ts'
+import { CONTEXT_FACT_SQL, PLANNER_IGNORED_EVENT_SQL, factTitle, nodeContent } from './graph-content.ts'
 import { assertSurfaceStatus, normalizeSurfaceHandle, surfacePrefix } from './surface.ts'
 import { cacheHitRate } from './token-usage.ts'
 import { activeEvidence, DEFAULT_TACTICS, HttpError, integer, now, requiredText, isScopeId } from './types.ts'
@@ -1482,12 +1482,10 @@ export class Store {
     // Planner-originated events (own messages, cancels/replacements, report hints) and Worker handoffs and inert/enrich Facts never wake it.
     const event=this.db.prepare(`SELECT e.created_at FROM events e LEFT JOIN nodes n ON n.project_id=e.project_id AND n.id=e.node_id
       WHERE e.project_id=? AND (e.graph_id=? OR e.graph_id IS NULL) AND e.id>? AND (
-        e.type IN ('finding.added','step.cancelled','execute.succeeded','execute.failed','planning.capacity_changed','planner.stalled')
-        OR e.type='fact.added' AND COALESCE(json_extract(n.data,'$.creator'),'') NOT IN (?,'enrich')
-        OR e.type='hint.added' AND COALESCE(json_extract(n.data,'$.creator'),'')!='planner'
+        e.type IN ('finding.added','fact.added','hint.added','step.cancelled','execute.succeeded','execute.failed','planning.capacity_changed','planner.stalled') AND NOT ${PLANNER_IGNORED_EVENT_SQL}
         OR e.type='legion.message' AND COALESCE(json_extract(e.data,'$.sender'),'') NOT IN (SELECT id FROM runs WHERE project_id=e.project_id AND activity='plan' AND json_extract(data,'$.graphId')=?)
         OR e.type IN ('execute.cancelled','execute.unknown') AND COALESCE(json_extract(e.data,'$.cancelReason'),'') NOT IN ('planner_cancelled','step_replaced','goal_achieved','goal_cancelled','handoff','confirmed_stopped_session')
-      ) ORDER BY e.id LIMIT 1`).get(planner.projectId,planner.graphId,planner.cursor.acknowledged,INERT_SCAN_CREATOR,planner.graphId)
+      ) ORDER BY e.id LIMIT 1`).get(planner.projectId,planner.graphId,planner.cursor.acknowledged,planner.graphId)
     if(runs.at(-1)?.status==='cancelled'&&planner.nextWorker)return planner.retryAfter??0
     if(runs.at(-1)?.status==='failed')return planner.retryAfter??0
     return event?Math.max(planner.retryAfter??0,Date.parse(String(event.created_at))+PLANNER_WAKE_DEBOUNCE_MS):Infinity

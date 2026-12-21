@@ -27,6 +27,10 @@ export function graphContent(graph: Graph, fold = true) {
 
 export const INERT_SCAN_CREATOR = 'ingest_scan_inert'
 
+/** Events (alias e, node alias n) the Planner never reacts to: passive-ingest/enrich Facts and its own report-request Hints. */
+export const PLANNER_IGNORED_EVENT_SQL = `(e.type='fact.added' AND COALESCE(json_extract(n.data,'$.creator'),'') IN ('${INERT_SCAN_CREATOR}','enrich')
+  OR e.type='hint.added' AND COALESCE(json_extract(n.data,'$.creator'),'')='planner')`
+
 // Project-local IN sets are materialized once, not scanned once per Fact. IDs are Project-unique.
 // Inert scan intel Facts (raw banners, PTRs, out-of-scope lines) stay out of full-graph context
 // reads and SubGoal slices unless referenced by an active Step, while remaining readable by ID.

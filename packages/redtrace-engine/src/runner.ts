@@ -19,7 +19,7 @@ import { CommanderTodos, taskTodoPlanner, taskTodoOwner, type Todo } from './leg
 import { hasOfflineKnowledge, knowledgeTools } from './knowledge.ts'
 import { validateToolArguments } from './tool-validation.ts'
 import { HttpError } from './types.ts'
-import { INERT_SCAN_CREATOR, nodeContent } from './graph-content.ts'
+import { INERT_SCAN_CREATOR, PLANNER_IGNORED_EVENT_SQL, nodeContent } from './graph-content.ts'
 import { formatSurfaceText } from './surface.ts'
 import { ingestScanFile } from './scan-ingest.ts'
 import { reporterTools } from './reporter.ts'
@@ -306,8 +306,11 @@ export function graphUpdate(store: Store, projectId: string, cursor: number, ste
    const stopped = !(reporting ? ['active','completed'].includes(project.status) : project.status === 'active') || !!run && (run.status !== 'running' || !!step && (step.status !== 'running' || !reporting && store.node<Goal>(projectId, step.goalId, 'goal').status !== 'open'))
   const { NativeGraphNotice } = createRequire(import.meta.url)('./native/redtrace_native.node') as { NativeGraphNotice: new (after: number, step: string | null, critical: boolean, stopped: boolean, version: number, bound: number, hasStep: boolean, criticalSeq: number) => {ingest(events: Record<string, unknown>[]): number; finish(latest?: number): string} }
   const notice = new NativeGraphNotice(cursor, stepId, criticalEnabled, stopped, step?.planVersion ?? 1, run?.boundStepVersion ?? 1, !!step, project.criticalSeq ?? 0)
-  const where = 'project_id=? AND id>?' + (stepId === null ? '' : ' AND node_id=?') + (store.graphScope ? ' AND graph_id=?' : '')
-  const statement = store.db.prepare("SELECT id,type AS eventType,COALESCE(node_id,'') AS nodeId,COALESCE(json_extract(data,'$.evidenceSeq'),0) AS evidenceSeq,COALESCE(json_extract(data,'$.hintSeq'),0) AS hintSeq FROM events WHERE " + where + ' ORDER BY id LIMIT 500')
+  const planner = stepId === null
+  const where = 'e.project_id=? AND e.id>?' + (planner ? '' : ' AND e.node_id=?') + (store.graphScope ? ' AND e.graph_id=?' : '')
+  // Planner scans skip events the wake table ignores; they still advance the cursor.
+  const type = planner ? `CASE WHEN ${PLANNER_IGNORED_EVENT_SQL} THEN 'event.ignored' ELSE e.type END` : 'e.type'
+  const statement = store.db.prepare(`SELECT e.id,${type} AS eventType,COALESCE(e.node_id,'') AS nodeId,COALESCE(json_extract(e.data,'$.evidenceSeq'),0) AS evidenceSeq,COALESCE(json_extract(e.data,'$.hintSeq'),0) AS hintSeq FROM events e${planner ? ' LEFT JOIN nodes n ON n.project_id=e.project_id AND n.id=e.node_id' : ''} WHERE ${where} ORDER BY e.id LIMIT 500`)
   for (;;) {
     const events = statement.all(projectId, cursor, ...(stepId === null ? [] : [stepId]), ...(store.graphScope ? [store.graphScope] : []))
     cursor = notice.ingest(events)

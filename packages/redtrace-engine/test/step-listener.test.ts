@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { Store } from '../src/store.ts'
+import { INERT_SCAN_CREATOR } from '../src/graph-content.ts'
 import { graphUpdate } from '../src/runner.ts'
 
 const cordisPath = '../compat/cordis.mjs'
@@ -86,5 +87,17 @@ test('merging into a pending signal does not spend the limit; a consumed signal 
   assert.equal(t.pushes(), 1); assert.equal(t.notices.pushed, 1)
   t.consume(); t.workerFails(); t.signal()
   assert.equal(t.pushes(), 2); assert.equal(t.notices.pushed, 2)
+  t.store.close()
+})
+
+test('Planner signals skip inert/enrich Facts and its own report Hints without spending the limit, but still advance the cursor', () => {
+  const t = runningPlanner(), before = t.notices.cursor
+  for (const creator of [INERT_SCAN_CREATOR, 'enrich']) t.scoped.addFact(t.p.id, 'noise ' + creator, { creator, evidence: [] })
+  t.scoped.addInput(t.p.id, 'hint', 'report request', 'planner')
+  t.signal()
+  assert.equal(t.pushes(), 0); assert.equal(t.notices.pushed, 0); assert(t.notices.cursor > before)
+  t.scoped.addFact(t.p.id, 'Worker proof', { evidence: [] })
+  t.signal()
+  assert.equal(t.pushes(), 1); assert.equal(t.notices.pushed, 1)
   t.store.close()
 })
