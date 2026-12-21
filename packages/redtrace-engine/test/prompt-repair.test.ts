@@ -47,7 +47,7 @@ test('Standard Planner examples match native and model-facing Tool Schemas', () 
     for (const [native,domain,action] of [['TodoWrite','legion_todo','write'],['legion_step','legion_plan','step']]) {
       const match = prompt.match(new RegExp(domain+'\\(\\{action:"'+action+'",([^}]+)\\}\\)'))
       assert(match, native+' example')
-      const args = Object.fromEntries(match[1].split(',').map(key=>[key,values[key as keyof typeof values]]))
+      const args = match[1]==='steps:[...]' ? {steps:[{description:values.description,sourceIds:values.sourceIds}]} : Object.fromEntries(match[1].split(',').map(key=>[key,values[key as keyof typeof values]]))
       assert(Check(tools.find(t=>t.name===native)!.parameters,args),native+' required fields')
       assert(Check(domainTools(tools).find(t=>t.name===domain)!.parameters,{action,...args}),domain+' action schema')
     }
