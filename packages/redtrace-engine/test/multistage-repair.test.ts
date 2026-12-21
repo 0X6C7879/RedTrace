@@ -77,7 +77,7 @@ test('General succeeded is a round boundary, not Goal acceptance; next Planner g
   f.scoped.addFact(f.p.id,'next stage observation',{evidence:[{description:'observed locally'}]})
   f.store.db.prepare("UPDATE events SET created_at=? WHERE type='fact.added'").run(new Date(Date.now()-1000).toISOString())
   const next=f.scoped.claim(f.p.id,'plan',worker),context=launchContext(f.scoped,next.id) as any
-  assert.equal(next.id,first.id,'Planner resumes its existing Session');assert.equal(context.goal.status,'open')
+  assert.notEqual(next.id,first.id,'completed round starts a fresh Planner Run');assert.equal(context.goal.status,'open')
   assert.equal(context.platformProgress,'4/6 (platform, not local submissions)')
   const incremental=launchContext(f.scoped,next.id,null,true) as any
   assert.equal(incremental.platformProgress,context.platformProgress)
