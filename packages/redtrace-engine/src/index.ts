@@ -28,11 +28,8 @@ import { ProjectDeletion, deletionRoutes } from './deletion.ts'
 import { consoleRoutes } from './console-api.ts'
 import type { RuntimeCatalog } from './console-api.ts'
 import { dshUpdateRoutes } from './dsh-update.ts'
-import { ProbeRegistry, ProbeRunner, defaultRegistry } from './probe.ts'
-import { probeRoutes } from './probe-api.ts'
 
-export { Store, Scheduler, Configuration, Router, LegionStore, ProjectEvidence, ProbeRegistry, ProbeRunner, defaultRegistry }
-export type { Probe, SurfaceDraft, Handle, OperationTaskSpec, ProbeRunResult } from './probe.ts'
+export { Store, Scheduler, Configuration, Router, LegionStore, ProjectEvidence }
 export type * from './types.ts'
 export type { ProbeModel, DiscoverModels } from './config-api.ts'
 export type { StepUpdate } from './store.ts'
@@ -104,7 +101,6 @@ export async function createEngine(options: { root: string; database?: string; c
   consoleRoutes(router, store, configuration, options.runtimeCatalog)
   const operations = new Operations(store, root, adapterGate)
   operationRoutes(router, operations)
-  probeRoutes(router, operations, store)
   verbRoutes(router, operations, adapterGate)
   const deletion = new ProjectDeletion(store, operations, root, configuration.workspaceRoot)
   deletion.stopRuntime=id=>scheduler.stopProject(id)

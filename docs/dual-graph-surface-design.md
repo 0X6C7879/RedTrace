@@ -261,9 +261,7 @@ EDGES:
    - 仅保留可选的轻量参数 `surfaces?: Array<{ handle: string; status?: SurfaceStatus }>`：模型在提交一条 `Fact` 时，可顺手把该 `Fact` 锚定到对应攻击面节点并更新状态（底层在同一事务内调用 `mark_surface` + 写 `surface_anchors`），减少工具调用轮次。
 2. **`ingest_scan`（`runner.ts:137`）**：
    - 扫描器解析出的主机、端口、服务、路由**直接写入 `surface_nodes`（`status='discovered'`）与 `surface_edges`（`contains`）**，仅在 FGS 中写一条汇总 `Fact`（如 `F-003: nmap scan completed on 10.0.0.0/24`）并通过 `surface_anchors` 关联，彻底消除扫描结果把 FGS 灌爆成几百条 candidate `Fact` 的问题。
-3. **`reachabilityProbe` / `AutoEnricher`**：
-   - 同样改写为只更新 `surface_nodes` + `surface_edges`（如 `host:A --reaches--> host:B`），不再往 FGS 注入结构化 `Observation` 伪造 Fact。
-4. **`plannerTools`（`runner.ts:155`）与 Worker 工具集**：
+3. **`plannerTools`（`runner.ts:155`）与 Worker 工具集**：
    - 移除 `read_frontier`；将 `read_surface` 与 `mark_surface` 同时开放给 Planner 和 Worker。
 
 ---
