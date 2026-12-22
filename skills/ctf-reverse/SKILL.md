@@ -48,7 +48,7 @@ platform-specific tools remain available for specialized analysis.
 
 - If you already understand the binary and now need heap, ROP, or kernel exploitation, switch to `ctf-pwn`.
 - If the challenge is really about recovering deleted files, PCAP data, or disk artifacts, switch to `ctf-forensics`.
-- If the target is a web app and you are only reversing a small client-side helper script, switch to `ctf-web` or `web-recon`.
+- If the target is a web app and you are only reversing a small client-side helper script, switch to `ctf-web`.
 - If the reversed binary's core logic is a cryptographic algorithm or math problem, switch to `ctf-crypto`.
 
 ## Problem-Solving Workflow

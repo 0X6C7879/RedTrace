@@ -1,6 +1,3 @@
->
-> 写不写只认 `~/.grok/rules/vuln-report-format.md`。Introspection 仅 schema、无敏感字段 → 继续挖字段/越权/注入。
-
 ## 一、原有知识库
 
 # GraphQL 安全测试手册
@@ -513,6 +510,4 @@ Look for:
 
 ## 4. NEXT ROUTING
 
-- If hidden fields affect privilege: [api authorization and bola](idor-test.md)
-- If GraphQL batching changes auth or rate behavior: [api auth and jwt abuse](oauth-jwt-test.md)
 - If endpoint discovery is incomplete: see `recon-methodology.md` and JS reverse (`js-reverse-guide.md`)

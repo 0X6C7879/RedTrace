@@ -1,52 +1,40 @@
 ---
 name: ctf-web
-description: "CTF HTTP/API/浏览器/模板/身份/Web3 漏洞主路径；非原生内存利用、独立程序逆向、取证或纯密码题。"
-license: MIT
-metadata:
-  user-invocable: "false"
+description: "Web 利用（CTF 与授权渗透）：HTTP/API/GraphQL、注入、SSRF/SSTI/反序列化、XSS/CSP、认证越权、上传、竞态、走私、Web3；含端点与 JS 测绘。"
 ---
 
-# CTF Web Exploitation
+# Web 利用
 
-Use this skill as a routing and execution guide for CTF web challenges. Keep the first pass short: map the app, confirm the trust boundary, and read only the needed supporting files below. Use preinstalled local tools (`curl`, `python3`, `sqlmap`, `ffuf`, `hashcat`, `jq`, `playwright-skill`) and `$REDTRACE_PAYLOADS_DIR` when available; do not install packages or clone repositories during evaluation.
+这些漏洞类型和 curl / ffuf / sqlmap 你都会用。这里只写本环境的约定、容易漏的点和资料索引。
 
-## CTF-Specific Resources (in this directory)
+## 环境
 
-- [server-side-2.md](server-side-2.md) - XXE (OOB/DOCX), XML injection via XFF, PHP variable variables/uniqid, command injection, GraphQL
-- [server-side-advanced-3.md](server-side-advanced-3.md) - WAV polyglot upload, multi-slash bypass, Xalan XSLT, SoapClient CRLF, `gopher:///` tricks
-- [server-side-advanced-4.md](server-side-advanced-4.md) - WeasyPrint SSRF (CVE-2024-28184), MongoDB blind regex, Pongo2 SSTI, RSC Flight RCE, CairoSVG XXE
-- [auth-and-access-2.md](auth-and-access-2.md) - Bucket collision auth bypass, Unicode homograph username collision, SRP auth bypass, ArangoDB AQL
-- [web3.md](web3.md) - Solidity and Web3 challenge notes
-- [python-requests.md](python-requests.md) - Python `requests`/`httpx` async fuzzer, session scaffold, cookie/JWT spray
-- [pat-reference.md](pat-reference.md) - Offline PayloadsAllTheThings directory index (use `$REDTRACE_PAYLOADS_DIR` via `bash` `rg`/`ls`)
-- `scripts/async_fuzz.py` - Lightweight async HTTP fuzzing script
+- 工具已预装，不装包、不 clone。真实浏览器用 `playwright-skill`。
+- 字典在 `$REDTRACE_WORDLISTS_DIR`（SecLists），payload 在 `$REDTRACE_PAYLOADS_DIR`（PayloadsAllTheThings），用 `rg` / `ls` 直接查。
+- ffuf 固定带 `-ac`，默认 `-t 10`；带登录态时用 `-request req.txt -request-proto https`。
 
-## Shared Web Exploit References (in `../targeted-pentest/references/`)
+## 容易漏的点
 
-General web references are deduplicated under `targeted-pentest` — read only what matches observed signals:
-- SQLi: `../targeted-pentest/references/sql-injection.md`
-- Server-side / SSTI / SSRF / LFI / Exec / Deser: `../targeted-pentest/references/server-side.md`, `server-side-exec.md`, `server-side-exec-2.md`, `server-side-deser.md`, `server-side-advanced.md`, `server-side-advanced-2.md`
-- Client-side / XSS / CSP / Bot: `../targeted-pentest/references/client-side.md`, `client-side-advanced.md`
-- Auth / JWT / OAuth / Node / CVEs / Field notes: `../targeted-pentest/references/auth-and-access.md`, `auth-jwt.md`, `auth-infra.md`, `node-and-prototype.md`, `cves.md`, `field-notes.md`
+- 先留一份正常请求/响应作对照，再 fuzz。
+- 前端隐藏不等于后端鉴权：从 JS bundle / source map 拿到路由后，直接打后端接口验证。
+- 越权用 A/B 两个账号互换 token 对照；别漏 Header、Cookie、GraphQL 里的 ID、嵌套子资源和替代 HTTP 动词。
+- 验证码先试：删参数、置空、复用旧码、响应回显、跳过该步骤、并发。
+- flag 常见位置：`/flag*`、`/app/flag*`、`/proc/self/environ`、名为 flag/secret 的表、自定义响应头、隐藏路由、admin 导出。
 
-## When to Pivot
+## 资料
 
-- Native binary, custom VM, or firmware -> load `leanrea` when visible or switch to `ctf-reverse`.
-- Memory corruption / seccomp escape after getting code exec -> `ctf-pwn`.
-- Custom crypto / JWT math / MAC oracle -> `ctf-crypto`.
-- Log / PCAP / disk artifact recovery -> `ctf-forensics`.
+都在 `references/` 下。只读与已观察到的信号对应的那一份，不要开局全读。
 
-## First-Pass Workflow
+- SQL / NoSQL：`sql-injection.md`
+- SSRF / LFI / XXE / SSTI / 命令注入：`server-side.md`，进阶 `server-side-advanced.md`、`server-side-advanced-2.md`、`server-side-advanced-3.md`
+- 代码执行与上传链：`server-side-exec.md`、`server-side-exec-2.md`；反序列化：`server-side-deser.md`
+- XSS / CSP / 浏览器：`client-side.md`、`client-side-advanced.md`
+- 认证 / JWT / OAuth / 越权：`auth-and-access.md`、`auth-and-access-2.md`、`auth-jwt.md`、`auth-infra.md`
+- API 网关 / GraphQL：`api-gateway.md`、`graphql-deep.md`
+- Node / 原型链：`node-and-prototype.md`；业务逻辑：`logic-flaws.md`
+- 竞态：`race-conditions.md`；请求走私：`request-smuggling.md`
+- 已知 CVE：`cves.md`（有 `knowledge_query` 时用它核对版本）；Web3：`web3.md`；长表速查：`field-notes.md`
 
-1. Identify the real boundary: browser only, backend only, mixed app, or auth flow.
-2. Capture one normal request/response pair for every major feature before fuzzing.
-3. Enumerate hidden functionality from JS bundles, response headers, routes, `/robots.txt`, `/.well-known/`, `/.git/`, `/.env`, and alternate HTTP methods/content-types.
-4. Classify the bug family and build the smallest proof first: leak, bypass, or primitive.
-5. Retain proof in workspace evidence files and publish via `fgs_publish({action:"fact",...})` / `fgs_publish({action:"finding",...})`.
+## 转向
 
-## Common Flag Locations
-
-- Files: `/flag.txt`, `/flag`, `/app/flag.txt`, `/home/*/flag*`
-- Environment: `/proc/self/environ`, process command line, debug config dumps
-- Database: tables named `flag`, `flags`, `secret`, or seeded challenge content
-- HTTP / Browser: custom headers, hidden routes, admin exports, hidden DOM nodes, `data-*`, source maps
+原生二进制或固件转 `leanrea` / `ctf-reverse`；内存破坏转 `ctf-pwn`；密码学转 `ctf-crypto`；流量与取证转 `ctf-forensics`；拿到执行后的提权与内网转 `privesc` / `shell-and-pivot`。
