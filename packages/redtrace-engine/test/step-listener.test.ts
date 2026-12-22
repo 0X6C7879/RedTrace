@@ -90,9 +90,9 @@ test('merging into a pending signal does not spend the limit; a consumed signal 
   t.store.close()
 })
 
-test('Planner signals skip inert/enrich Facts and its own report Hints without spending the limit, but still advance the cursor', () => {
+test('Planner signals skip inert Facts and its own report Hints without spending the limit, but still advance the cursor', () => {
   const t = runningPlanner(), before = t.notices.cursor
-  for (const creator of [INERT_SCAN_CREATOR, 'enrich']) t.scoped.addFact(t.p.id, 'noise ' + creator, { creator, evidence: [] })
+  for (const creator of [INERT_SCAN_CREATOR]) t.scoped.addFact(t.p.id, 'noise ' + creator, { creator, evidence: [] })
   t.scoped.addInput(t.p.id, 'hint', 'report request', 'planner')
   t.signal()
   assert.equal(t.pushes(), 0); assert.equal(t.notices.pushed, 0); assert(t.notices.cursor > before)

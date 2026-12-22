@@ -189,7 +189,7 @@ test('quiet Planner keeps its reusable route despite unrelated load when that ro
  }finally{await scheduler.close()}
 })
 
-test('Planner wake ignores its own actions and inert/enrich Facts, while Worker Facts wake it',async t=>{
+test('Planner wake ignores its own actions and inert Facts, while Worker Facts wake it',async t=>{
   const root=mkdtempSync(path.join(os.tmpdir(),'planner-wake-')),store=new Store(root+'/engine.db')
   t.after(()=>{store.close();rmSync(root,{recursive:true,force:true})})
   const p=store.createProject({mode:'standard',title:'Wake',origin:'authorized fixture',goal:'verify'}).project
@@ -211,7 +211,7 @@ test('Planner wake ignores its own actions and inert/enrich Facts, while Worker 
   await call('legion_update_step',{id:b.id,expectedVersion:version(b.id),description:'b2',mode:'replace'})
   store.completePlanning(first.id,initial.plannerRound.triggers.cursor,'handoff');store.finishRun(first.id,'succeeded')
   assert.equal(wake(),Infinity,'goal/message/cancel/replace done by the Planner itself must not wake it')
-  for(const creator of [INERT_SCAN_CREATOR,'enrich']){scoped.addFact(p.id,'noise from '+creator,{creator,evidence:[]});assert.equal(wake(),Infinity,creator+' Facts must not wake the Planner')}
+  for(const creator of [INERT_SCAN_CREATOR]){scoped.addFact(p.id,'noise from '+creator,{creator,evidence:[]});assert.equal(wake(),Infinity,creator+' Facts must not wake the Planner')}
   scoped.addFact(p.id,'worker proof',{evidence:[]})
   assert(Number.isFinite(wake()),'a Worker Fact wakes the Planner')
 })

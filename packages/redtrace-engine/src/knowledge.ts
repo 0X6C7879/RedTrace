@@ -192,52 +192,6 @@ function resolveKnowledgeLayout(config: EngineConfig, fallbackId = 'engine') {
   return { repository, generation, dataRoot, resources, nucleiRoot, sources, wordlists, index }
 }
 
-export interface OfflineTemplateMatch {
-  id: string
-  name: string
-  templateId?: string
-  cves: string[]
-  protocol?: string
-  severity?: string
-  path: string
-}
-
-/** Offline-only template metadata match for engine-side auto-enrich; never executes nuclei templates. */
-export async function matchOfflineTemplates(config: EngineConfig, query: { query: string; component?: string; version?: string; protocol?: string; limit?: number }): Promise<OfflineTemplateMatch[]> {
-  const layout = resolveKnowledgeLayout(config)
-  if (!layout.sources.length) return []
-  const terms = tokenize([query.component, query.version, query.query].filter(Boolean).join(' '))
-  if (!terms.length) return []
-  const db = await readyIndex(layout.repository, layout.index, layout.sources, layout.wordlists, layout.nucleiRoot)
-  const expression = terms.map(term => `"${term.replaceAll('"', '""')}"`).join(' OR ')
-  const limit = Math.min(20, Math.max(1, query.limit ?? 10))
-  const rows = db.prepare('SELECT id,path,body FROM docs WHERE docs MATCH ? ORDER BY bm25(docs),path LIMIT ?').all(expression, limit * 3) as { id: string; path: string; body: string }[]
-  const matches: OfflineTemplateMatch[] = []
-  const seen = new Set<string>()
-  for (const row of rows) {
-    if (matches.length >= limit) break
-    const metadata = cachedMetadataFor(sourceFile(layout.repository, row.path, layout.nucleiRoot), row.body, layout.nucleiRoot, row.id)
-    if (metadata.kind !== 'nuclei-template' || metadata.parseError) continue
-    // Same conservative field mismatch guard as knowledge_match: reject known mismatches.
-    if (query.component && metadata.component && normalized(metadata.component) !== normalized(query.component)) continue
-    if (query.version && metadata.version && normalized(metadata.version) !== normalized(query.version)) continue
-    if (query.protocol && metadata.protocols.length && !metadata.protocols.some(p => normalized(p) === normalized(query.protocol!))) continue
-    const primaryId = metadata.cves[0] ?? metadata.templateId
-    if (!primaryId || seen.has(primaryId)) continue
-    seen.add(primaryId)
-    matches.push({
-      id: primaryId,
-      name: metadata.name ?? primaryId,
-      templateId: metadata.templateId,
-      cves: metadata.cves,
-      protocol: metadata.protocols[0],
-      severity: metadata.severity,
-      path: row.path,
-    })
-  }
-  return matches
-}
-
 /** Whether any offline vulnerability database or external template/PoC/payload corpus is present. */
 export function hasOfflineKnowledge(config: EngineConfig, fallbackId = 'engine'): boolean {
   const layout = resolveKnowledgeLayout(config, fallbackId)

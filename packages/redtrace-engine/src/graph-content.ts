@@ -27,8 +27,8 @@ export function graphContent(graph: Graph, fold = true) {
 
 export const INERT_SCAN_CREATOR = 'ingest_scan_inert'
 
-/** Events (alias e, node alias n) the Planner never reacts to: passive-ingest/enrich Facts and its own report-request Hints. */
-export const PLANNER_IGNORED_EVENT_SQL = `(e.type='fact.added' AND COALESCE(json_extract(n.data,'$.creator'),'') IN ('${INERT_SCAN_CREATOR}','enrich')
+/** Events (alias e, node alias n) the Planner never reacts to: passive-ingest Facts and its own report-request Hints. */
+export const PLANNER_IGNORED_EVENT_SQL = `(e.type='fact.added' AND COALESCE(json_extract(n.data,'$.creator'),'')='${INERT_SCAN_CREATOR}'
   OR e.type='hint.added' AND COALESCE(json_extract(n.data,'$.creator'),'')='planner')`
 
 // Project-local IN sets are materialized once, not scanned once per Fact. IDs are Project-unique.
