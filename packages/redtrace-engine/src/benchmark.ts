@@ -14,16 +14,7 @@ export function benchmarkAdapter(store:Store,projectId:string) {
   const origin=store.scopeFact(projectId)
   const description='description'in origin?origin.description:''
   const tsec=/(?:ts(?:ec|ce)bench|tsec[\s-]*benchmark)/i.test(description)
-  return {kind:tsec?'tsecbench':/(?:tpctf|ctfy)/i.test(description)?'tpctf':'manual',instanceApi:tsec,submissionApi:tsec}
-}
-async function tpctfQuery(config:EngineConfig,args:string[],signal?:AbortSignal) {
-  const script=path.join(path.dirname(config.workspaceRoot),'skills','tpctf-api','scripts','tpctf.py'),env=toolEnvironment(config.commonEnv)
-  let stdout:string
-  try { stdout=(await execFileAsync('python3',[script,...args],{cwd:path.dirname(script),env,signal,timeout:45_000,maxBuffer:2*1024*1024})).stdout }
-  catch(error) { const output=(error as {stdout?:string}).stdout;if(!output)throw error;stdout=output }
-  const response=JSON.parse(stdout)
-  if(response?.ok===false)throw new HttpError(502,String(response.detail??response.code??'TPCTF API failure'),response)
-  return response
+  return {kind:tsec?'tsecbench':'manual',instanceApi:tsec,submissionApi:tsec}
 }
 export function recordBenchmarkSubmission(store:Store,projectId:string,taskKey:string,response:any) {
   const row=store.db.prepare('SELECT data FROM legion_tasks WHERE project_id=? AND task_key=?').get(projectId,taskKey)
@@ -54,44 +45,8 @@ export async function tsecbenchQuery(config: EngineConfig, args: string[], signa
 
 
 /** Platform discovery only supplies task parameters; FGS ownership remains generic. */
-export async function discoverBenchmarkTasks(store:Store,config:EngineConfig,projectId:string,signal?:AbortSignal,competitionId?:string){
+export async function discoverBenchmarkTasks(store:Store,config:EngineConfig,projectId:string,signal?:AbortSignal){
   const adapter=benchmarkAdapter(store,projectId)
-  if(adapter.kind==='tpctf') {
-    const bound=store.project(projectId).ctfyCompetitionId
-    if(!bound) {
-      const response=await tpctfQuery(config,['competitions'],signal)
-      if(!Array.isArray(response?.items))throw new HttpError(502,'CTFy competition list is missing items')
-      const normalize=(value:string)=>value.normalize('NFKC').toLowerCase().replace(/\s+/g,'')
-      const scope=normalize(store.scopeFact(projectId).description+' '+(store.project(projectId).objective??''))
-      const matches=response.items.filter((c:any)=>[c.title,...Object.values(c.title_i18n??{})].some(title=>typeof title==='string'&&title.trim()&&scope.includes(normalize(title))))
-      if(matches.length===1) {
-        if(competitionId&&competitionId!==matches[0].id)throw new HttpError(422,'competition_id conflicts with the competition named in Project Scope')
-        competitionId=matches[0].id
-      }
-      competitionId ??= config.commonEnv?.CTFY_COMPETITION_ID
-      if(!competitionId)return {selectionRequired:true,competitions:response.items.map(({id,title,title_i18n,kind,phase,play_open,is_registered,can_participate,my_review_status,max_instances_per_team_effective}:any)=>({id,title,title_i18n,kind,phase,play_open,is_registered,can_participate,my_review_status,max_instances_per_team_effective})),notice:'按用户任务的中英文名称选择 competition_id，再调用 legion_platform_list；不按 suite/event 类型替代用户指定目标。'}
-    }
-    competitionId ??= bound!
-    const response=await tpctfQuery(config,['challenges','--competition',competitionId],signal)
-    if(!Array.isArray(response?.items))throw new HttpError(502,'CTFy challenge list is missing items')
-    store.transaction(()=>{
-      store.setCtfyCompetition(projectId,competitionId!)
-      for(const challenge of response.items??[]) {
-        const taskKey=challenge.id
-        if(typeof taskKey!=='string'||!taskKey)throw new HttpError(502,'Challenge is missing id')
-        const row=store.db.prepare('SELECT data FROM legion_tasks WHERE project_id=? AND task_key=?').get(projectId,taskKey)
-        const previous=row?JSON.parse(String(row.data)):{}
-        const data={...previous,competitionId,platformCompleted:challenge.my_team_fully_solved===true,platformObservedAt:new Date().toISOString(),eligible:!challenge.my_team_authored&&challenge.scoring==='scored'&&!challenge.closed,
-          platformMetadata:{...benchmarkMetadata({...challenge,is_completed:challenge.is_completed??challenge.my_team_fully_solved}),title:challenge.title??challenge.name??taskKey}}
-        store.db.prepare('INSERT INTO legion_tasks VALUES (?,?,?) ON CONFLICT(project_id,task_key) DO UPDATE SET data=excluded.data').run(projectId,taskKey,JSON.stringify(data))
-        if(previous.platformCompleted!==true&&data.platformCompleted&&store.project(projectId).mode==='benchmark')store.event(projectId,'task.completed',null,{projectId,graphId:store.projectGraphs(projectId).find(g=>g.taskKey===taskKey)?.id??null,taskKey,accepted:true,observedAt:data.platformObservedAt})
-        if(store.project(projectId).mode!=='benchmark'||challenge.my_team_fully_solved||challenge.closed||challenge.my_team_authored||challenge.scoring!=='scored'||store.projectGraphs(projectId).some(g=>g.taskKey===taskKey))continue
-        const {id,title,name,description,category,attachments,questions,requires,launch_ttl_s}=challenge
-        store.createGraph(projectId,{taskKey,title:title??name??taskKey,competitionId,origin:store.scopeFact(projectId).description+'\nPlatform task: '+JSON.stringify({competition_id:competitionId,id,title,name,description,category,attachments,questions,requires,launch_ttl_s}),goal:(store.project(projectId).objective??'Complete the authorized task')+' · '+taskKey})
-      }
-    })
-    return response
-  }
   if(adapter.kind==='manual')return {adapter,challenges:store.projectGraphs(projectId).filter(g=>g.type==='benchmark_task').map(g=>({unique_code:g.taskKey,title:g.title}))}
   const response=await tsecbenchQuery(config,['list'],signal)
   if(!Array.isArray(response?.challenges))throw new HttpError(502,'TSecBench task list is missing challenges')

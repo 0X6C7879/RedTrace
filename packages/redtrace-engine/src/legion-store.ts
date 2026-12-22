@@ -155,23 +155,21 @@ export class LegionStore {
     return this.recommendationTasks(projectId,true).length?interval.active*1000:interval.idle*1000
   }
   private recommendationTasks(projectId:string,activeOnly:boolean) {
-    const project=this.store.project(projectId)
     return this.store.db.prepare(`WITH graphs AS (
-      SELECT json_extract(data,'$.taskKey') AS task_key,json_extract(data,'$.goalId') AS goal_id,json_extract(data,'$.planner.status') AS planner_status FROM project_graphs WHERE project_id=? AND (? IS NULL OR COALESCE(json_extract(data,'$.competitionId'),'') IN ('',?))
+      SELECT json_extract(data,'$.taskKey') AS task_key,json_extract(data,'$.goalId') AS goal_id,json_extract(data,'$.planner.status') AS planner_status FROM project_graphs WHERE project_id=?
     ), steps AS (
       SELECT COALESCE(task_key,goal_id) AS task_key,MAX(status='parked' AND task_key IS NOT NULL) AS parked FROM nodes WHERE project_id=? AND kind='step' AND ${ACTIVE_NODE_SQL}${this.store.graphScope?' AND graph_id=?':''} GROUP BY COALESCE(task_key,goal_id)
     ), tasks AS (
       SELECT task_key FROM graphs WHERE task_key IS NOT NULL AND task_key<>'' UNION SELECT task_key FROM steps
     ) SELECT t.task_key,l.data,${TACTIC_RECOMMENDATION_SQL} AS recommendation FROM tasks t LEFT JOIN graphs g ON g.task_key=t.task_key LEFT JOIN steps s ON s.task_key=t.task_key LEFT JOIN nodes goal ON goal.project_id=? AND goal.id=g.goal_id LEFT JOIN legion_tasks l ON l.project_id=? AND l.task_key=t.task_key
-    ${activeOnly?"WHERE COALESCE(("+TACTIC_RECOMMENDATION_SQL+"),'') NOT IN ('achieved','parked') LIMIT 1":''}`).all(projectId,project.ctfyCompetitionId||null,project.ctfyCompetitionId||null,projectId,...(this.store.graphScope?[this.store.graphScope]:[]),projectId,projectId)
+    ${activeOnly?"WHERE COALESCE(("+TACTIC_RECOMMENDATION_SQL+"),'') NOT IN ('achieved','parked') LIMIT 1":''}`).all(projectId,projectId,...(this.store.graphScope?[this.store.graphScope]:[]),projectId,projectId)
   }
   /** All task outcomes, not a Commander Goal mutation, decide the campaign result. */
   completeBenchmark(projectId:string) {
     if(this.store.project(projectId).mode!=='benchmark'||this.store.project(projectId).status!=='active')return false
     const graphs=this.store.projectGraphs(projectId).filter(g=>g.type==='benchmark_task')
-    const competitionId=this.store.project(projectId).ctfyCompetitionId
-    const records=new Map<string,any>(this.store.db.prepare('SELECT task_key,data FROM legion_tasks WHERE project_id=?').all(projectId).map(r=>[String(r.task_key),JSON.parse(String(r.data))] as [string,any]).filter(([,data])=>!competitionId||!data.competitionId||data.competitionId===competitionId))
-    const keys=new Set([...graphs.map(g=>g.taskKey!),...[...records].filter(([,v])=>v.eligible!==false).map(([key])=>key)])
+    const records=new Map<string,any>(this.store.db.prepare('SELECT task_key,data FROM legion_tasks WHERE project_id=?').all(projectId).map(r=>[String(r.task_key),JSON.parse(String(r.data))] as [string,any]))
+    const keys=new Set([...graphs.map(g=>g.taskKey!),...records.keys()])
     if(!keys.size||[...keys].some(key=>{
       const record=records.get(key),graph=graphs.find(g=>g.taskKey===key)
       return record?.platformCompleted!==true&&(!graph||record?.platformCompleted===false||this.store.node<Goal>(projectId,graph.goalId,'goal').status!=='achieved')
@@ -210,7 +208,7 @@ export class LegionStore {
           case 'instance_changed': return JSON.stringify(data.platformInstance??null)!==park.baseline.instance
           case 'new_fact': return graph.factSeq>park.baseline.factSeq
           case 'other_tasks_terminal': return graphs.filter(g=>g.id!==graph.id&&g.type==='benchmark_task').every(g=>goals.get(g.goalId)!=='open'||platform[g.taskKey!]?.is_completed===true)
-            && [...records].every(([other,record])=>other===key||record.eligible===false||!platform[other]||record.platformCompleted===true||platform[other].is_completed===true||graphs.some(g=>g.taskKey===other&&goals.get(g.goalId)!=='open'))
+            && [...records].every(([other,record])=>other===key||!platform[other]||record.platformCompleted===true||platform[other].is_completed===true||graphs.some(g=>g.taskKey===other&&goals.get(g.goalId)!=='open'))
           case 'manual': return false
         }
       }):undefined
@@ -263,7 +261,7 @@ export class LegionStore {
     const goals = new Map(this.store.nodes<Goal>(id, ['goal']).map(g => [g.id, g.status]))
     const parked = new Set(steps.filter(s => s.status === 'parked').map(s => s.taskKey))
     const records = new Map(this.store.db.prepare('SELECT task_key,data FROM legion_tasks WHERE project_id=?').all(id).map(r => [String(r.task_key), JSON.parse(String(r.data))]))
-    const unassignedTaskKeys = graphs.filter(g => !active.has(g.taskKey!) && records.get(g.taskKey!)?.eligible !== false && records.get(g.taskKey!)?.platformCompleted !== true
+    const unassignedTaskKeys = graphs.filter(g => !active.has(g.taskKey!) && records.get(g.taskKey!)?.platformCompleted !== true
       && goals.get(g.goalId) === 'open' && g.planner?.status!=='parked' && !parked.has(g.taskKey!)).map(g => g.taskKey!)
     const targetTasks = maxTasks === null ? null : Math.min(maxTasks, active.size + unassignedTaskKeys.length)
     return { maxTasks, activeTasks: active.size, targetTasks, taskSlots: targetTasks === null ? null : Math.max(0, targetTasks - active.size), activeTaskKeys: [...active], unassignedTaskKeys }

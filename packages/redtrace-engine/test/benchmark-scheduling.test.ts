@@ -83,24 +83,6 @@ test('platform refresh exposes real instance holders, including completed tasks,
  finally{store.close();rmSync(root,{recursive:true,force:true})}
 })
 
-test('TPCTF adapter discovers scored tasks through its existing CLI without taking instance ownership', async () => {
-  const work=mkdtempSync(path.join(os.tmpdir(),'redtrace-tpctf-adapter-'))
-  const script=path.join(work,'skills/tpctf-api/scripts/tpctf.py')
-  mkdirSync(path.dirname(script),{recursive:true})
-  writeFileSync(script,'import json\nprint(json.dumps({"items":[{"id":"challenge-1","title":"Fixture","scoring":"scored","my_team_fully_solved":False}]}))\n')
-  const store=new Store(':memory:'),p=store.createProject({mode:'benchmark',title:'fixture',origin:'TPCTF authorized fixture',goal:'verify'}).project
-  new LegionStore(store)
-  try {
-    const config={workspaceRoot:work+'/workspaces',commonEnv:{CTFY_COMPETITION_ID:'fixture-event'}} as any
-    assert.equal(benchmarkAdapter(store,p.id).kind,'tpctf')
-    const result=await discoverBenchmarkTasks(store,config,p.id)
-    assert.equal(result.items[0].id,'challenge-1')
-    assert.equal(store.projectGraphs(p.id).find(g=>g.taskKey==='challenge-1')?.title,'Fixture')
-    assert.deepEqual(new LegionStore(store,p.id).board().projects[0].platform['challenge-1'],{title:'Fixture',flag_count:null,correct_flag_count:null,difficulty:null,total_score:null,is_completed:false,submitted:false,accepted:false})
-    assert.equal((await benchmarkInstance(store,config,p.id,'challenge-1','start') as any).supported,false)
-  } finally {store.close();rmSync(work,{recursive:true,force:true})}
-})
-
 test('TodoList survives database reopen and static UI follows source code, not data root', async () => {
   const work=mkdtempSync(path.join(os.tmpdir(),'redtrace-benchmark-fix-'))
   try {

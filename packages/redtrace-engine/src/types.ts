@@ -14,7 +14,6 @@ export interface Project {
   hintSeq?: number; acknowledgedHintSeq?: number
   criticalSeq?: number; acknowledgedCriticalSeq?: number
   benchmarkHosts?: Record<string,string[]>
-  ctfyCompetitionId?: string
   initialPlanningPending: boolean; planningRetryPending: boolean
   failureCount?: number; failureSignature?: string | null; circuitOpen?: boolean; contextRevision?: number
   /** Accumulated time spent 'active'; the open segment is added at read time. */
@@ -22,7 +21,6 @@ export interface Project {
 }
 export interface ProjectGraph {
   id: string; projectId: string; type: 'main' | 'benchmark_task'; taskKey: string | null; title: string
-  competitionId?: string
   status: 'active' | 'completed'; originId: string; goalId: string; createdAt: string; updatedAt: string
   revision: number; factSeq: number; evidenceSeq: number; hintSeq: number; endedSeq: number
   planner?: GraphPlanner

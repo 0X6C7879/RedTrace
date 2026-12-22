@@ -78,37 +78,8 @@ test('TSecBench list persists only display metadata and leaves scheduling unchan
   await refresh()
   assert.equal(completions().length, 3, 'a new false-to-true platform transition is observed')
   assert.doesNotMatch(JSON.stringify(completions()), /Fixture statement|RAW_LIST_FIELD|container_addr|hosts/)
-})
-
-test('TPCTF completed observations retain task identity and do not repeat unchanged platform state', async t => {
-  const root = mkdtempSync(path.join(tmpdir(), 'redtrace-tpctf-observation-'))
-  const script = path.join(root, 'skills/tpctf-api/scripts/tpctf.py')
-  mkdirSync(path.dirname(script), { recursive: true })
-  writeFileSync(script, 'import pathlib\nprint(pathlib.Path(__file__).with_suffix(".json").read_text())\n')
-  const store = new Store(':memory:')
-  t.after(() => { store.close(); rmSync(root, { recursive: true, force: true }) })
-  const p = store.createProject({ mode: 'benchmark', title: 'Fixture', origin: 'TPCTF fixture', goal: 'Verify' }).project
-  new LegionStore(store, p.id)
-  const challenge = { id: 'task', title: 'Task', scoring: 'scored', my_team_fully_solved: false }
-  const config = new Configuration(root).resolve({ workers: [], common_env: { CTFY_COMPETITION_ID: 'fixture' } })
-  const refresh = async () => {
-    writeFileSync(script.replace(/\.py$/, '.json'), JSON.stringify({ items: [challenge] }))
-    await discoverBenchmarkTasks(store, config, p.id)
-  }
-  await refresh()
-  const graph = store.projectGraphs(p.id)[0]
-  assert.equal(store.events(p.id).filter(event => event.type === 'task.completed').length, 0)
-  challenge.my_team_fully_solved = true
-  await refresh()
-  await refresh()
-  const completions = store.events(p.id).filter(event => event.type === 'task.completed')
-  assert.equal(completions.length, 1)
-  const observedAt = JSON.parse(String(store.db.prepare('SELECT data FROM legion_tasks WHERE project_id=? AND task_key=?').get(p.id, 'task')!.data)).platformObservedAt
-  assert.deepEqual(completions[0].payload, { projectId: p.id, graphId: graph.id, taskKey: 'task', accepted: true, observedAt: (completions[0].payload as any).observedAt })
-  assert.equal(completions[0].graphId, graph.id)
-  assert(Date.parse(observedAt) >= Date.parse(String((completions[0].payload as any).observedAt)))
-  const standard = store.createProject({ mode: 'standard', title: 'Standard', origin: 'TPCTF fixture', goal: 'Verify' }).project
-  await discoverBenchmarkTasks(store, config, standard.id)
+  const standard = store.createProject({ mode: 'standard', title: 'Standard', origin: 'TSecBench fixture', goal: 'Verify' }).project
+  await discoverBenchmarkTasks(store, { workspaceRoot: path.join(root, 'workspaces') } as EngineConfig, standard.id)
   recordBenchmarkSubmission(store, standard.id, 'submission', { correct: true, total_flag_count: 1, correct_flag_count: 1 })
   assert.equal(store.events(standard.id).filter(event => event.type === 'task.completed').length, 0, 'platform metadata in Standard mode does not manufacture Benchmark task events')
 })
