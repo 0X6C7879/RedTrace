@@ -18,8 +18,8 @@
 
 读取当前 Step 契约、引用的 Fact 与已有证据文件，只按已验证通道和凭据继续；按当前链路只加载必要 reference。
 监听、权限或认证失败时核对反馈与前置条件，尝试授权范围内的有效替代路径；不等待操作者选择模块，也不伪造成功。
-将关键命令、输出和可复用进展保存到工作目录证据文件；关键突破及时 `fgs_publish (action=fact)`。当前目标仍有可执行路径时自动继续，全局资源调度交协调者，同题/同图协作交任务 Planner。
-收尾遵循当前 Mission 和可见工具。可交付成果通过 `fgs_publish (action=finding)` 引用 Fact。
+将关键命令、输出和可复用进展保存到工作目录证据文件。当前目标仍有可执行路径时自动继续，全局资源调度交协调者，同题/同图协作交任务 Planner。
+收尾遵循当前 Mission 和可见工具。
 
 ---
 ## 0. 成功条件与攻击强度
@@ -46,7 +46,7 @@ uid=0 root shell（交互或稳定回连）
 
 本模块自己拥有本机提权链直到 root。以下均属本模块正常排除项，直接换下一条路径：
 - sudoers 不允许、SUID 不可利用、seccomp/AppArmor/SELinux 拒绝某条 syscall、kernel 已补丁、docker 组不存在且 sock 不可写。
-- 若 exploit/payload 已被 EDR/auditd/Falco 明确拦截，记录 `observation.outcome="blocked"` 并尝试无落地/替代提权原语。
+- 若 exploit/payload 已被 EDR/auditd/Falco 明确拦截，尝试无落地/替代提权原语。
 
 ---
 

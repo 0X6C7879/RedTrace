@@ -10,7 +10,7 @@ description: "Linux/Windows 本机提权：Linux（sudo/SUID/caps/systemd/cron/�
 ## 开局与收尾
 - 读取当前 Step 契约、引用 Fact 与已验证通道；按目标 OS 与信号只加载**一份**对应 reference，禁止通读无关分支。
 - 有精确内核/OS/sudo/KB 版本且已挂载 `knowledge_query` 时，可核对已知本地 LPE CVE（匹配≠验证）。
-- 将关键命令、提权前后 `id` / `whoami /priv` 输出保存至工作目录证据文件，调用 `fgs_publish({action:"fact",title,description,evidence:[{description,path}]})` 提交；确认可交付成果再用 `fgs_publish({action:"finding",title,type,severity,description,assetIds,factIds})` 引用。
+- 将关键命令、提权前后 `id` / `whoami /priv` 输出保存至工作目录证据文件。
 
 ## Linux 提权导航（`references/linux/`）
 先做低噪枚举：`id`、`sudo -l`、SUID/caps、可写 cron/systemd unit、危险组（docker/lxd/adm/disk）、容器环境与内核版本。

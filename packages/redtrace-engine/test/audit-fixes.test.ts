@@ -92,12 +92,11 @@ test('Run audit keeps exact usage and pending calls without writing unchanged st
  } finally {store.close()}
 })
 
-test('Skill entrypoints keep native submissions, unattended continuation and headless defaults',()=>{
+test('Skill entrypoints keep unattended continuation and headless defaults',()=>{
  const root=new URL('../../../skills/',import.meta.url)
  for(const name of ['targeted-pentest','web-recon','api-testing','auth-access-control','shell-and-pivot','service-attack','privesc','ad-attack','capability-primitive-search']){
   const skill=readFileSync(new URL(`${name}/SKILL.md`,root),'utf8')
   assert.doesNotMatch(skill,/submit_sub_agent_output|record_finding|spawn_subagent|cookies_export|browser navigate|~\/\.claude\/skills\/(?:bin|shared)|等操作者选/)
-  assert.match(skill,/fgs_publish.*action[:=]"?fact/)
  }
  const benchmark=readFileSync(new Capabilities(path.resolve(import.meta.dirname,'../../../.redtrace'),path.resolve(import.meta.dirname,'../../..')).directory('tsecbench-api')+'/SKILL.md','utf8')
  assert.doesNotMatch(benchmark,/活跃实例最多|取提示使用 CLI/);assert.match(benchmark,/Commander 只读平台状态并调度/)

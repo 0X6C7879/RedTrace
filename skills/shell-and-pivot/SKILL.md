@@ -10,7 +10,7 @@ description: "已有执行/立足点后的稳壳与网络枢纽：回连、PTY/C
 ## 开局与收尾
 - 读取当前 Step 契约、引用 Fact 与已验证通道；优先复用 `$REDTRACE_TOOLS_BIN` 中的离线靶机隧道二进制（按目标 OS/arch 匹配），避免公网下载。
 - 通道/隧道建立后**必须实测可达**（实际执行命令或连通内网目标端口），仅启动进程或注册配置不算成功。
-- 关键命令、拓扑路径与验证输出留存工作目录证据文件，调用 `fgs_publish({action:"fact",title,description,evidence:[{description,path}]})` 提交；确认可交付成果再通过 `fgs_publish({action:"finding",...})` 引用。
+- 关键命令、拓扑路径与验证输出留存工作目录证据文件。
 
 ## 一、稳壳与会话操作（`references/shell/`）
 适用输入：单命令执行、raw reverse/bind shell、WebShell、容器 shell、弱 cmd/PowerShell 通道。

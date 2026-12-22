@@ -18,8 +18,8 @@
 
 读取当前 Step 契约、引用的 Fact 与已有证据文件，只按已验证通道和凭据继续；按当前链路只加载必要 reference。
 监听、权限或认证失败时核对反馈与前置条件，尝试授权范围内的有效替代路径；不等待操作者选择模块，也不伪造成功。
-将关键命令、输出和可复用进展保存到工作目录证据文件；关键突破及时 `fgs_publish (action=fact)`。当前目标仍有可执行路径时自动继续，全局资源调度交协调者，同题/同图协作交任务 Planner。
-收尾遵循当前 Mission 和可见工具。可交付成果通过 `fgs_publish (action=finding)` 引用 Fact。
+将关键命令、输出和可复用进展保存到工作目录证据文件。当前目标仍有可执行路径时自动继续，全局资源调度交协调者，同题/同图协作交任务 Planner。
+收尾遵循当前 Mission 和可见工具。
 
 ---
 ## 0. 成功条件与攻击强度
@@ -44,7 +44,7 @@ UAC 绕过（Medium → High）是中途站，不是终点。High 之后继续�
 
 ## 0.5 防护与边界
 
-本模块自己拥有本机提权链直到 SYSTEM。没有 SeImpersonate、UAC 完整、服务 ACL 不可写、补丁已修均属正常排除项，直接换路径；不要因 EDR 在场就放弃尝试。若提权 payload 在目标 OS 被 AV/EDR/AMSI/AppLocker 明确拦截，记录 `observation.outcome="blocked"` 并尝试无落地/替代提权原语。
+本模块自己拥有本机提权链直到 SYSTEM。没有 SeImpersonate、UAC 完整、服务 ACL 不可写、补丁已修均属正常排除项，直接换路径；不要因 EDR 在场就放弃尝试。若提权 payload 在目标 OS 被 AV/EDR/AMSI/AppLocker 明确拦截，尝试无落地/替代提权原语。
 
 ---
 

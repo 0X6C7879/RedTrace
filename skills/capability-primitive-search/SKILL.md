@@ -39,5 +39,5 @@ metadata:
 | 响应矛盾 | 区分目标响应与代理/网关/认证层/本机响应，不凭单状态码或改 Host 后的陌生服务做结论 |
 
 ## 证据与收尾约束
-- 推导出的组合链只是假设；每步实测并留存证据文件后，再通过 `fgs_publish({action:"fact",title,description,evidence:[{description,path}],observation})` 提交，确认漏洞再 `fgs_publish({action:"finding",...})`。
-- 否定性结论如实写结构化 `observation`（`outcome` + `leavesUntested`），确实无合理动作时汇总阻塞交由任务 Planner 调整计划，不伪造成功或扩大未授权范围。
+- 推导出的组合链只是假设；每步实测并将证据存至工作目录。
+- 确实无合理动作时汇总阻塞交由任务 Planner 调整计划，不伪造成功或扩大未授权范围。
