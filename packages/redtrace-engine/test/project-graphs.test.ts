@@ -48,7 +48,7 @@ test('Benchmark classification, same-Graph squads and durable HELP/REPORT preser
  const facts=graphs.map(g=>s.forGraph(p.id,g.id).addFact(p.id,'observed',{evidence:[{description:'local fixture'}]}))
  s.db.prepare('INSERT INTO legion_tasks VALUES (?,?,?)').run(p.id,'hard',JSON.stringify({platformMetadata:{flag_count:2}}))
  const soldier=l.spawn(p.id,{role:'soldier',taskKey:'easy',description:'solve easy',sourceIds:[facts[0].id]}),general=l.spawn(p.id,{role:'general',taskKey:'hard',description:'solve hard',sourceIds:[facts[1].id]}),a=s.claim(p.id,'execute',worker,soldier.id),b=s.forGraph(p.id,general.graphId!).claim(p.id,'plan',worker)
- const squads=['soldier','soldier'].map(role=>l.spawn(p.id,{role:role as 'soldier',taskKey:'hard',description:'specialist',sourceIds:[facts[1].id],parentRunId:b.id}))
+ const squads=['first','second'].map(angle=>l.spawn(p.id,{role:'soldier',taskKey:'hard',description:'specialist '+angle,sourceIds:[facts[1].id],parentRunId:b.id}))
  assert(squads.every(step=>step.graphId===general.graphId));assert.equal(l.spawn(p.id,{role:'soldier',taskKey:'hard',description:'third',sourceIds:[facts[1].id],parentRunId:b.id}).graphId,general.graphId)
  assert.throws(()=>l.spawn(p.id,{role:'soldier',taskKey:'easy',description:'cross',sourceIds:[facts[0].id],parentRunId:b.id}),/same-task/)
  assert.throws(()=>l.message(p.id,a.id,b.id,'MESSAGE','cross graph'),/another Graph/)

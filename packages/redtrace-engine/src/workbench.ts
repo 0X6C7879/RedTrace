@@ -1,7 +1,7 @@
 import { tokenUsage } from './token-usage.ts'
 import { taskTodoPlanner } from './legion-todos.ts'
 import type { Store } from './store.ts'
-import { HttpError } from './types.ts'
+import { activeEvidence, HttpError } from './types.ts'
 import type { Step, Finding, Goal, Run, GraphPlanner } from './types.ts'
 import { conversationAuditEvents } from './audit-projection.ts'
 import { LegionStore } from './legion-store.ts'
@@ -66,7 +66,7 @@ export function projectWorkbench(store:Store,legion:LegionStore,id:string,summar
     const activeGraphs = new Set(active.map(w => w.graphId))
     const titles = new Map(graphs.map(g => [g.id, g.title]))
     const goals=store.nodes<Goal>(id,['goal']),steps=store.nodes<Step>(id,['step'])
-    const findings=store.nodes<Finding>(id,['finding'])
+    const findings=store.nodes<Finding>(id,['finding']).filter(activeEvidence)
     return {project,graphs,workers,...(summary?{workerNextBefore:nextBefore}:{}),usage:tokenUsage(store,id),pendingAgents:steps.filter(s=>s.status==='pending'&&!activeSteps.has(s.id)).map(s=>({stepId:s.id,graphId:s.graphId,role:s.role,specialist:s.specialist,title:s.specialist?.name??s.role??'Soldier',taskTitle:titles.get(s.graphId!),waitingReason:store.stepReady(s)?'等待执行额度':'等待前置证据',mission:s.description})),goals,steps,findings,todos:project.mode==='standard'?legion.planningTodos(id).list(graphs[0].id):[],
       conversations:project.mode==='benchmark'?graphs.filter(g=>g.type==='benchmark_task').map(g=>({id:g.id,title:g.title,graphId:g.id,running:activeGraphs.has(g.id),updatedAt:g.updatedAt})):workers.map(w=>({id:w.id,title:w.label,runId:w.id,graphId:w.graphId,running:w.status==='running',updatedAt:w.endedAt??w.startedAt}))}
 }

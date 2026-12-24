@@ -9,7 +9,7 @@ import { LegionStore } from '../src/legion-store.ts'
 import { Store } from '../src/store.ts'
 import type { EngineConfig, Fact } from '../src/types.ts'
 
-test('TSecBench list persists only display metadata and leaves scheduling unchanged on metadata-only refresh', async t => {
+test('TSecBench list persists only display metadata and only reorders idle tasks on metadata-only refresh', async t => {
   const root = mkdtempSync(path.join(tmpdir(), 'redtrace-benchmark-metadata-'))
   const script = path.join(root, 'skills/tsecbench-api/scripts/tsecbench.py')
   mkdirSync(path.dirname(script), { recursive: true })
@@ -55,7 +55,8 @@ test('TSecBench list persists only display metadata and leaves scheduling unchan
   assert.equal(view().active.correct_flag_count, 2)
   assert.equal(view().active.difficulty, 'hard')
   assert(legion.boardSummary().lines.some(line=>line.startsWith('active pending · 2/3 · wake:no')))
-  assert.deepEqual(snapshot(), before, 'platform display progress and difficulty do not change existing scheduling state')
+  assert.deepEqual(before.capacity.unassignedTaskKeys, ['active', 'partial'])
+  assert.deepEqual(snapshot(), { ...before, capacity: { ...before.capacity, unassignedTaskKeys: ['partial', 'active'] } }, 'a harder rating only moves the task back in the dispatch order')
   assert.equal(completions().length, 1, 'unchanged platform completion does not manufacture another observation')
 
   recordBenchmarkSubmission(store, p.id, 'active', { correct: false })

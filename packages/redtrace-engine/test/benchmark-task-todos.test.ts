@@ -149,8 +149,8 @@ test('running Agent prompt follows planning ownership transfers; reports never m
 
 test('General delegated Soldier Executors execute and report but never maintain the task list', t => {
   const f = fixture(t), general = f.add('general'), parent = f.tools(general)
-  for (const role of ['soldier', 'soldier'] as const) {
-    const child = spawnTask(f.legion,f.p.id, { graphId: f.graph.id, taskKey: 'A', role:role as never, description: 'delegated ' + role, sourceIds: [f.graph.originId], parentRunId: parent.run.id })
+  for (const angle of ['first', 'second']) {
+    const child = spawnTask(f.legion,f.p.id, { graphId: f.graph.id, taskKey: 'A', role: 'soldier', description: 'delegated ' + angle, sourceIds: [f.graph.originId], parentRunId: parent.run.id })
     assert(!f.tools(child).tools.some(t => t.name === 'TodoWrite'))
   }
   assert.deepEqual(f.owners().map(s => s.id), [general.id])

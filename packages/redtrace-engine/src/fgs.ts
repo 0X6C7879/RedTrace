@@ -13,10 +13,10 @@ export function projectFgs(graph: Graph) {
   const activeSteps = new Map<string, number>()
   for (const step of graph.steps) if (!step.deleted && ACTIVE_STEP_STATUSES.includes(step.status)) activeSteps.set(step.goalId, (activeSteps.get(step.goalId) ?? 0) + 1)
   const nodes: FgsNode[] = [
-    ...graph.facts.map(f => ({ id: f.id, nodeType: f.id === origin ? 'scope' as const : 'fact' as const, label: f.title, description: f.title, folded: folded.has(f.id) })),
+    ...graph.facts.map(f => ({ id: f.id, nodeType: f.id === origin ? 'scope' as const : 'fact' as const, label: f.superseded ? `[已作废] ${f.title}` : f.title, description: f.title, folded: folded.has(f.id) })),
     ...graph.goals.map(g => ({ id: g.id, nodeType: g.parentId ? 'subgoal' as const : 'goal' as const, label: g.description, description: g.description, status: g.status,
       activeSteps: activeSteps.get(g.id) ?? 0 })),
-    ...graph.findings.map(f => ({ id: f.id, nodeType: 'finding' as const, label: f.title, description: f.title, factCount: f.factIds.length })),
+    ...graph.findings.map(f => ({ id: f.id, nodeType: 'finding' as const, label: f.superseded ? `[已作废] ${f.title}` : f.title, description: f.title, factCount: f.factIds.length })),
   ]
   const ids = new Set(nodes.map(n => n.id)), edges = new Map<string, FgsEdge>(), missing = new Set<string>()
   const add = (source: string, target: string, relation: FgsEdge['relation'], stepId?: string) => {

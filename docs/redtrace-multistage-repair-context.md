@@ -25,7 +25,7 @@
 
 2. 在现有 Park 数据上增加最小结构化恢复条件：
    `platform_progress`、`instance_changed`、`new_fact`、
-   `other_tasks_terminal`、`manual`。
+   `other_tasks_terminal`、`no_unstarted_tasks`、`manual`。
 
 3. 由引擎计算 `parkReady`；从 false 变为 true 时记录 readiness 事件，
    再由 Commander 调用现有 `legion_reactivate`。不要让 Scheduler 无条件重跑全部 Parked 任务。

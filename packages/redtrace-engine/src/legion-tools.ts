@@ -6,7 +6,7 @@ import { readWorkerInstances } from './workbench.ts'
 import { TASK_PLANNING_TOOLS, taskTodoOwner, type CommanderTodos } from './legion-todos.ts'
 import { LegionExperience } from './legion-experience.ts'
 import { ProjectEvidence } from './project-evidence.ts'
-import { benchmarkAdapter, benchmarkInstance, discoverBenchmarkTasks } from './benchmark.ts'
+import { benchmarkAdapter, benchmarkInstance, discoverBenchmarkTasks, submitBenchmarkFlag } from './benchmark.ts'
 import type { EngineConfig } from './types.ts'
 import { Type } from 'typebox'
 import type { TSchema } from 'typebox'
@@ -14,7 +14,7 @@ import { validateToolArguments } from './tool-validation.ts'
 import type { AgentTool } from './tool-types.ts'
 import type { Store } from './store.ts'
 import type { Step, Goal, GraphPlanner } from './types.ts'
-import { HttpError } from './types.ts'
+import { activeEvidence, HttpError } from './types.ts'
 import { LegionStore } from './legion-store.ts'
 import { boundNonExecResult } from './result-summary.ts'
 
@@ -62,6 +62,7 @@ export function legionTools(store: Store, actor: string, projectId: string | und
   const todoItems = Type.Array(Type.Object({ content: Type.String(), status: Type.Union(['pending', 'in_progress', 'completed'].map(s => Type.Literal(s))), acceptance: Type.Optional(text), stepIds: Type.Optional(Type.Array(text, { uniqueItems: true })), factIds: Type.Optional(Type.Array(text, { uniqueItems: true })) }, { additionalProperties: false }))
   const verifyFact = (fact: import('./types.ts').Fact) => {
     if (fact.id === 'origin' || fact.id.startsWith('origin-graph-')) throw new HttpError(422, 'Scope is not Goal evidence')
+    if (!activeEvidence(fact)) throw new HttpError(422, `Fact ${fact.id} is superseded: ${fact.superseded!.reason}`)
     const retained = fact.evidence.filter(e => e.artifactId)
     if (retained.length) {
       if (!config) throw new HttpError(409, 'Evidence storage configuration unavailable')
@@ -77,7 +78,7 @@ export function legionTools(store: Store, actor: string, projectId: string | und
       for (const factId of node.kind === 'finding' ? node.factIds : [id]) verifyFact(scoped.node(projectId!, factId, 'fact'))
     }
   }
-  const stepDefinition = { description: text, sourceIds: Type.Array(text, { minItems: 1, uniqueItems: true }), goalId: Type.Optional(text), dependsOn: Type.Optional(Type.Array(text, { uniqueItems: true })), specialist: Type.Optional(specialistSchema), priority: Type.Optional(Type.Integer()), executionProfile: Type.Optional(Type.Union([Type.Literal('direct'), Type.Literal('isolated')])) }
+  const stepDefinition = { description: text, sourceIds: Type.Array(text, { minItems: 1, uniqueItems: true }), goalId: Type.Optional(text), dependsOn: Type.Optional(Type.Array(text, { uniqueItems: true })), coverage: Type.Optional(text), specialist: Type.Optional(specialistSchema), priority: Type.Optional(Type.Integer()), executionProfile: Type.Optional(Type.Union([Type.Literal('direct'), Type.Literal('isolated')])) }
   const handoffTool = () => tool('legion_handoff', "存 STATE 后请求新 Agent/Run；旧执行停止、工具结果全结清才自动接力，不重放未知动作。", Type.Object({ summary: text, nextWorker: Type.Optional(text) }), args => {
     if (args.nextWorker && !config?.workers.some(w => w.enabled && w.name === args.nextWorker && w.roles?.includes(executionRole(store.project(projectId!).mode, store.assignment(store.run(actor))?.role)))) throw new HttpError(422, 'Replacement worker must be enabled and support the same role')
     return legion.queueHandoff(actor, args.summary, args.nextWorker)
@@ -101,12 +102,28 @@ export function legionTools(store: Store, actor: string, projectId: string | und
       tool('TodoWrite', "替换本任务 Graph 完整 TodoList；阶段完成须 Fact 验证，不凭 Step 结束。", Type.Object({ todos: todoItems }, { additionalProperties: false }), args => { plans.replace(graphId, args.todos, verifyFact); return { saved: true } }),
     ]
   }
+  const supersedeTool = () => {
+    const scoped = store.forGraph(projectId!, step!.graphId!)
+    return tool('legion_supersede_fact', "作废被新证据推翻或外推超出实测范围的 Fact，原文留审计；失去全部支撑的 Finding 一并作废，自动取消依赖它们的排队 Step、重开以它们验收的阶段 Goal；runningStepIds 由你修订或取消，weakenedFindingIds 需补证。reason 写矛盾及仍成立的观察。", Type.Object({ factId: text, reason: text, replacementFactId: Type.Optional(text) }, { additionalProperties: false }), args => scoped.supersedeFact(projectId!, args.factId, { reason: args.reason, by: args.replacementFactId }))
+  }
   const plannerRoundTools = (mode: 'benchmark' | 'standard') => {
     const scoped = store.forGraph(projectId!, step!.graphId!)
     const executorLabel = mode === 'benchmark' ? 'Soldier' : 'Worker'
     const spawnOne = (item: any) => legion.spawn(projectId!, { ...item, role: executorRole(mode), graphId: step!.graphId!, taskKey: step!.taskKey!, parentRunId: actor })
     const dispatch = (args: any) => {
-      if (Array.isArray(args.steps)) return { steps: args.steps.map((item: any) => spawnOne(item)) }
+      // One repeat must not discard the rest of the batch; any other error leaves nothing queued.
+      if (Array.isArray(args.steps)) return store.transaction(() => {
+        const steps: Step[] = [], duplicates: { index: number; duplicateOf: string; status: string }[] = []
+        for (const [index, item] of args.steps.entries()) {
+          try { steps.push(spawnOne(item) as Step) }
+          catch (error) {
+            const details = error instanceof HttpError ? error.details as { duplicateOf?: string; status: string } | undefined : undefined
+            if (!details?.duplicateOf) throw error
+            duplicates.push({ index, duplicateOf: details.duplicateOf, status: details.status })
+          }
+        }
+        return { steps, ...(duplicates.length ? { duplicates } : {}) }
+      })
       if (typeof args.description !== 'string' || !Array.isArray(args.sourceIds) || !args.sourceIds.length) throw new HttpError(422, 'Provide steps[] or description + sourceIds')
       return spawnOne(args)
     }
@@ -119,14 +136,15 @@ export function legionTools(store: Store, actor: string, projectId: string | und
     }, { additionalProperties: false })
     return [
       tool('legion_step', mode === 'benchmark'
-        ? "本任务排队 Step（支持 steps 数组一次批量提交多个独立方向，或单条参数）：sourceIds 为已有证据，dependsOn 等前置 Step 完成并有 Fact 才 claim，不等执行。平台完成后仅派实例清理/验收所需留存证据，不再攻击。"
-        : "本任务排队 Step（推荐用 steps 数组一次批量提交最多 8 个独立方向，也兼容单条参数）：sourceIds 为已有证据，dependsOn 等前置 Step 完成并有 Fact 才 claim，不等执行。",
+        ? "本任务排队 Step（支持 steps 数组一次批量提交多个独立方向，或单条参数）：sourceIds 为已有证据，dependsOn 等前置 Step 完成并有 Fact 才 claim，不等执行。coverage 写“目标/参数|方法”稳定短键：同键或同内容且无新 sourceIds 的 Step 不重派，批量时列入 duplicates。平台完成后仅派实例清理/验收所需留存证据，不再攻击。"
+        : "本任务排队 Step（推荐用 steps 数组一次批量提交最多 8 个独立方向，也兼容单条参数）：sourceIds 为已有证据，dependsOn 等前置 Step 完成并有 Fact 才 claim，不等执行。coverage 写“目标/参数|方法”稳定短键：同键或同内容且无新 sourceIds 的 Step 不重派，批量时列入 duplicates。",
         stepToolSchema, dispatch),
       tool('legion_update_step', `修订、重试或取消本任务 ${executorLabel} Step；重试前检查 Trace/输出，不改其他任务。`, Type.Object({ id: text, expectedVersion: Type.Integer({ minimum: 1 }), description: Type.Optional(text), sourceIds: Type.Optional(Type.Array(text, { minItems: 1 })), status: Type.Optional(Type.Union([Type.Literal('pending'), Type.Literal('cancelled')])), mode: Type.Optional(Type.Union([Type.Literal('amend'), Type.Literal('replace')])) }, { additionalProperties: false }), args => {
         const target = scoped.node<Step>(projectId!, args.id, 'step')
         if (target.id === step!.id) throw new HttpError(422, 'Use legion_plan_done to finish a planning round')
         return scoped.updateStep(projectId!, args.id, args, 'planner_cancelled')
       }),
+      supersedeTool(),
       tool('legion_read_run', "先读 Audit 摘要索引；query 搜索，after/before 分页，eventId 展开单条原文。默认不含 Thinking/重复参数。", Type.Object({ runId: text, after: Type.Optional(Type.Integer({ minimum: 0 })), before: Type.Optional(Type.Integer({ minimum: 1 })), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })), query: Type.Optional(text), eventId: Type.Optional(Type.Integer({ minimum: 1 })), includeThinking: Type.Optional(Type.Boolean()) }, { additionalProperties: false }), args => readRunTrace(store, projectId!, args.runId, args, step!.graphId ?? undefined)),
       tool('legion_triggers', "分页读未处理 Graph 事件；读取仅交付，不确认处理。", Type.Object({ after: Type.Optional(Type.Integer({ minimum: 0 })), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })) }, { additionalProperties: false }), args => {
         const planner = store.assignment(store.run(actor)) as GraphPlanner
@@ -163,7 +181,7 @@ export function legionTools(store: Store, actor: string, projectId: string | und
           if (!config?.workers.some(w => w.enabled && w.name === args.nextWorker && w.roles?.includes(executionRole('benchmark', current.role)))) throw new HttpError(422, 'Replacement route does not support this role')
           return legion.requestHandoff(run.id, args.summary, args.nextWorker)
         }),
-        tool('legion_park', "Park：resumeWhen 任一触发后 wake:yes；省略=manual，文本仅审计。", Type.Object({ taskKey: text, reason: text, resumeCondition: text, resumeWhen: Type.Optional(parkResumeWhenSchema) }, { additionalProperties: false }), args => legion.park(projectId!, args.taskKey, args.reason, args.resumeCondition, args.resumeWhen)),
+        tool('legion_park', "Park：resumeWhen 任一触发后 wake:yes；省略=no_unstarted_tasks（无未开始题时按搁置先后轮流唤醒），manual 仅人工恢复，文本仅审计。", Type.Object({ taskKey: text, reason: text, resumeCondition: text, resumeWhen: Type.Optional(parkResumeWhenSchema) }, { additionalProperties: false }), args => legion.park(projectId!, args.taskKey, args.reason, args.resumeCondition, args.resumeWhen ?? ['no_unstarted_tasks'])),
         tool('legion_reactivate', "旧执行/未知结果结清后恢复 Park 任务。", Type.Object({ taskKey: text, reason: text }, { additionalProperties: false }), args => legion.reactivate(projectId!, args.taskKey, args.reason)),
         tool('legion_models', "列出配置内角色模型/容量，不含凭据。", Type.Object({}, { additionalProperties: false }), () => config?.workers.map(w => ({ name: w.name, roles: w.roles, enabled: w.enabled, provider: w.provider, model: w.model, maxRunning: w.maxRunning, priority: w.priority })) ?? []),
         tool('legion_commander_model', "选择下轮巡检的配置内 Commander 模型。", Type.Object({ worker: text }, { additionalProperties: false }), args => {
@@ -201,12 +219,14 @@ export function legionTools(store: Store, actor: string, projectId: string | und
         verifyGoalEvidence(scoped, args.evidenceIds)
         const current = scoped.node<Goal>(projectId!, step!.goalId, 'goal')
         if (current.version !== args.expectedVersion) throw new HttpError(409, 'Goal version changed; read the current Goal before acceptance')
-        if (benchmarkAdapter(store, projectId!).instanceApi) {
+        const adapter = benchmarkAdapter(store, projectId!)
+        if (adapter.instanceApi) {
           if (!config) throw new Error('Runtime configuration unavailable')
           await discoverBenchmarkTasks(store, config, projectId!, signal)
         }
         const record = store.db.prepare('SELECT data FROM legion_tasks WHERE project_id=? AND task_key=?').get(projectId!, step!.taskKey!)
         const task = record ? JSON.parse(String(record.data)) : undefined
+        if (adapter.submissionApi && task?.platformCompleted !== true) throw new HttpError(409, `Platform confirms ${task?.platformMetadata?.correct_flag_count ?? '?'}/${task?.platformMetadata?.flag_count ?? '?'} flags; the root Goal stays open until every flag is accepted`)
         const instanceOpen = task?.platformInstance ? task.platformInstance.status !== 'stopped' : store.project(projectId!).benchmarkHosts?.[step!.taskKey!]?.length
         if (task?.platformCompleted === true && instanceOpen) {
           if (isGeneral) throw new HttpError(409, 'Confirm managed instance cleanup before accepting; General cannot operate its lifecycle')
@@ -232,9 +252,14 @@ export function legionTools(store: Store, actor: string, projectId: string | und
           if (args.status === 'achieved') verifyGoalEvidence(scoped, args.evidenceIds ?? scoped.node<Goal>(projectId!, args.id, 'goal').evidenceIds)
           return scoped.updateGoal(projectId!, args.id, args)
         }, args => args.id === step!.goalId && args.status === 'achieved'),
+        ...(isGeneral ? [] : [supersedeTool()]),
         ...todoTools(),
       )
     }
+    if (!isGeneral && benchmarkAdapter(store, projectId!).submissionApi) tools.push(tool('submit_flag', "向平台提交本题 Flag，结果立即入库并通知 Planner；correct=false 不重交同值，进度未满继续本题。结果不明时原样重交一次对账。", Type.Object({ flag: Type.String({ minLength: 1, maxLength: 4096 }) }, { additionalProperties: false }), (args, signal) => {
+      if (!config) throw new Error('Runtime configuration unavailable')
+      return submitBenchmarkFlag(store, config, projectId!, step!.taskKey!, args.flag, signal)
+    }))
     tools.push(handoffTool())
     if (isGeneral && ownsPlanning) tools.push(...plannerRoundTools('benchmark'))
     if (ownsPlanning) tools.push(taskStopTool('Soldier'))

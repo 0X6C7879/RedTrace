@@ -1,6 +1,6 @@
 import { Store } from './store.ts'
 import { LegionStore } from './legion-store.ts'
-import { benchmarkMetadata } from './benchmark-metadata.ts'
+import { benchmarkMetadata, benchmarkPlatformView } from './benchmark-metadata.ts'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -19,10 +19,22 @@ export function benchmarkAdapter(store:Store,projectId:string) {
 export function recordBenchmarkSubmission(store:Store,projectId:string,taskKey:string,response:any) {
   const row=store.db.prepare('SELECT data FROM legion_tasks WHERE project_id=? AND task_key=?').get(projectId,taskKey)
   const previous=row?JSON.parse(String(row.data)):{}
-  const data={...previous,submissionAttemptedAt:new Date().toISOString(),submissionAccepted:response?.correct===true,...(response?.correct===true&&Number(response.total_flag_count)>0&&Number(response.correct_flag_count)>=Number(response.total_flag_count)?{platformCompleted:true}:{})}
+  const at=new Date().toISOString(),counts=benchmarkMetadata({flag_count:response?.total_flag_count,correct_flag_count:response?.correct_flag_count})
+  const data={...previous,submissionAttemptedAt:at,submissionAccepted:response?.correct===true,...(response?.correct===true?{flagProgressAt:at}:{}),
+    ...(counts.correct_flag_count!==null?{platformMetadata:{...(previous.platformMetadata??{...benchmarkMetadata({}),title:taskKey}),flag_count:counts.flag_count??previous.platformMetadata?.flag_count??null,correct_flag_count:counts.correct_flag_count}}:{}),...(response?.correct===true&&Number(response.total_flag_count)>0&&Number(response.correct_flag_count)>=Number(response.total_flag_count)?{platformCompleted:true}:{})}
   store.db.prepare('INSERT INTO legion_tasks VALUES (?,?,?) ON CONFLICT(project_id,task_key) DO UPDATE SET data=excluded.data').run(projectId,taskKey,JSON.stringify(data))
-  store.event(projectId,'legion.submission',null,{taskKey,accepted:data.submissionAccepted})
-  if(previous.platformCompleted!==true&&data.platformCompleted===true&&store.project(projectId).mode==='benchmark')store.event(projectId,'task.completed',null,{projectId,graphId:store.projectGraphs(projectId).find(g=>g.taskKey===taskKey)?.id??null,taskKey,accepted:true,observedAt:data.submissionAttemptedAt})
+  const graph=store.projectGraphs(projectId).find(g=>g.taskKey===taskKey)
+  ;(graph?store.forGraph(projectId,graph.id):store).event(projectId,'legion.submission',null,{taskKey,accepted:data.submissionAccepted})
+  if(previous.platformCompleted!==true&&data.platformCompleted===true&&store.project(projectId).mode==='benchmark')store.event(projectId,'task.completed',null,{projectId,graphId:graph?.id??null,taskKey,accepted:true,observedAt:data.submissionAttemptedAt})
+}
+/** Submit one Flag and record the platform verdict before the Worker sees it. */
+export async function submitBenchmarkFlag(store:Store,config:EngineConfig,projectId:string,taskKey:string,flag:string,signal?:AbortSignal) {
+  const response=await tsecbenchQuery(config,['submit',taskKey,'--flag='+flag],signal)
+  // A duplicate reply carries no counts; the task list settles a submission whose first reply was lost.
+  if(response?.duplicate===true)await discoverBenchmarkTasks(store,config,projectId,signal)
+  else if(typeof response?.correct!=='boolean')throw new HttpError(502,'Platform returned no submission verdict; check task progress before retrying',response)
+  else store.transaction(()=>recordBenchmarkSubmission(store,projectId,taskKey,response))
+  return {...response,platform:benchmarkPlatformView(store,projectId)[taskKey]}
 }
 export async function tsecbenchQuery(config: EngineConfig, args: string[], signal?: AbortSignal) {
   const script = path.join(path.dirname(config.workspaceRoot), 'skills', 'tsecbench-api', 'scripts', 'tsecbench.py'), env = toolEnvironment(config.commonEnv)
@@ -57,11 +69,12 @@ export async function discoverBenchmarkTasks(store:Store,config:EngineConfig,pro
         if(typeof taskKey!=='string'||!taskKey)throw new HttpError(502,'Challenge is missing unique_code')
         const row=store.db.prepare('SELECT data FROM legion_tasks WHERE project_id=? AND task_key=?').get(projectId,taskKey)
         const data=row?JSON.parse(String(row.data)):{}
-        const previous=data.platformCompleted,previousInstance=JSON.stringify(data.platformInstance)
+        const known=data.platformMetadata?.correct_flag_count,previous=data.platformCompleted,previousInstance=JSON.stringify(data.platformInstance)
         data.platformCompleted=challenge.is_completed===true
         data.platformInstance={status:challenge.container_status??'unknown',hosts:challenge.container_addr??[]}
         data.platformObservedAt=new Date().toISOString()
         data.platformMetadata={...benchmarkMetadata(challenge),title:challenge.title??challenge.name??taskKey}
+        if(known!=null&&data.platformMetadata.correct_flag_count>known)data.flagProgressAt=data.platformObservedAt
         store.db.prepare('INSERT INTO legion_tasks VALUES (?,?,?) ON CONFLICT(project_id,task_key) DO UPDATE SET data=excluded.data').run(projectId,taskKey,JSON.stringify(data))
         if(previous!==data.platformCompleted)store.event(projectId,'legion.platform_updated',null,{taskKey,completed:data.platformCompleted})
         if(previous!==true&&data.platformCompleted)store.event(projectId,'task.completed',null,{projectId,graphId:store.projectGraphs(projectId).find(g=>g.taskKey===taskKey)?.id??null,taskKey,accepted:true,observedAt:data.platformObservedAt})

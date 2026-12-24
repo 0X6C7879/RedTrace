@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { Store } from '../src/store.ts'
 import { LegionStore } from '../src/legion-store.ts'
-import { benchmarkAdapter, discoverBenchmarkTasks, benchmarkInstance } from '../src/benchmark.ts'
+import { benchmarkAdapter, discoverBenchmarkTasks, benchmarkInstance, recordBenchmarkSubmission } from '../src/benchmark.ts'
 import { serveEngine } from '../src/index.ts'
 
 test('Compact Board is at most 100 task lines and puts active tasks ahead of untouched ones', t => {
@@ -25,7 +25,7 @@ test('Compact Board is at most 100 task lines and puts active tasks ahead of unt
   assert.ok(!JSON.stringify(board).includes('Need a concrete next move and full FGS'))
 })
 
-test('Watchdog escalates only after confirmed evidence stops advancing', t => {
+test('Escalation follows scored progress; new Facts alone do not reset stagnation', t => {
   const store=new Store(':memory:'),p=store.createProject({mode:'benchmark',title:'fixture',origin:'local fixture',goal:'verify'}).project
   const legion=new LegionStore(store);t.after(()=>store.close())
   const graph=store.createGraph(p.id,{taskKey:'T1',title:'fixture',origin:'local',goal:'verify'})
@@ -36,8 +36,12 @@ test('Watchdog escalates only after confirmed evidence stops advancing', t => {
   assert.equal(legion.tactics(p.id)[0].recommendation,'general')
   assert.equal(typeof (legion as any).watchdog,'undefined','Watchdog must not own strategy')
   store.setStatus(p.id,'stopped');store.setStatus(p.id,'active')
-  assert.equal(legion.tactics(p.id)[0].recommendation,'general','changing Project state is not new evidence and must not erase active stagnation')
+  assert.equal(legion.tactics(p.id)[0].recommendation,'general','changing Project state is not progress and must not erase active stagnation')
   store.forGraph(p.id,graph.id).addFact(p.id,'new evidence',{evidence:[{description:'verified fixture'}]})
+  assert.equal(legion.tactics(p.id)[0].recommendation,'general','a Fact that scores nothing leaves the task stalled')
+  recordBenchmarkSubmission(store,p.id,'T1',{correct:false})
+  assert.equal(legion.tactics(p.id)[0].recommendation,'general')
+  recordBenchmarkSubmission(store,p.id,'T1',{correct:true,correct_flag_count:1,total_flag_count:2})
   assert.equal(legion.tactics(p.id)[0].recommendation,'working')
 
 })
@@ -98,7 +102,7 @@ test('TodoList survives database reopen and static UI follows source code, not d
 })
 
 
-test('escalation uses evidence age, gives a General mid-chain time, and never duplicates a second angle', t => {
+test('escalation uses progress age, gives a General mid-chain time, and never duplicates a second angle', t => {
   const store=new Store(':memory:'),p=store.createProject({mode:'benchmark',title:'ladder',origin:'local',goal:'verify'}).project,legion=new LegionStore(store,p.id)
   t.after(()=>store.close())
   const graph=store.createGraph(p.id,{taskKey:'T',title:'fixture',origin:'local',goal:'verify'})
@@ -111,8 +115,12 @@ test('escalation uses evidence age, gives a General mid-chain time, and never du
   age(30);const general=spawnTask(legion,p.id,{...mission,role:'general',description:'upgrade'}),g=store.forGraph(p.id,graph.id).claim(p.id,'plan',{name:'fixture',backend:'mock'})
   g.startedAt=new Date(at-10*60000).toISOString();store.saveRun(g);store.db.prepare("UPDATE events SET created_at=? WHERE type='execute.started' AND json_extract(data,'$.runId')=?").run(g.startedAt,g.id)
   assert.equal(legion.tactics(p.id,at)[0].recommendation,'working','a newly upgraded General is not parked at minute 30')
-  age(45);assert.equal(legion.tactics(p.id,at)[0].recommendation,'park')
-  store.forGraph(p.id,graph.id).addFact(p.id,'confirmed chain progress',{runId:run.id})
+  age(45);assert.equal(legion.tactics(p.id,at)[0].recommendation,'working','parking the only open task would just idle the slot')
+  store.createGraph(p.id,{taskKey:'other',title:'unstarted',origin:'local',goal:'verify'})
+  assert.equal(legion.tactics(p.id,at)[0].recommendation,'park')
+  const scoped=store.forGraph(p.id,graph.id),proof=scoped.addFact(p.id,'confirmed chain progress',{runId:run.id}),stage=scoped.addGoal(p.id,'chain stage')
+  assert.equal(legion.tactics(p.id,at)[0].recommendation,'park')
+  scoped.updateGoal(p.id,stage.id,{status:'achieved',evidenceIds:[proof.id]})
   assert.equal(legion.tactics(p.id,at)[0].recommendation,'working')
   legion.park(p.id,'T','blocked chain','new confirmed intel');store.finishRun(run.id,'cancelled');store.finishRun(g.id,'cancelled')
   assert.equal(legion.reactivate(p.id,'T','new confirmed intel').length,3)

@@ -19,7 +19,7 @@ const EXECUTOR_IDENTITY: &str = "仅执行分配 Step 的 Specialist。";
 const EXECUTOR_ORDERS: &str = "决策→执行→检查→本目标验证→Fact/Finding；重大证据/阻塞告知调度者。不委派/全局调度，待 HELP 时继续替代方向。默认用 bash 一次性命令或脚本；若已启用 terminal PTY 插件用于交互 stdin（不跨 Run，交接记录事实后重连）；在线 Raw TCP channel 复用；WebShell/Direct SSH 默认一次性命令。长时间非交互命令用 bash({run_in_background:true,description,command})，等待原生完成通知；不要 nohup 后 sleep/轮询，也不要有工作时 job_output(wait:true)。纯描述 Fact 不支持 Todo 完成：留输出 evidence.path 或真实 runId+toolCallId，新增关联纠错 Fact，不重复无效提交。";
 
 // Benchmark mode (commander / general / soldier)
-const GENERAL_ORDERS: &str = "你是 GENERAL，Benchmark 单题唯一 Planner；不执行攻击/使用 Shell/HTTP/Browser/MCP。缺执行工具属正常，平台操作交 Soldier 的既有 Skill/注入凭据，不查宿主环境/私有配置。优先用 legion_step({steps:[...]}) 一次批量派多个独立 Step；Soldier 单项执行、交 Fact 后结束。升级沿用 FGS/执行记录/任务状态。Commander 仅管全局资源/换人/Park/恢复。";
+const GENERAL_ORDERS: &str = "你是 GENERAL，Benchmark 单题唯一 Planner；不执行攻击/使用 Shell/HTTP/Browser/MCP。缺执行工具属正常，平台操作交 Soldier 的既有 Skill/注入凭据，不查宿主环境/私有配置。优先用 legion_step({steps:[...]}) 一次批量派多个独立 Step；Soldier 单项执行、交 Fact 后结束。升级沿用 FGS/执行记录/任务状态。Fact 被推翻或外推过度时用 legion_supersede_fact 作废，不在其上续派；plannerRound.challenge 存在时先按其审计。Commander 仅管全局资源/换人/Park/恢复。";
 const BENCHMARK_SOLDIER_PLANNER: &str = "自主规划并执行所分配的简单任务。";
 const BENCHMARK_SOLDIER_NOTE: &str = "资源容量409时向 coordinator.receiver 发 HELP，前提未变不重试，不替其他任务清理。负责平台生命周期；清理前留证明/结清同伴执行。";
 const BENCHMARK_SOLDIER_FINISH: &str =

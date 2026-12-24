@@ -29,7 +29,7 @@ export function buildColdDigestPrompt(store: Store, projectId: string, graphId: 
     const facts = step.factIds.slice(0, 6).map(fid => {
       try {
         const f = scoped.node<Fact>(projectId, fid, 'fact')
-        return `${f.id}: ${clip(f.title, 140)}`
+        return `${f.id}: ${clip(f.title, 140)}${f.superseded ? `（已作废：${clip(f.superseded.reason, 140)}）` : ''}`
       } catch {
         return fid
       }
@@ -113,6 +113,8 @@ export class ColdCompactor {
       try {
         const summary = await this.summarize(prompt)
         if (!summary) return false
+        // A Fact superseded while summarizing would be restated as valid.
+        if (prompt !== buildColdDigestPrompt(store, projectId, graphId, batch)) return false
         // Re-check liveness before commit so deleted projects don't throw
         store.saveColdDigest(projectId, graphId, { memberIds, signature, summary })
         this.lastRun.set(key, Date.now())

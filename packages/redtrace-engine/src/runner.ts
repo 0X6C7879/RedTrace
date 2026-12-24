@@ -327,6 +327,8 @@ export async function runMock({ store, run, signal }: TaskContext) {
   }
 }
 
+const PLANNER_CHALLENGE = '已连续完成 completedSteps 个 Step 而无新 Flag 或阶段成果：本轮先审计前提，再派 Step。挑出限制当前方向的关键 Fact（尤其对组件/实现的定性、宣称某入口或方法全局无效的否定），用 legion_inspect(action="run") 按其 producerRunId 核对真实命令与输出：是否实测、样本与条件是否支撑该范围、输出是否自相矛盾。证据不足或外推过度的用 legion_plan(action="supersede") 作废，再派 1–2 个跳出原假设、能区分真假的 Step；证据成立则保留，不为凑数作废。'
+
 export function plannerContext(store: Store, run: Run, maxSteps: number | null, incremental = false) {
   const graph=store.projectGraph(run.projectId,run.graphId!),planner=graph.planner!,scoped=store.forGraph(run.projectId,graph.id)
   const isStandard=store.project(run.projectId).mode==='standard'
@@ -339,7 +341,7 @@ export function plannerContext(store: Store, run: Run, maxSteps: number | null, 
   const completedSteps=[...new Set(changes.events.filter(e=>e.nodeId&&/^execute\.(succeeded|failed|cancelled|unknown)$/.test(e.type)).map(e=>String(e.nodeId)))].slice(0,12).map(stepId=>{
     const step=scoped.node<Step>(run.projectId,stepId,'step')
     const latestRun=scoped.latestRun(run.projectId,stepId)
-    const facts=step.factIds.slice(-6).map(fid=>{const f=scoped.node<Fact>(run.projectId,fid,'fact');return{id:f.id,title:clip(f.title,200)}})
+    const facts=step.factIds.slice(-6).map(fid=>{const f=scoped.node<Fact>(run.projectId,fid,'fact');return{id:f.id,title:clip(f.title,200),...(f.superseded?{superseded:clip(f.superseded.reason)}:{})}})
     return{stepId:step.id,status:step.status,description:clip(step.description,160),facts,...(latestRun?.error?{error:clip(latestRun.error,200)}:{})}
   })
   const buildOverview=()=>{
@@ -370,7 +372,7 @@ export function plannerContext(store: Store, run: Run, maxSteps: number | null, 
     ...(progress ? { platformProgress:`${progress.correct_flag_count??'?'}/${progress.flag_count??'?'} (platform, not local submissions)` } : {}),
     planningCapacity:scoped.planningCapacity(run.projectId,maxSteps),
     ...(initialPlanning ? (initialPlanning.planningTodos ? { planningTodos: initialPlanning.planningTodos } : {}) : { planningTodos:new CommanderTodos(scoped,run.projectId).list(graph.id).filter(t=>t.status!=='completed') }),
-    plannerRound:{state:planner.handoff??'',
+    plannerRound:{...(run.challenge?{challenge:{completedSteps:run.challenge,instruction:PLANNER_CHALLENGE}}:{}),state:planner.handoff??'',
     triggers:{...changes,events:changes.events.map(e=>({id:e.id,type:e.type,nodeId:e.nodeId,payload:e.payload,...(e.message?{message:e.message}:{}),...(!e.graphId?{projectEvent:true}:{})})),...(completedSteps.length?{completedSteps}:{})},
     ...(incremental ? {frontier:{goals:scoped.nodes<Goal>(run.projectId,['goal'],{statuses:['open'],limit:20}).map(compact),changedNodes:[...new Set(changes.events.map(e=>e.nodeId).filter((id):id is string=>!!id))].slice(0,40).map(id=>scoped.readNode(run.projectId,id)).filter(node=>!(node.kind==='fact'&&(node as {creator?:string}).creator===INERT_SCAN_CREATOR))}} : {overview:buildOverview()}),
     activeSteps:active.map(r=>({stepId:r.stepId,runId:r.id,status:r.status})),

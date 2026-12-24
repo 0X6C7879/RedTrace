@@ -31,7 +31,7 @@ export interface GraphPlanner {
   goalId: string; sourceIds: string[]; executionProfile: 'direct' | 'isolated'; priority: number
   status: StepStatus; handoff?: string; nextWorker?: string; retryAfter?: number | null; failureCount?: number
   handoffRequest?: {summary:string;nextWorker?:string}
-  cursor: { delivered: number; acknowledged: number }; createdAt: string; legacyAssignments?: Step[]
+  cursor: { delivered: number; acknowledged: number }; createdAt: string; legacyAssignments?: Step[]; challengedAt?: string
 }
 export type TaskAssignment = Step | GraphPlanner
 export type LegionRole = Exclude<FixedRole, 'commander' | 'main'>
@@ -39,6 +39,8 @@ export interface Evidence { path?: string; artifactId?: string; runId?: string; 
 export interface Specialist { name: string; responsibilities: string; capabilities: string[]; scope: string }
 export interface LegionAssignment {
   specialist?: Specialist
+  /** Planner-chosen key for the tested target and method; repeats need new evidence. */
+  coverage?: string
   reportFindingId?: string
   reportFindingVersion?: number
   role?: LegionRole | 'scout' | 'reporter'; taskKey?: string; parentStepId?: string; plannerId?: string // Scout/Reporter may occur in legacy stored Steps only.
@@ -66,7 +68,7 @@ export interface SurfaceMarkEdge { src: string; dst: string; rel: string }
 export interface SurfaceMarkInput { items?: SurfaceMarkItem[]; edges?: SurfaceMarkEdge[] }
 export interface SurfaceReadFilter { status?: SurfaceStatus[]; prefix?: string }
 export interface SurfaceUpsertResult { graphId: string; handles: string[]; createdHandles: string[]; edgesCreated: number }
-export interface Fact extends NodeBase { producerRunId?:string; kind: 'fact'; title: string; description: string; doc?: Evidence; stepId: string | null; evidence: Evidence[]; producerStepIds?: string[] }
+export interface Fact extends NodeBase { producerRunId?:string; kind: 'fact'; title: string; description: string; doc?: Evidence; stepId: string | null; evidence: Evidence[]; producerStepIds?: string[]; superseded?: { reason: string; by?: string; at: string } }
 export interface Goal extends NodeBase { kind: 'goal'; description: string; parentId: string | null; status: 'open' | 'achieved' | 'cancelled'; evidenceIds: string[] }
 export interface Step extends NodeBase, LegionAssignment {
   kind: 'step'; description: string; goalId: string; sourceIds: string[]; dependsOn?: string[]; factIds: string[]
@@ -77,12 +79,14 @@ export interface Step extends NodeBase, LegionAssignment {
   failureCount?: number; retryAfter?: number | null; circuitOpen?: boolean; runtimeMs?: number
   planVersion?: number; replaces?: string; replacedBy?: string; replacementPending?: boolean
 }
-export interface Finding extends NodeBase { producerRunId?:string; kind: 'finding'; title: string; description: string; type: string; factIds: string[]; details: Json; severity?: 'critical' | 'high' | 'medium' | 'low'; assetIds?: string[]; report?: Evidence; stepId?: string | null; producerStepIds?: string[] }
+export interface Finding extends NodeBase { producerRunId?:string; kind: 'finding'; title: string; description: string; type: string; factIds: string[]; details: Json; severity?: 'critical' | 'high' | 'medium' | 'low'; assetIds?: string[]; report?: Evidence; stepId?: string | null; producerStepIds?: string[]; superseded?: Fact['superseded'] }
 export interface Input extends NodeBase { kind: 'hint' | 'observation'; content: string; stepId: string | null; deleted: boolean }
 export type GraphNode = Fact | Goal | Step | Finding | Input
 export interface Graph { graph?: ProjectGraph; project: Project; facts: Fact[]; goals: Goal[]; steps: Step[]; findings: Finding[]; hints: Input[]; observations: Input[] }
 export interface GraphEvent { graphId?: string | null; id: number; projectId: string; revision: number; type: string; nodeId: string | null; payload: Json; createdAt: string }
 export interface Run {
+  /** Steps finished without progress when this planning round was asked to audit its premises. */
+  challenge?: number
   graphId?: string | null
   id: string; projectId: string; stepId: string | null; activity: Activity; worker: string
   backend: 'dsh' | 'mock'; status: RunStatus; startedAt: string; endedAt: string | null
@@ -135,7 +139,7 @@ export class HttpError extends Error {
   constructor(status: number, message: string, details?: unknown) { super(message); this.status = status; this.details = details }
 }
 export function activeEvidence(node: GraphNode): boolean {
-  return !('deleted' in node && node.deleted)
+  return !('deleted' in node && node.deleted) && !('superseded' in node && node.superseded)
 }
 export function requiredText(value: unknown, name: string): string {
   if (typeof value !== 'string' || !value.trim()) throw new HttpError(422, `${name} must be a non-empty string`)

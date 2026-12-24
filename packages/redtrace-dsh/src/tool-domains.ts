@@ -29,7 +29,7 @@ const actionDescriptions: Record<string, Record<string, string>> = {
   evidence_query: { run: 'run 读 Run 大结果(ev-*)', project: 'project 分页读校验 Artifact(artifact-*)', legion: 'legion 分页读 Project Artifact', execution: 'execution 查本 Graph producer Run/Trace(run_id+event_id 核对原文)' },
   legion_inspect: { board: 'board 精简全局板', roster: 'roster 活动 Run/性能', run: 'run 查 Run Trace(先摘要/搜索)', changes: 'changes 增量事件', node: 'node 读 FGS 节点(detail=doc 展开)', triggers: 'triggers 未处理 Graph 事件', platform: 'platform 刷新平台任务/结果' },
   legion_task: { spawn: 'spawn 派任务', adjust: 'adjust 调优先级/取消', reassign: 'reassign 结清后换模型', park: 'park 暂停并记恢复条件', reactivate: 'reactivate 结清旧执行后恢复' },
-  legion_plan: { step: 'step 排队单步(同轮可并发多次)', update_step: 'update_step 修订/重试/取消', goal: 'goal 建阶段 Goal', update_goal: 'update_goal 修订/验收阶段或根 Goal(根 Goal achieved 自动收尾)', done: 'done 存 STATE/确认事件结束本轮', stop: 'stop 方向耗尽止损', report: 'report 按需交付报告', hint: 'hint 将用户指令写成本 Graph 未验证 Hint' },
+  legion_plan: { step: 'step 排队单步(同轮可并发多次)', update_step: 'update_step 修订/重试/取消', goal: 'goal 建阶段 Goal', update_goal: 'update_goal 修订/验收阶段或根 Goal(根 Goal achieved 自动收尾)', done: 'done 存 STATE/确认事件结束本轮', supersede: 'supersede 作废被推翻的 Fact 并处理其依赖', stop: 'stop 方向耗尽止损', report: 'report 按需交付报告', hint: 'hint 将用户指令写成本 Graph 未验证 Hint' },
   legion_todo: { read: 'read 读任务 TodoList', write: 'write 替换完整 TodoList(完成须 Fact 验收)' },
   legion_messages: { read: 'read 持久收件箱', send: 'send 向授权 actor 发 HELP/REPORT/MESSAGE', wait: 'wait 结束巡检或等事件' },
   legion_models_manage: { list: 'list 配置内模型', select: 'select 选下轮协调模型' },

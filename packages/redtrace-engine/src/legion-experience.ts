@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto'
 import {Store} from './store.ts'
 import {ProjectEvidence} from './project-evidence.ts'
-import {HttpError,requiredText,now} from './types.ts'
+import {activeEvidence,HttpError,requiredText,now} from './types.ts'
 import type {Fact,Step} from './types.ts'
 
 /** Documents and FTS are retained knowledge, never a second project state graph. */
@@ -14,7 +14,7 @@ export class LegionExperience {
   }
   capture(projectId:string,input:{family:string;title:string;body:string;factIds:string[]}){
     this.store.project(projectId);if(!input.factIds.length)throw new HttpError(422,'Experience requires confirmed source Facts')
-    for(const id of input.factIds){this.store.node(projectId,id,'fact');if(id==='origin')throw new HttpError(422,'Scope alone is not experience evidence')}
+    for(const id of input.factIds){if(!activeEvidence(this.store.node(projectId,id,'fact')))throw new HttpError(422,'Superseded Fact is not experience evidence');if(id==='origin')throw new HttpError(422,'Scope alone is not experience evidence')}
     const family=requiredText(input.family,'family'),title=requiredText(input.title,'title'),body=requiredText(input.body,'body')
     const document='# '+title+'\n\nFamily: '+family+'\nSource Project: '+projectId+'\nSource Facts: '+input.factIds.join(', ')+'\n\n'+body+'\n\n转移仅作 Hint；在目标 Project 重验产品/版本/范围/前提。\n'
     const artifact=new ProjectEvidence(this.store,this.workspaceRoot).publish(projectId,Buffer.from(document),{description:'确证源经验：'+title})
@@ -42,7 +42,7 @@ export class LegionExperience {
   confirm(id:string,targetProject:string,factIds:string[]){
     const row=this.store.db.prepare('SELECT data FROM legion_transfers WHERE id=? AND target_project=?').get(id,targetProject);if(!row)throw new HttpError(404,'Transfer is not in this target Project')
     const data=JSON.parse(String(row.data));if(!factIds.length)throw new HttpError(422,'Target re-verification requires target Facts')
-    for(const fid of factIds){const fact=this.store.node<Fact>(targetProject,fid,'fact');if(fid==='origin'||!fact.stepId||this.store.node<Step>(targetProject,fact.stepId,'step').taskKey!==data.taskKey)throw new HttpError(422,'Re-verification must come from this target task')}
+    for(const fid of factIds){const fact=this.store.node<Fact>(targetProject,fid,'fact');if(fid==='origin'||!activeEvidence(fact)||!fact.stepId||this.store.node<Step>(targetProject,fact.stepId,'step').taskKey!==data.taskKey)throw new HttpError(422,'Re-verification must come from this target task')}
     data.status='target-verified';data.confirmedFactIds=factIds;this.store.db.prepare('UPDATE legion_transfers SET data=? WHERE id=?').run(JSON.stringify(data),id);return data
   }
   transfers(projectId?:string){return this.store.db.prepare('SELECT data FROM legion_transfers'+(projectId?' WHERE target_project=?':'')).all(...(projectId?[projectId]:[])).map(r=>JSON.parse(String(r.data)))}

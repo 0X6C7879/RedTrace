@@ -27,6 +27,13 @@ General 不挂载执行工具栈、MCP、HTTP、资源/能力执行工具，也�
 ## 事件、验收与恢复
 
 - Fact/Finding、Worker 成功/失败/未知结果、Hint、额度变化触发同题重新规划，合并 800ms 内事件；15 秒 heartbeat 检查停滞。自身规划结束不触发自旋。
+- Soldier 用 `submit_flag` 提交 Flag，平台结果立即写入题目进度；得分的提交唤醒同题 Planner。TSecBench 题目只有平台确认全部 Flag 后才能验收根 Goal，否则返回 409 且 Goal 保持开放。
+- 停滞从最近一次 Flag 得分或阶段 Goal 验收起算，普通 Fact/Finding 不重置。Park 后恢复的题目重新计时，只有存在可换入的其他题目时才建议 Park。
+- Commander 的 Park 默认条件是 `no_unstarted_tasks`：没有未开始题目后，按搁置先后每次唤醒一题；`manual` 仅人工恢复。
+- 空闲题目由引擎排序：未做过、难度低、接近解出、分值高优先；Commander 按此顺序派题。
+- Planner 派发 Step 时，内容相同或 `coverage` 键相同且没有新 `sourceIds` 的会被拒绝；批量派发只跳过重复项并在 `duplicates` 返回已有 Step，其他错误整批回滚。已取消或结果全部作废的 Step 可重做。
+- `legion_plan(action=supersede)` 作废错误 Fact：原节点留作审计并退出规划上下文；Standard 与 Benchmark 的规划者均可用。失去全部支撑的 Finding 随之作废，仍有部分支撑的作为 `weakenedFindingIds` 返回；依赖它们的排队 Step 取消，以它们验收的阶段 Goal 重开，运行中的 Step 返回给 Planner 处理。
+- General 连续完成 6 个 Step 仍无上述进展时，下一轮规划带 `plannerRound.challenge`，先核对关键 Fact 的原始执行再派遣；沿用原 Planner，不新增角色或额外模型轮次。自主 Soldier 没有规划轮次，仍按停滞时间升级。
 - 每轮上下文包含 STATE、Todo、FGS 概览、近期证据和 Worker 原始记录；分页工具读取更早的节点与 Trace。恢复原生 Session 时同样注入最新快照。
 - Todo 继续存储在 `commander_todos`，增加可选 `acceptance`、`stepIds`、`factIds`。完成条目必须包含验收条件和同题真实 Fact；旧库缺少验收条件或 Fact ID 的完成标记一次性改为进行中，保留阶段、顺序及已有引用供 Planner 重验，不删除攻击链；证据必须是校验过完整性的保留 Artifact，或真实审计工具结果。Scope、纯文字声称、Step 终止和 Finding 数量不能替代证据。
 - Planner 模型判断 Fact 对验收条件的语义充分性；代码只负责所有权、引用、证据来源与完整性，不用关键词假装判定攻击成功。部分进展不应完成 Todo。Goal 单独由证据验收，不能从 Todo 状态推导。

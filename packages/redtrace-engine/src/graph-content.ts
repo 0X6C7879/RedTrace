@@ -34,7 +34,8 @@ export const PLANNER_IGNORED_EVENT_SQL = `(e.type='fact.added' AND COALESCE(json
 // Project-local IN sets are materialized once, not scanned once per Fact. IDs are Project-unique.
 // Inert scan intel Facts (raw banners, PTRs, out-of-scope lines) stay out of full-graph context
 // reads and SubGoal slices unless referenced by an active Step, while remaining readable by ID.
-export const CONTEXT_FACT_SQL = `(kind!='fact' OR (
+// Superseded Facts and Findings leave every context read, even when a running Step still cites them.
+export const CONTEXT_FACT_SQL = `(json_extract(data,'$.superseded') IS NULL AND (kind!='fact' OR (
   COALESCE(json_extract(data,'$.creator'),'')!='${INERT_SCAN_CREATOR}'
   AND id NOT IN (
     SELECT ref.value FROM nodes finding, json_each(finding.data,'$.factIds') ref
@@ -44,4 +45,4 @@ export const CONTEXT_FACT_SQL = `(kind!='fact' OR (
   SELECT ref.value FROM nodes step, json_each(step.data,'$.sourceIds') ref
   WHERE step.project_id=? AND step.kind='step'
   AND COALESCE(json_extract(step.data,'$.deleted'),0)=0 AND step.status NOT IN ('done','cancelled')
-))`
+)))`

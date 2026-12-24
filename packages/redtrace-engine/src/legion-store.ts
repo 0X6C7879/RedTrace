@@ -10,8 +10,8 @@ import type { Step, Goal, Run, LegionRole, Project, ProjectGraph } from './types
 // Change terminal recommendation rules only here; tactics and inspection share them.
 const TACTIC_RECOMMENDATION_SQL = "CASE WHEN json_extract(l.data,'$.platformCompleted') IS 1 OR goal.status='achieved' THEN 'achieved' WHEN goal.status='cancelled' THEN 'exhausted' WHEN s.parked=1 OR g.planner_status='parked' THEN 'parked' END"
 
-export type ParkTrigger = 'platform_progress' | 'instance_changed' | 'new_fact' | 'other_tasks_terminal' | 'manual'
-interface TaskPark { parkReason: string; resumeCondition: string; resumeWhen: ParkTrigger[]; baseline: { correct: number | null; completed: boolean | null; instance: string; factSeq: number }; ready: boolean }
+export type ParkTrigger = 'platform_progress' | 'instance_changed' | 'new_fact' | 'other_tasks_terminal' | 'no_unstarted_tasks' | 'manual'
+interface TaskPark { at?: string; parkReason: string; resumeCondition: string; resumeWhen: ParkTrigger[]; baseline: { correct: number | null; completed: boolean | null; instance: string; factSeq: number }; ready: boolean }
 
 export interface CommandCursor { delivered: number; acknowledged: number }
 export interface Campaign {
@@ -22,7 +22,7 @@ export interface Campaign {
   cursors: Record<string, CommandCursor>
 }
 export interface SpawnMission {
-  specialist?: Step['specialist']; escalationReason?: string; role: LegionRole; taskKey: string; description: string; sourceIds: string[]
+  specialist?: Step['specialist']; coverage?: string; escalationReason?: string; role: LegionRole; taskKey: string; description: string; sourceIds: string[]
   dependsOn?: string[]; reportFindingId?: string; graphId?: string; goalId?: string; parentRunId?: string; priority?: number; executionProfile?: Step['executionProfile']
 }
 
@@ -33,6 +33,20 @@ export function executionTime(runs: Pick<Run,'startedAt'|'endedAt'|'status'>[], 
   for(const [a,b]of spans){total+=Math.max(0,b-Math.max(a,end));end=Math.max(end,b)}
   return total
 }
+
+/** Dispatch order for idle questions: untouched, easier, closer to solved, then higher score. */
+function dispatchOrder(platform: ReturnType<typeof benchmarkPlatformView>, worked: Set<string | null | undefined>) {
+  const rank = (g: ProjectGraph) => {
+    const m = platform[g.taskKey!], level = { easy: 0, hard: 2 }[m?.difficulty?.toLowerCase() ?? ''] ?? 1
+    return [worked.has(g.id) ? 1 : 0, level, -(m?.correct_flag_count ?? 0) / (m?.flag_count || 1), -(m?.total_score ?? 0)]
+  }
+  return (a: ProjectGraph, b: ProjectGraph) => {
+    const left = rank(a), right = rank(b), i = left.findIndex((value, index) => value !== right[index])
+    return i < 0 ? (a.taskKey ?? a.id).localeCompare(b.taskKey ?? b.id) : left[i] - right[i]
+  }
+}
+
+const normalized = (text: string) => text.trim().replace(/\s+/g, ' ').toLowerCase()
 
 /** Durable organization state; execution still belongs to Store and Scheduler. */
 export class LegionStore {
@@ -103,18 +117,24 @@ export class LegionStore {
       if(row.ended_at===null&&run.status!=='running')continue
       const list=intervals.get(id)??[];list.push({...run,startedAt:String(row.created_at),endedAt:row.ended_at===null?null:confirmedEnd(run,String(row.ended_at))});intervals.set(id,list)
     }
-    const evidence=new Map<string,string>(this.store.db.prepare("SELECT graph_id,MAX(created_at) AS at FROM events WHERE project_id=? AND type IN ('fact.added','finding.added') GROUP BY graph_id").all(projectId).map(r=>[String(r.graph_id),String(r.at)]))
+    const progress=this.store.graphProgress(projectId)
     const recommendations=new Map(this.recommendationTasks(projectId,false).map(r=>[String(r.task_key),r]))
+    const busy=new Set(runs.filter(r=>['running','paused','unknown'].includes(r.status)).map(r=>r.graphId))
+    // Parking only pays when another task can use the slot.
+    const swappable=projectGraphs.filter(g=>{
+      const row=recommendations.get(g.taskKey!),park=row?.data==null?undefined:JSON.parse(String(row.data)).park as TaskPark|undefined
+      return row&&!busy.has(g.id)&&(row.recommendation===null||row.recommendation==='parked'&&!!park&&(park.ready||park.resumeWhen.includes('no_unstarted_tasks')))
+    }).map(g=>g.taskKey)
     return [...tasks].map(taskKey=>{
       const steps=stepsByTask.get(taskKey)??[]
       const taskRuns=steps.flatMap(s=>runsByStep.get(s.id)??[]),timedRuns=taskRuns.flatMap(r=>intervals.get(r.id)??[{...r,endedAt:r.endedAt?confirmedEnd(r,r.endedAt):r.endedAt}]),elapsedMs=executionTime(timedRuns,at)
       const task=recommendations.get(taskKey),classification=task?.data==null?null:JSON.parse(String(task.data))
-      const graph=projectGraphs.find(g=>g.taskKey===taskKey),lastEvidenceAt=evidence.get(graph?.id??steps[0]?.graphId??'')
-      const running=taskRuns.filter(r=>r.status==='running'),stalledMinutes=running.length?executionTime(timedRuns,at,Date.parse(lastEvidenceAt??'1970-01-01'))/60000:0
+      const graph=projectGraphs.find(g=>g.taskKey===taskKey),lastProgressAt=progress.get(graph?.id??steps[0]?.graphId??''),resumedAt=Date.parse(classification?.resumedAt??'1970-01-01')
+      const running=taskRuns.filter(r=>r.status==='running'),stalledMinutes=running.length?executionTime(timedRuns,at,Math.max(resumedAt,Date.parse(lastProgressAt??'1970-01-01')))/60000:0
       const live=steps.filter(s=>['pending','running','paused'].includes(s.status)),general=graph?.planner,hasGeneral=!!general&&['pending','running','paused'].includes(general.status)
-      const generalRuns=plannerRuns.get(graph?.id)??[],generalMinutes=executionTime(generalRuns.flatMap(r=>intervals.get(r.id)??[{...r,endedAt:r.endedAt?confirmedEnd(r,r.endedAt):r.endedAt}]),at)/60000
-      const recommendation=task?.recommendation??(!running.length?'dispatch':hasGeneral&&stalledMinutes>=limit.park&&(generalMinutes>=limit.park-5||stalledMinutes>=limit.park+15)?'park':hasGeneral?'working':stalledMinutes>=limit.general?'general':stalledMinutes>=limit.secondAngle?'second-angle':stalledMinutes>=limit.tactical?'tactical':'working')
-      return{taskKey,elapsedMs,stalledMinutes,lastEvidenceAt,classification,recommendation:recommendation==='general'?senior:recommendation,stepIds:steps.map(s=>s.id),facts:steps.flatMap(s=>s.factIds),generals:Number(hasGeneral)}
+      const generalRuns=plannerRuns.get(graph?.id)??[],generalMinutes=executionTime(generalRuns.flatMap(r=>intervals.get(r.id)??[{...r,endedAt:r.endedAt?confirmedEnd(r,r.endedAt):r.endedAt}]),at,resumedAt)/60000
+      const recommendation=task?.recommendation??(!running.length?'dispatch':hasGeneral&&swappable.some(key=>key!==taskKey)&&stalledMinutes>=limit.park&&(generalMinutes>=limit.park-5||stalledMinutes>=limit.park+15)?'park':hasGeneral?'working':stalledMinutes>=limit.general?'general':stalledMinutes>=limit.secondAngle?'second-angle':stalledMinutes>=limit.tactical?'tactical':'working')
+      return{taskKey,elapsedMs,stalledMinutes,lastProgressAt,classification,recommendation:recommendation==='general'?senior:recommendation,stepIds:steps.map(s=>s.id),facts:steps.flatMap(s=>s.factIds),generals:Number(hasGeneral)}
     })
   }
   /** Refresh durable handover data without replacing Commander-authored notes or copying FGS. */
@@ -197,10 +217,14 @@ export class LegionStore {
     const graphs=this.store.projectGraphs(projectId),goals=new Map(this.nodeFields(projectId,'goal',['id','status']).map(g=>[g.id,g.status]))
     const steps=this.nodeFields(projectId,'step',['graphId','status','handoffPending'])
     const records=new Map<string,any>(this.store.db.prepare('SELECT task_key,data FROM legion_tasks WHERE project_id=?').all(projectId).map(r=>[String(r.task_key),JSON.parse(String(r.data))]))
+    const isParked=(graph:ProjectGraph)=>graph.planner?.status==='parked'||steps.some(s=>s.graphId===graph.id&&s.status==='parked'&&!s.handoffPending)
+    // With nothing left to start, parked tasks take turns: the longest-parked one wakes first.
+    const waiting=graphs.filter(g=>isParked(g)&&goals.get(g.goalId)==='open'&&(records.get(g.taskKey!)?.park as TaskPark|undefined)?.resumeWhen.includes('no_unstarted_tasks')).sort((a,b)=>(records.get(a.taskKey!).park.at??'').localeCompare(records.get(b.taskKey!).park.at??''))
+    const nextTurn=waiting.length&&!new LegionStore(this.store,projectId).questionCapacity().unassignedTaskKeys.length?waiting[0].id:undefined
     const result=new Map<string,{parkReady:boolean;reason:string}>()
     for(const graph of graphs) {
       const key=graph.taskKey!,data=records.get(key),park:TaskPark|undefined=data?.park
-      const parked=graph.planner?.status==='parked'||steps.some(s=>s.graphId===graph.id&&s.status==='parked'&&!s.handoffPending)
+      const parked=isParked(graph)
       const conditions=park?.resumeWhen??['manual'],current=platform[key]
       const triggered=parked&&goals.get(graph.goalId)==='open'&&park?conditions.find(condition=>{
         switch(condition) {
@@ -209,6 +233,7 @@ export class LegionStore {
           case 'new_fact': return graph.factSeq>park.baseline.factSeq
           case 'other_tasks_terminal': return graphs.filter(g=>g.id!==graph.id&&g.type==='benchmark_task').every(g=>goals.get(g.goalId)!=='open'||platform[g.taskKey!]?.is_completed===true)
             && [...records].every(([other,record])=>other===key||!platform[other]||record.platformCompleted===true||platform[other].is_completed===true||graphs.some(g=>g.taskKey===other&&goals.get(g.goalId)!=='open'))
+          case 'no_unstarted_tasks': return graph.id===nextTurn
           case 'manual': return false
         }
       }):undefined
@@ -234,13 +259,14 @@ export class LegionStore {
     ].slice(0,100)}
     const goals=this.nodeFields(id,'goal',['id','status']),platform=benchmarkPlatformView(this.store,id),readiness=this.parkReadiness(id,platform)
     const timing=new Map(runs.some(r=>r.status==='running')?this.tactics(id).map(t=>[t.taskKey,t]):[])
+    const order=dispatchOrder(platform,new Set(steps.map(s=>s.graphId)))
     const tasks=graphs.map(g=>{
       const own=steps.filter(s=>s.graphId===g.id),live=runs.filter(r=>r.graphId===g.id),goal=goals.find(x=>x.id===g.goalId),progress=platform[g.taskKey!],wake=readiness.get(g.taskKey!)!
       const status=progress?.is_completed===true?'platform-completed':goal?.status==='achieved'?'goal-achieved':goal?.status==='cancelled'?'exhausted':g.planner?.status==='parked'||own.some(s=>s.status==='parked')?'parked':live.length?'active':'pending'
       const reason=wake.parkReady||status==='parked'?wake.reason:live.some(r=>r.status==='unknown'||r.pendingTools.length)?'waiting:execution-settlement':status==='pending'?'waiting:dispatch':'waiting:none'
       const tm=status==='active'&&live.some(r=>r.status==='running')?timing.get(g.taskKey!):undefined,time=tm?` · run:${Math.round(tm.elapsedMs/60000)}m stall:${Math.floor(tm.stalledMinutes)}m${tm.recommendation==='working'?'':' rec:'+tm.recommendation}`:''
       return {g,status,wake,progress,reason,time,priority:wake.parkReady?0:live.some(r=>r.status==='unknown'||r.pendingTools.length)?1:live.length?2:3}
-    }).sort((a,b)=>a.priority-b.priority||(a.g.taskKey??a.g.id).localeCompare(b.g.taskKey??b.g.id))
+    }).sort((a,b)=>a.priority-b.priority||order(a.g,b.g))
     const lines=tasks.slice(0,100).map(t=>`${t.g.taskKey} ${t.status} · ${t.progress?.correct_flag_count??'?'}/${t.progress?.flag_count??'?'} · wake:${t.wake.parkReady?'yes':'no'} · ${t.reason}${t.time}`)
     return{projectId:id,sessionId:campaign.sessionId,cursors:campaign.cursors,budget,lines,
       ...(detail?{
@@ -262,7 +288,7 @@ export class LegionStore {
     const parked = new Set(steps.filter(s => s.status === 'parked').map(s => s.taskKey))
     const records = new Map(this.store.db.prepare('SELECT task_key,data FROM legion_tasks WHERE project_id=?').all(id).map(r => [String(r.task_key), JSON.parse(String(r.data))]))
     const unassignedTaskKeys = graphs.filter(g => !active.has(g.taskKey!) && records.get(g.taskKey!)?.platformCompleted !== true
-      && goals.get(g.goalId) === 'open' && g.planner?.status!=='parked' && !parked.has(g.taskKey!)).map(g => g.taskKey!)
+      && goals.get(g.goalId) === 'open' && g.planner?.status!=='parked' && !parked.has(g.taskKey!)).sort(dispatchOrder(benchmarkPlatformView(this.store, id), new Set(steps.map(s => s.graphId)))).map(g => g.taskKey!)
     const targetTasks = maxTasks === null ? null : Math.min(maxTasks, active.size + unassignedTaskKeys.length)
     return { maxTasks, activeTasks: active.size, targetTasks, taskSlots: targetTasks === null ? null : Math.max(0, targetTasks - active.size), activeTaskKeys: [...active], unassignedTaskKeys }
   }
@@ -306,6 +332,16 @@ export class LegionStore {
   }
   private steps(projectId: string, taskKey: string) {
     return this.store.db.prepare(`SELECT data FROM nodes WHERE project_id=? AND kind='step' AND task_key=? AND ${ACTIVE_NODE_SQL}${this.store.graphScope?' AND graph_id=?':''} ORDER BY rowid`).all(projectId,taskKey,...(this.store.graphScope?[this.store.graphScope]:[])).map(row=>({version:1,...JSON.parse(String(row.data))}) as Step)
+  }
+  /** The same work again without evidence the earlier Step lacked. Cancelled Steps and results whose Facts were all superseded may be redone. */
+  duplicateStep(projectId: string, mission: SpawnMission, graph: ProjectGraph): Step | undefined {
+    const resolve = (ref: string) => ref === 'origin' ? graph.originId : ref, sources = mission.sourceIds.map(resolve), coverage = mission.coverage && normalized(mission.coverage)
+    const dependencies = (step: { dependsOn?: string[] }) => [...new Set(step.dependsOn ?? [])].sort().join()
+    return this.steps(projectId, mission.taskKey).find(step => step.graphId === graph.id && step.status !== 'cancelled'
+      && !(step.status === 'done' && step.factIds.length && !this.store.hasActiveFact(step))
+      && sources.every(ref => step.sourceIds.includes(ref))
+      && (coverage && step.coverage ? coverage === normalized(step.coverage)
+        : step.goalId === mission.goalId && step.specialist?.name === mission.specialist?.name && normalized(step.description) === normalized(mission.description) && dependencies(step) === dependencies(mission)))
   }
   spawn(projectId: string, mission: SpawnMission, maxBenchmarkTasks: number | null = null) {
     if (String(mission.role) === 'scout') throw new HttpError(422, 'Scout is retired')
@@ -353,6 +389,8 @@ export class LegionStore {
         if(goal.id!==planner.goalId)throw new HttpError(403,'Delegation escapes the assigned Goal')
         if(planner.executionProfile==='isolated'&&mission.executionProfile==='direct')throw new HttpError(403,'Delegation cannot weaken execution isolation')
         mission={...mission,goalId:mission.goalId??planner.goalId,executionProfile:mission.executionProfile??planner.executionProfile}
+        const duplicate = this.duplicateStep(projectId, mission, graph)
+        if (duplicate) throw new HttpError(409, `Step ${duplicate.id} (${duplicate.status}) already covers this work; use its result, retry it, or cite new evidence`, { duplicateOf: duplicate.id, status: duplicate.status })
         // Parallelism is governed by the existing worker and Max Step limits.
       }
       const { escalationReason, ...assignment } = mission
@@ -375,7 +413,7 @@ export class LegionStore {
       }
       const graph=this.store.projectGraphs(projectId).find(g=>g.taskKey===taskKey||g.id===steps[0]?.graphId),platform=benchmarkPlatformView(this.store,projectId)[taskKey]
       const row=this.store.db.prepare('SELECT data FROM legion_tasks WHERE project_id=? AND task_key=?').get(projectId,taskKey),data=row?JSON.parse(String(row.data)):{}
-      const park:TaskPark={parkReason:reason,resumeCondition,resumeWhen,baseline:{correct:platform?.correct_flag_count??null,completed:platform?.is_completed??null,instance:JSON.stringify(data.platformInstance??null),factSeq:graph?.factSeq??0},ready:false}
+      const park:TaskPark={at:now(),parkReason:reason,resumeCondition,resumeWhen,baseline:{correct:platform?.correct_flag_count??null,completed:platform?.is_completed??null,instance:JSON.stringify(data.platformInstance??null),factSeq:graph?.factSeq??0},ready:false}
       this.store.db.prepare('INSERT INTO legion_tasks VALUES (?,?,?) ON CONFLICT(project_id,task_key) DO UPDATE SET data=excluded.data').run(projectId,taskKey,JSON.stringify({...data,park}))
       this.store.forGraph(projectId,graph!.id).event(projectId,'legion.parked',null,{taskKey,reason,resumeCondition,resumeWhen})
       return steps
@@ -392,6 +430,8 @@ export class LegionStore {
       if (!steps.length&&planner?.status!=='parked') throw new HttpError(404, 'Task is not parked')
       const ids = new Set(steps.map(s => s.id))
       if (steps.some(s => s.handoffPending) || this.store.runs(projectId).some(r => (ids.has(r.stepId ?? '')||r.activity==='plan'&&r.graphId===graph?.id) && ['running', 'paused', 'unknown'].includes(r.status))) throw new HttpError(409, 'Confirm old executions stopped and resolve unknown results before reactivation')
+      // A resumed task gets a full time box; stagnation before the Park is already spent.
+      this.store.db.prepare("UPDATE legion_tasks SET data=json_set(data,'$.resumedAt',?) WHERE project_id=? AND task_key=?").run(now(),projectId,taskKey)
       if(planner){planner.status='pending';this.store.savePlanner(planner);this.store.forGraph(projectId,graph!.id).event(projectId,'hint.added',null,{reason})}
       for (const step of steps) {
         step.status = completed?'cancelled':'pending'; delete step.parkReason; delete step.resumeCondition

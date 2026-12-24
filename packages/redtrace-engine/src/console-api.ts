@@ -40,7 +40,7 @@ export function consoleRoutes(router: Router, store: Store, configuration: Confi
   router.add('GET', '/console/findings', c => {
     const projects = new Map(store.projects().map(p => [p.id, p]))
     const project=c.url.searchParams.get('projectId'),graph=c.url.searchParams.get('graphId');if(project){store.project(project);if(graph)store.projectGraph(project,graph)}
-    return store.db.prepare("SELECT data FROM nodes WHERE kind='finding' AND COALESCE(json_extract(data,'$.deleted'),0)=0 AND COALESCE(json_extract(data,'$.lifecycle'),'active')='active'"+(project?" AND project_id=?":"")+(graph?" AND graph_id=?":"")+" ORDER BY rowid DESC").all(...(project?[project]:[]),...(graph?[graph]:[])).map(row => {
+    return store.db.prepare("SELECT data FROM nodes WHERE kind='finding' AND COALESCE(json_extract(data,'$.deleted'),0)=0 AND COALESCE(json_extract(data,'$.lifecycle'),'active')='active' AND json_extract(data,'$.superseded') IS NULL"+(project?" AND project_id=?":"")+(graph?" AND graph_id=?":"")+" ORDER BY rowid DESC").all(...(project?[project]:[]),...(graph?[graph]:[])).map(row => {
       const f = JSON.parse(String(row.data)) as Finding, p = projects.get(f.projectId)!
       const { details: _, report: __, ...summary } = f
       return { ...summary, hasReport: !!f.report, projectTitle: p.title, projectStatus: p.status, mode: p.mode, graphTitle: f.graphId ? store.projectGraph(p.id, f.graphId).title : p.title }
