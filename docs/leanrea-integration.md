@@ -6,7 +6,7 @@
 
 沿用现有 `redtrace-reverse` 管理插件、固定角色和 Worker 会话生命周期，只挂载 DSH 原生 skill-filesystem Provider。Commander / Planner 不挂载此插件。初始目录仅含 Skill 名称/描述，正文由原生 `skill({name:"leanrea"})` 按需读取，不再增加逆向专用常驻提示词。停用插件撤销 Skill，不取消进行中的 Step，不影响原生 Shell、文件或其他工具。
 
-底层工具直接通过 DSH 原生 Shell 执行。无分析 CLI 封装、MCP 服务、专用 Tool Schema、环境变量、兼容层或回退实现。原 npm 分析包及其独占传递依赖、旧 Skill/references、测试样本和特殊全局 MCP 排除逻辑均删除。通用 `ghidra-headless`、`ctf-reverse`、GDB、radare2 与现有安全边界不变。
+底层工具直接通过 DSH 原生 Shell 执行。无分析 CLI 封装、MCP 服务、专用 Tool Schema、环境变量、兼容层或回退实现。原 npm 分析包及其独占传递依赖、旧 Skill/references、测试样本和特殊全局 MCP 排除逻辑均删除。通用 `ghidra-headless`、GDB、radare2 与现有安全边界不变。
 
 ## Kali 适配
 

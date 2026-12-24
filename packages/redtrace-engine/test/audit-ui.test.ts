@@ -57,10 +57,10 @@ test('legacy output envelopes unwrap but ordinary JSON and Skill presentation st
   assert.equal(page.eventPayload({ kind: 'tool.completed', content: JSON.stringify(envelope) }), 'large output')
   const business = { kind: 'tool.completed', title: 'read_graph', content: '{"output":"a graph field"}' }
   assert.equal(page.eventPayload(business), business.content)
-  const skill = { kind: 'tool.completed', title: 'skill', arguments: { name: 'ctf-web' }, content: 'private skill body' }
+  const skill = { kind: 'tool.completed', title: 'skill', arguments: { name: 'playwright-skill' }, content: 'private skill body' }
   assert.equal(page.isSkill(skill), true)
   assert.equal(page.isTool(skill), false)
-  assert.equal(page.displaySkillName(skill), 'ctf-web')
+  assert.equal(page.displaySkillName(skill), 'playwright-skill')
 })
 
 test('native file metadata appears in the existing tool payload', () => {

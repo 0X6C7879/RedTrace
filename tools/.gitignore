@@ -1,8 +1,10 @@
 # Downloaded binaries
 bin/
 
-# Cloned repos (SecLists, PayloadsAllTheThings, Vulhub, etc.)
-wordlists/
+# Cloned repos (SecLists, PayloadsAllTheThings, etc.)
+wordlists/*
+!wordlists/flag_hunting.txt
+!wordlists/seclists.sparse
 payloads/
 poc/
 

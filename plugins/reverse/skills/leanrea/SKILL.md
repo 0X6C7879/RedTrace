@@ -22,7 +22,7 @@ Native (Kali Linux ELF; PE uses `objdump -x T` instead of `readelf`):
 ```sh
 T=./bin; D=$(mktemp -d "${TMPDIR:-/tmp}/re.XXXXXX"); cp --reflink=auto -- "$T" "$D/target"; T="$D/target"; file "$T"; echo '--- HEADERS'; readelf -hlSW "$T" | head -100; echo '--- LIBS'; readelf -dW "$T" | head -80; echo '--- SYMBOLS'; nm -D "$T" | head -150; echo '--- STRINGS'; strings -a -n 6 "$T" | head -400; objdump -d "$T" > "$D/dis.txt"; echo "Disassembly: $D/dis.txt"
 ```
-For pseudocode, load the existing `ghidra-headless` Skill and use its deployed export scripts, or use `r2` directly. Do not assume a `DecompileAll.java` script exists. Ghidra on Kali is under `/usr/share/ghidra`; use its `support/analyzeHeadless` with the existing scripts. Only request CTF-specific references from `ctf-reverse` when needed.
+For pseudocode, load the existing `ghidra-headless` Skill and use its deployed export scripts, or use `r2` directly. Do not assume a `DecompileAll.java` script exists. Ghidra on Kali is under `/usr/share/ghidra`; use its `support/analyzeHeadless` with the existing scripts.
 
 Native (Mach-O, only on a macOS analysis host; Apple tools are not available on Kali):
 ```sh

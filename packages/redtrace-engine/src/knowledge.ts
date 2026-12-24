@@ -178,15 +178,12 @@ function resolveKnowledgeLayout(config: EngineConfig, fallbackId = 'engine') {
   const resources = [
     directory('project-skills', 'REDTRACE_SKILLS_DIR', ['skills']),
     directory('agent-skills', 'REDTRACE_AGENT_SKILLS_DIR', ['.agents/skills']),
-    directory('vulhub', 'REDTRACE_VULHUB_DIR', ['tools/poc/vulhub', 'tools/vulhub', 'tools/poc/Vulhub']),
-    directory('vulhub-skills', 'REDTRACE_VULHUB_SKILLS_DIR', ['tools/poc/vulhub/.claude/skills']),
     directory('payloads-all-the-things', 'REDTRACE_PAYLOADS_DIR', ['tools/payloads/PayloadsAllTheThings', 'tools/payloads/payloads-all-the-things'], 'PayloadsAllTheThings'),
-    directory('exploitdb', 'REDTRACE_EXPLOITDB_DIR', [generation && path.join(generation, 'exploitdb'), path.join(dataRoot, 'exploitdb'), 'tools/poc/exploitdb', 'tools/exploitdb', '/usr/share/exploitdb', '/opt/homebrew/opt/exploitdb/share/exploitdb', '/usr/local/opt/exploitdb/share/exploitdb'].filter((value): value is string => !!value)),
     directory('nuclei-templates', 'REDTRACE_NUCLEI_TEMPLATES_DIR', nucleiPaths),
     directory('seclists', 'REDTRACE_WORDLISTS_DIR', ['tools/wordlists/SecLists', '/usr/share/seclists'], 'SecLists'),
   ]
   const nucleiRoot = resources.find(item => item.name === 'nuclei-templates')!.path ?? path.resolve(repository, 'tools/poc/nuclei-templates')
-  const sources = [...new Set(resources.filter(item => item.path && item.name !== 'seclists' && item.name !== 'exploitdb' && !(generation && item.name === 'nuclei-templates')).map(item => item.path!))]
+  const sources = [...new Set(resources.filter(item => item.path && item.name !== 'seclists' && !(generation && item.name === 'nuclei-templates')).map(item => item.path!))]
   const wordlists = resources.filter(item => item.name === 'seclists' && item.path).map(item => item.path!)
   const index = path.join(repository, '.redtrace', 'knowledge.sqlite')
   return { repository, generation, dataRoot, resources, nucleiRoot, sources, wordlists, index }

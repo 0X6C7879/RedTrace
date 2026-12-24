@@ -592,9 +592,12 @@ if defined PROXY_URL (
 if exist "%WORDLISTS_DIR%\SecLists\.git" (
     echo [SKIP]  SecLists already exists
 ) else (
-    echo [>>]   Cloning SecLists ^(large repo^) ...
-    git %GIT_PROXY% clone --depth 1 https://github.com/danielmiessler/SecLists.git "%WORDLISTS_DIR%\SecLists" >nul 2>&1
-    if !errorlevel! equ 0 (echo [OK]    SecLists) else (echo [WARN]  SecLists clone failed)
+    echo [>>]   Cloning SecLists subset ...
+    git %GIT_PROXY% clone --depth 1 --filter=blob:none --no-checkout https://github.com/danielmiessler/SecLists.git "%WORDLISTS_DIR%\SecLists" >nul 2>&1
+    if !errorlevel! equ 0 (
+        git -C "%WORDLISTS_DIR%\SecLists" sparse-checkout set --no-cone --stdin < "%WORDLISTS_DIR%\seclists.sparse" >nul 2>&1 && git %GIT_PROXY% -C "%WORDLISTS_DIR%\SecLists" checkout >nul 2>&1
+        if !errorlevel! equ 0 (echo [OK]    SecLists) else (echo [WARN]  SecLists checkout failed & rmdir /s /q "%WORDLISTS_DIR%\SecLists")
+    ) else (echo [WARN]  SecLists clone failed)
 )
 
 :: ── PayloadsAllTheThings ──
@@ -618,15 +621,6 @@ where nuclei >nul 2>&1 && (
     ) else (
         echo [SKIP]  nuclei-templates already exists
     )
-)
-
-:: ── Vulhub ──
-if exist "%POC_DIR%\vulhub\.git" (
-    echo [SKIP]  Vulhub already exists
-) else (
-    echo [>>]   Cloning Vulhub PoC collection ...
-    git %GIT_PROXY% clone --depth 1 https://github.com/vulhub/vulhub.git "%POC_DIR%\vulhub" >nul 2>&1
-    if !errorlevel! equ 0 (echo [OK]    Vulhub) else (echo [WARN]  Vulhub clone failed)
 )
 
 :: ── Pwntools tutorial ──
@@ -656,7 +650,7 @@ echo   Directory layout:
 echo     tools\bin\          Portable binaries (chisel, ligolo-ng, plink)
 echo     tools\wordlists\    SecLists, nuclei-templates
 echo     tools\payloads\     PayloadsAllTheThings
-echo     tools\poc\          Vulhub PoC, pwntools tutorial
+echo     tools\poc\          pwntools tutorial
 echo.
 echo   Add to PATH:
 echo     setx PATH "%%PATH%%;%BIN_DIR%"

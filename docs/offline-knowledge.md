@@ -27,7 +27,7 @@
 
 ## 数据维护与离线安装
 
-- 维护机显式执行 `./install-knowledge.sh --online`，获取 NVD 2.0 年度 JSON feed（META SHA256 校验）、Nuclei Templates、ExploitDB。查询进程没有这条下载分支。
+- 维护机显式执行 `./install-knowledge.sh --online`，获取 NVD 2.0 年度 JSON feed（META SHA256 校验）、Nuclei Templates。查询进程没有这条下载分支。
 - `node scripts/knowledge.mjs status` 查看本地状态。
 - `node scripts/knowledge.mjs export --output /absolute/path/knowledge.tar.gz` 导出当前数据代际。
 - 新机器需要 Node 24.15+、Python 3.12+、对应平台的 Python wheelhouse；把 wheelhouse 放在 `.redtrace/runtime/knowledge/wheelhouse`，执行 `./install-knowledge.sh --offline --package /absolute/path/knowledge.tar.gz`。安装使用 pip --no-index，不需要 Go、Docker 或常驻检索服务。可用 `REDTRACE_KNOWLEDGE_BOOTSTRAP_PYTHON=/absolute/path/python3.14` 选择与 wheelhouse 对应的解释器（macOS 的 /usr/bin/python3 可能过旧）。Bash 安装脚本面向 macOS/Linux，Windows 使用 WSL 或自行准备 Python 运行时并设置 `REDTRACE_KNOWLEDGE_PYTHON`。
@@ -41,6 +41,6 @@
 - [NVD 2.0](https://nvd.nist.gov/developers/vulnerabilities)：使用原始 CVE、CPE 配置、版本边界和否定/AND/OR 条件，不从模板名猜版本范围。
 - [Grype](https://github.com/anchore/grype)：参考漏洞数据库与扫描生命周期分离的原则；没有把 Grype 扫描器接入 harness。
 - [univers / VulnerableCode](https://github.com/aboutcode-org/univers)：按生态比较版本，而不是手写跨生态版本解析器。
-- [Nuclei Templates](https://github.com/projectdiscovery/nuclei-templates) 与 [ExploitDB](https://gitlab.com/exploit-database/exploitdb)：保留原始模板/PoC 和哈希，通过 CVE 标识关联，只检索/读取，不自动执行。
+- [Nuclei Templates](https://github.com/projectdiscovery/nuclei-templates)：保留原始模板 和哈希，通过 CVE 标识关联，只检索/读取，不自动执行。
 
 NVD 覆盖度和受影响版本数据随公开源变化；离线无命中、数据未分析或 unknown 都不是安全结论。此实现未声称覆盖所有生态的全部漏洞，也未测量真实模型命中率或 token 收益。

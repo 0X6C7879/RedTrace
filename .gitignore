@@ -56,7 +56,6 @@ skills/*/memory/.lock/
 # Playwright 测试产物
 test-results/
 playwright-report/
-skills/pentest-tools/tools/burp-mcp-full/.gradle/
 
 # 根目录 npm 依赖产物（不入库）
 node_modules/
@@ -65,6 +64,10 @@ node_modules/
 tools/*
 !tools/tool_list.md
 !tools/requirements.txt
+!tools/wordlists/
+tools/wordlists/*
+!tools/wordlists/flag_hunting.txt
+!tools/wordlists/seclists.sparse
 !tools/scripts/
 !tools/knowledge/
 tools/knowledge/*

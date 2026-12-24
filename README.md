@@ -285,4 +285,4 @@ CI 在 Windows、macOS 与 Ubuntu 三个平台上运行最低支持版本 Node 2
 
 ## LeanREA 原生逆向部署
 
-官方 Skill 固定提交并随仓库提供于 `plugins/reverse/skills/leanrea`，不是本机全局安装。`build-dsh.sh` / `build-dsh.cmd`、`deploy.sh` / `deploy.ps1` 使用根目录锁文件安装 Electron/JS CLI；Kali 本地部署由 `install-security-toolchain.sh system` 安装通用逆向工具（含 Ghidra/JDK、jadx、WABT）。Docker 以 Kali Linux 为运行环境并安装相同核心工具，镜像中直接携带 Skill；无需运行时下载或访问上游。保留 `ghidra-headless`、`ctf-reverse` 和其他通用 Skill。详见 [LeanREA 集成说明](docs/leanrea-integration.md)。
+官方 Skill 固定提交并随仓库提供于 `plugins/reverse/skills/leanrea`，不是本机全局安装。`build-dsh.sh` / `build-dsh.cmd`、`deploy.sh` / `deploy.ps1` 使用根目录锁文件安装 Electron/JS CLI；Kali 本地部署由 `install-security-toolchain.sh system` 安装通用逆向工具（含 Ghidra/JDK、jadx、WABT）。Docker 以 Kali Linux 为运行环境并安装相同核心工具，镜像中直接携带 Skill；无需运行时下载或访问上游。保留 `ghidra-headless` 和其他通用 Skill。详见 [LeanREA 集成说明](docs/leanrea-integration.md)。

@@ -159,9 +159,9 @@ export function toolsSectionText(toolsDir: string): string {
     const directory = process.env[variable] ?? path.join(toolsDir, sub)
     if (existsSync(directory)) lines.push(`${text}：$${variable}（${directory}）`)
   }
-  group('wordlists', 'REDTRACE_WORDLISTS_DIR', '字典 SecLists')
+  group('wordlists', 'REDTRACE_WORDLISTS_DIR', '字典（SecLists 精简子集、flag_hunting.txt）')
   group('payloads', 'REDTRACE_PAYLOADS_DIR', 'Payload 库 PayloadsAllTheThings')
-  group('poc', 'REDTRACE_POC_DIR', 'PoC 参考 Vulhub')
+  group('poc', 'REDTRACE_POC_DIR', 'PoC 参考')
   group('bin', 'REDTRACE_TOOLS_BIN', '靶机隧道文件（按目标 OS/arch 选择上传，非本机工具）')
   const skillResources = path.join(toolsDir, 'skill-resources')
   if (existsSync(skillResources)) lines.push(`补充 Skill 参考资料（按需读取）：${skillResources}`)

@@ -26,7 +26,7 @@ try {
     try {
       const check = db.prepare('PRAGMA quick_check').get()
       if (Object.values(check)[0] !== 'ok') throw new Error('SQLite quick_check failed')
-      const missing = ['nuclei-templates', 'exploitdb', 'nvd'].filter(name => !existsSync(path.join(generation, name)))
+      const missing = ['nuclei-templates', 'nvd'].filter(name => !existsSync(path.join(generation, name)))
       console.log(JSON.stringify({ ...manifest, database: file, missing, networkPolicy: 'local-only; no acquisition path', note: 'status performs local checks only' }))
       if (missing.length || manifest.partial) process.exitCode = 1
     } finally { db.close() }

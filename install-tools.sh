@@ -809,9 +809,14 @@ install_assets() {
     log_info "Downloading wordlists, payloads, and PoC collections ..."
 
     # ── SecLists (wordlists) ──
-    clone_if_missing "$WORDLISTS_DIR/SecLists" \
-        "https://github.com/danielmiessler/SecLists.git" \
-        "SecLists"
+    local seclists="$WORDLISTS_DIR/SecLists" git_extra=()
+    if [[ -d "$seclists" && -n "$(ls -A "$seclists" 2>/dev/null)" ]]; then
+        log_skip "SecLists already exists"
+    else
+        [[ -n "$DETECTED_PROXY" ]] && git_extra=(-c "http.proxy=${DETECTED_PROXY}" -c "https.proxy=${DETECTED_PROXY}")
+        bash "$SCRIPT_DIR/scripts/fetch-seclists.sh" "$seclists" ${git_extra[@]+"${git_extra[@]}"} \
+            && log_ok "Cloned SecLists subset" || log_warn "Clone SecLists failed"
+    fi
 
     # ── PayloadsAllTheThings ──
     clone_if_missing "$PAYLOADS_DIR/PayloadsAllTheThings" \
@@ -837,11 +842,6 @@ install_assets() {
         log_skip "nuclei not installed, skipping templates"
     fi
 
-    # ── Vulhub (PoC knowledge base) ──
-    clone_if_missing "$POC_DIR/vulhub" \
-        "https://github.com/vulhub/vulhub.git" \
-        "Vulhub PoC collection"
-
     # ── Pwntools tutorials ──
     clone_if_missing "$POC_DIR/pwntools-tutorial" \
         "https://github.com/Gallopsled/pwntools-tutorial.git" \
@@ -861,7 +861,7 @@ post_install() {
     printf "    tools/bin/          Portable binaries (chisel, ligolo-ng, plink)\n"
     printf "    tools/wordlists/    SecLists, nuclei-templates\n"
     printf "    tools/payloads/     PayloadsAllTheThings\n"
-    printf "    tools/poc/          Vulhub PoC, pwntools tutorials\n\n"
+    printf "    tools/poc/          pwntools tutorials\n\n"
 
     # Shell profile PATH hint
     local profile=""

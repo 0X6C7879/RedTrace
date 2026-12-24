@@ -1,0 +1,7 @@
+/Discovery/Web-Content/raft-small-words.txt
+/Discovery/Web-Content/common.txt
+/Discovery/DNS/subdomains-top1million-5000.txt
+/Fuzzing/LFI/LFI-Jhaddix.txt
+/Fuzzing/Databases/SQLi/Generic-SQLi.txt
+/Usernames/top-usernames-shortlist.txt
+/Passwords/Leaked-Databases/rockyou-75.txt

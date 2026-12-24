@@ -454,8 +454,8 @@ test('standard worker and benchmark soldier share all skills while planners have
   t.after(() => rmSync(skillsDir, { recursive: true, force: true }))
   mkdirSync(path.join(skillsDir, 'tsecbench-api'), { recursive: true })
   writeFileSync(path.join(skillsDir, 'tsecbench-api', 'SKILL.md'), '---\nname: tsecbench-api\ndescription: "TSecBench 平台接入"\n---\nplatform-skill\n')
-  mkdirSync(path.join(skillsDir, 'ctf-web'), { recursive: true })
-  writeFileSync(path.join(skillsDir, 'ctf-web', 'SKILL.md'), '---\nname: ctf-web\ndescription: "CTF Web"\n---\nctf-skill\n')
+  mkdirSync(path.join(skillsDir, 'shared-web'), { recursive: true })
+  writeFileSync(path.join(skillsDir, 'shared-web', 'SKILL.md'), '---\nname: shared-web\ndescription: "Shared Web"\n---\nweb-skill\n')
   mkdirSync(path.join(skillsDir, 'api-testing'), { recursive: true })
   writeFileSync(path.join(skillsDir, 'api-testing', 'SKILL.md'), '---\nname: api-testing\ndescription: "API 测试"\n---\nshared-skill\n')
 
@@ -476,7 +476,7 @@ test('standard worker and benchmark soldier share all skills while planners have
     }
     assert.ok(skillTool, `${type} must have skill tool`)
     const execCtx = { agent: handle.agent, signal: new AbortController().signal }
-    for (const name of ['api-testing', 'tsecbench-api', 'ctf-web']) {
+    for (const name of ['api-testing', 'tsecbench-api', 'shared-web']) {
       const result = await skillTool.execute({ name }, execCtx)
       assert.equal(result.name, name)
     }

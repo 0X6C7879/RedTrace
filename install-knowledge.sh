@@ -32,16 +32,12 @@ if [[ -n "$PACKAGE" ]]; then
   "$RUNTIME/bin/python" "$ROOT/tools/knowledge/knowledge.py" import --root "$DATA" --package "$PACKAGE"
 elif [[ "$ONLINE" == true ]]; then
   TEMPLATES="${REDTRACE_NUCLEI_TEMPLATES_DIR:-$ROOT/.redtrace/maintenance/nuclei-templates}"
-  EXPLOITDB="${REDTRACE_EXPLOITDB_DIR:-$ROOT/.redtrace/maintenance/exploitdb}"
   NVD="${REDTRACE_NVD_DIR:-$ROOT/.redtrace/maintenance/nvd}"
-  for entry in "$TEMPLATES|https://github.com/projectdiscovery/nuclei-templates.git" "$EXPLOITDB|https://gitlab.com/exploit-database/exploitdb.git"; do
-    directory="${entry%%|*}"; url="${entry#*|}"
-    if [[ ! -d "$directory" ]]; then git clone --depth=1 "$url" "$directory"; fi
-    [[ -d "$directory/.git" ]] && git -C "$directory" rev-parse HEAD > "$directory/.release"
-  done
+  if [[ ! -d "$TEMPLATES" ]]; then git clone --depth=1 https://github.com/projectdiscovery/nuclei-templates.git "$TEMPLATES"; fi
+  [[ -d "$TEMPLATES/.git" ]] && git -C "$TEMPLATES" rev-parse HEAD > "$TEMPLATES/.release"
   years=(); for ((year=2002; year<=$(date +%Y); year++)); do years+=("$year"); done
   "$RUNTIME/bin/python" "$ROOT/tools/knowledge/knowledge.py" fetch --directory "$NVD" --years "${years[@]}"
-  "$RUNTIME/bin/python" "$ROOT/tools/knowledge/knowledge.py" build --root "$DATA" --nuclei "$TEMPLATES" --exploitdb "$EXPLOITDB" --nvd "$NVD"
+  "$RUNTIME/bin/python" "$ROOT/tools/knowledge/knowledge.py" build --root "$DATA" --nuclei "$TEMPLATES" --nvd "$NVD"
 else
   printf 'Offline runtime prepared. Supply --package for data import or run the local build command; no data was downloaded.\n'
 fi

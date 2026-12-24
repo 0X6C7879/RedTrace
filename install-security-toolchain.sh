@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install the RedTrace CTF/security/blockchain/AI toolchain and offline data
-# corpora (nuclei-templates, SecLists, PayloadsAllTheThings, semgrep-rules,
-# exploitdb) so agents can operate without network access at runtime.
+# corpora (nuclei-templates, a SecLists subset, PayloadsAllTheThings) so agents
+# can operate without network access at runtime.
 #
 # Supported system package managers:
 #   apt, dnf/yum, pacman, zypper, apk, brew
@@ -114,7 +114,7 @@ set_system_packages() {
         zstd tree procps psmisc time patchelf libcap2-bin valgrind
         qemu-user qemu-user-static afl++ radamsa checksec
         sqlite3 mariadb-client postgresql-client redis-tools
-        ldap-utils smbclient snmp ftp telnet jadx ghidra wabt whatweb exploitdb rustc cargo perl
+        ldap-utils smbclient snmp ftp telnet jadx ghidra wabt whatweb rustc cargo perl
       )
       ;;
     dnf|yum)
@@ -625,34 +625,27 @@ install_ai() {
   fi
 }
 
+fetch_corpus() {
+  local name="$1" dest="$2"; shift 2
+  if [[ -d "$dest/.git" ]]; then
+    SKIPPED+=("data:$name")
+  elif "$@" >>"$LOG_FILE" 2>&1; then
+    SUCCEEDED+=("data:$name")
+  else
+    FAILED+=("data:$name")
+  fi
+}
+
 install_offline_data() {
-  local data_dir="${REDTRACE_DATA_DIR:-$PROJECT_DIR/.redtrace/data/knowledge}"
-  local repo url dest
+  local seclists="$PROJECT_DIR/tools/wordlists/SecLists"
+  local payloads="$PROJECT_DIR/tools/payloads/PayloadsAllTheThings"
   if [[ "$DRY_RUN" == true ]]; then
-    log_info "Would clone offline data corpora into $data_dir"
+    log_info "Would fetch the SecLists subset, PayloadsAllTheThings and the offline vulnerability index"
     return
   fi
-  mkdir -p "$data_dir"
-  local corpora=(
-    "nuclei-templates:https://github.com/projectdiscovery/nuclei-templates.git"
-    "seclists:https://github.com/danielmiessler/SecLists.git"
-    "payloads-all-the-things:https://github.com/swisskyrepo/PayloadsAllTheThings.git"
-    "semgrep-rules:https://github.com/returntocorp/semgrep-rules.git"
-    "exploitdb:https://gitlab.com/exploit-database/exploitdb.git"
-  )
-  for entry in "${corpora[@]}"; do
-    dest="${entry%%:*}"; url="${entry#*:}"
-    if [[ -d "$data_dir/$dest/.git" ]]; then
-      SKIPPED+=("data:$dest")
-      continue
-    fi
-    if git clone --depth=1 "$url" "$data_dir/$dest" >>"$LOG_FILE" 2>&1; then
-      SUCCEEDED+=("data:$dest")
-    else
-      FAILED+=("data:$dest")
-    fi
-  done
-  if REDTRACE_DATA_DIR="$data_dir" REDTRACE_NUCLEI_TEMPLATES_DIR="$data_dir/nuclei-templates" REDTRACE_EXPLOITDB_DIR="$data_dir/exploitdb" bash "$PROJECT_DIR/install-knowledge.sh" --online >>"$LOG_FILE" 2>&1; then
+  fetch_corpus seclists "$seclists" bash "$PROJECT_DIR/scripts/fetch-seclists.sh" "$seclists"
+  fetch_corpus payloads-all-the-things "$payloads" git clone --depth=1 https://github.com/swisskyrepo/PayloadsAllTheThings.git "$payloads"
+  if bash "$PROJECT_DIR/install-knowledge.sh" --online >>"$LOG_FILE" 2>&1; then
     SUCCEEDED+=("data:offline-vulnerability-index")
   else
     FAILED+=("data:offline-vulnerability-index")
@@ -713,9 +706,9 @@ Optional/manual tools:
   dnSpyEx  - https://github.com/dnSpyEx/dnSpy (Windows/.NET)
 fpylll, cysignals, SymPy, gmpy2, Z3, py_ecc, and RsaCtfTool provide the
 default Crypto workflow.
-Offline data corpora (nuclei-templates, SecLists, PayloadsAllTheThings,
-semgrep-rules, exploitdb) are cloned by the 'data' mode into
-${REDTRACE_DATA_DIR:-PROJECT_DIR/.redtrace/data/knowledge}. Run data mode explicitly at maintenance time;
+Offline data corpora (nuclei-templates, a SecLists subset, PayloadsAllTheThings)
+are fetched by the 'data' mode: word and payload lists into PROJECT_DIR/tools/, the
+vulnerability index into ${REDTRACE_DATA_DIR:-PROJECT_DIR/.redtrace/data/knowledge}. Run data mode explicitly at maintenance time;
 agents consume these locally and must not reach the network at runtime.
 EOF
 }

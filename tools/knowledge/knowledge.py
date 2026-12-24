@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Local-only index/matcher. Only the explicit `fetch` maintenance command uses a network."""
 import argparse
-import csv
 import gzip
 from functools import lru_cache
 import hashlib
@@ -96,11 +95,6 @@ def search_text(db, key, text):
 def add_artifact(db, source, key, file, staging, name, vendor, component, metadata):
     relative = file.relative_to(staging).as_posix(); digest = sha(file)
     aid = hashlib.sha256((source + ":" + key + ":" + relative + ":" + digest).encode()).hexdigest()
-    previous = db.execute("SELECT metadata,name FROM artifacts WHERE id=?", (aid,)).fetchone()
-    if previous:
-        old = json.loads(previous[0])
-        for field in ["cves", "tags", "prerequisites"]: metadata[field] = sorted(set(old.get(field, []) + metadata.get(field, [])))
-        if previous[1] != name: metadata["alternateNames"] = sorted(set(old.get("alternateNames", []) + [previous[1], name]))
     db.execute("INSERT OR REPLACE INTO artifacts VALUES (?,?,?,?,?,?,?,?,?)", (aid, source, key, relative, digest, name, normalized(vendor), product(component), json.dumps(metadata)))
     db.executemany("INSERT OR IGNORE INTO artifact_cves VALUES (?,?)", [(cve, aid) for cve in metadata["cves"]])
     search_text(db, aid, " ".join([name, vendor, component] + metadata["tags"] + metadata["cves"]))
@@ -112,7 +106,7 @@ def build(args):
     staging = generations / (".building-" + generation); staging.mkdir()
     diagnostics = []; warnings = []; db = None
     try:
-        for name, value in [("nuclei-templates", args.nuclei), ("exploitdb", args.exploitdb), ("nvd", args.nvd)]:
+        for name, value in [("nuclei-templates", args.nuclei), ("nvd", args.nvd)]:
             if value:
                 source = Path(value).resolve()
                 if not source.is_dir(): raise ValueError(name + " source directory missing: " + str(source))
@@ -154,25 +148,6 @@ def build(args):
                     if len(diagnostics) < 30: diagnostics.append({"source": "nuclei", "file": str(file.relative_to(staging)), "error": str(error)[:200]})
             if not count: raise ValueError("No valid Nuclei templates")
             source_rows.append(("nuclei-templates", "nuclei-templates", source_version(templates), count, errors))
-        edb = staging / "exploitdb"
-        if edb.exists():
-            if args.searchsploit: shutil.copyfile(args.searchsploit, edb / "searchsploit")
-            if not (edb / "searchsploit").is_file(): diagnostics.append({"source": "exploitdb", "status": "SearchSploit missing; structured fallback only"})
-            count = errors = 0
-            with (edb / "files_exploits.csv").open(newline="", encoding="utf8") as stream:
-                for row in csv.DictReader(stream):
-                    try:
-                        file = (edb / row["file"]).resolve()
-                        if not file.is_relative_to(edb.resolve()) or not file.is_file(): raise ValueError("PoC missing or outside source root")
-                        codes = sorted(set(re.findall(r"CVE-\d{4}-\d{4,}", row.get("codes", ""), re.I)))
-                        entry = {"cves": [x.upper() for x in codes], "platform": row.get("platform"), "type": row.get("type"), "verified": row.get("verified"),
-                                 "protocols": [], "tags": strings(row.get("tags")), "prerequisites": []}
-                        add_artifact(db, "exploitdb", row["id"], file, staging, row["description"], "", "", entry); count += 1
-                    except Exception as error:
-                        errors += 1
-                        if len(diagnostics) < 30: diagnostics.append({"source": "exploitdb", "error": str(error)[:200]})
-            if not count: raise ValueError("ExploitDB CSV has no usable entries")
-            source_rows.append(("exploitdb", "exploitdb", source_version(edb), db.execute("SELECT count(*) FROM artifacts WHERE source='exploitdb'").fetchone()[0], errors))
         nvd = staging / "nvd"
         if nvd.exists():
             count = errors = 0
@@ -207,7 +182,7 @@ def build(args):
                         if count % 2000 == 0: db.commit()
             if not count: raise ValueError("NVD feed contains no CVEs")
             source_rows.append(("nvd", "nvd", "NVD-2.0", db.execute("SELECT count(*) FROM cves").fetchone()[0], errors))
-        partial = bool(diagnostics) or len(source_rows) != 3
+        partial = bool(diagnostics) or len(source_rows) != 2
         if partial and not args.allow_partial: raise ValueError("Incomplete data build: " + json.dumps(diagnostics[:10]))
         db.executemany("INSERT OR REPLACE INTO sources VALUES (?,?,?,?,?)", source_rows)
         db.executemany("INSERT OR REPLACE INTO meta VALUES (?,?)", [("schema", str(SCHEMA)), ("generation", generation), ("created", str(time.time())), ("partial", str(partial).lower()), ("diagnostics", json.dumps(diagnostics))]); db.commit()
@@ -215,7 +190,6 @@ def build(args):
         db.close(); db = None
         final = generations / generation; staging.rename(final)
         manifest = {"schema": SCHEMA, "generation": generation, "created": time.time(), "partial": partial, "sources": [{"name": x[0], "version": x[2], "entries": x[3], "errors": x[4]} for x in source_rows], "databaseSha256": sha(final / "vuln.sqlite"), "diagnostics": diagnostics,
-                    "searchsploitSha256": sha(final / "exploitdb/searchsploit") if (final / "exploitdb/searchsploit").is_file() else None,
                     "fingerprintsSha256": sha(final / "fingerprints.json") if (final / "fingerprints.json").is_file() else None, "warnings": warnings}
         (final / "manifest.json").write_text(json.dumps(manifest, indent=2))
         temp = root / (".current-" + uuid.uuid4().hex); temp.write_text(json.dumps(manifest)); os.replace(temp, root / "current.json")
@@ -385,8 +359,9 @@ def query(args):
         if "_artifact" in candidate:
             sources = [artifact_result(db.execute("SELECT * FROM artifacts WHERE id=?", (candidate.pop("_artifact"),)).fetchone(), generation)]
         else:
-            sources = [artifact_result(x, generation) for x in db.execute("SELECT a.* FROM artifacts a JOIN artifact_cves r ON r.artifact=a.id WHERE r.cve=? ORDER BY a.source,a.key", (cid,))]
-            if db.execute("SELECT 1 FROM cves WHERE id=?", (cid,)).fetchone(): sources.append({"source": "nvd", "cve": cid, "database": str(database), "reference": "https://nvd.nist.gov/vuln/detail/" + cid, "modified": candidate["modified"]})
+            # NVD first: the preview below is truncated and must not drop the authoritative record.
+            sources = [{"source": "nvd", "cve": cid, "database": str(database), "reference": "https://nvd.nist.gov/vuln/detail/" + cid, "modified": candidate["modified"]}] if db.execute("SELECT 1 FROM cves WHERE id=?", (cid,)).fetchone() else []
+            sources += [artifact_result(x, generation) for x in db.execute("SELECT a.* FROM artifacts a JOIN artifact_cves r ON r.artifact=a.id WHERE r.cve=? ORDER BY a.source,a.key", (cid,))]
         # Bounded previews; knowledge_read retains every source and the full configurations.
         candidate["sourceCount"] = len(sources); candidate["sources"] = sources[:20]
         for source in candidate["sources"]: source.pop("references", None)
@@ -440,8 +415,7 @@ def import_package(args):
                 source = (generation / file).resolve()
                 if not source.is_relative_to(generation) or not source.is_file() or sha(source) != digest: raise ValueError("Offline package source hash mismatch: " + file)
         finally: db.close()
-        for name, key in [("exploitdb/searchsploit", "searchsploitSha256"), ("fingerprints.json", "fingerprintsSha256")]:
-            if manifest.get(key) and sha(generation / name) != manifest[key]: raise ValueError("Offline package runtime data hash mismatch: " + name)
+        if manifest.get("fingerprintsSha256") and sha(generation / "fingerprints.json") != manifest["fingerprintsSha256"]: raise ValueError("Offline package runtime data hash mismatch: fingerprints.json")
         destination = root / "generations" / manifest["generation"]; destination.parent.mkdir(exist_ok=True)
         if destination.exists():
             if sha(destination / "vuln.sqlite") != manifest["databaseSha256"]: raise ValueError("Existing generation collision")
@@ -465,7 +439,7 @@ def query_server(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(); commands = parser.add_subparsers(dest="command", required=True)
     builder = commands.add_parser("build"); builder.add_argument("--root", required=True)
-    for name in ["nuclei", "exploitdb", "nvd", "searchsploit"]: builder.add_argument("--" + name)
+    for name in ["nuclei", "nvd"]: builder.add_argument("--" + name)
     builder.add_argument("--allow-partial", action="store_true"); builder.add_argument("--update-from", nargs="+")
     search = commands.add_parser("query"); search.add_argument("--database", required=True)
     server = commands.add_parser("query-server"); server.add_argument("--database", required=True)

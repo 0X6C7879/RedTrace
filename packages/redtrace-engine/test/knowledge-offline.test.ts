@@ -16,18 +16,15 @@ const python = process.env.REDTRACE_KNOWLEDGE_PYTHON ?? path.join(install, '.red
 const worker: Worker = { name: 'offline-test', provider: 'mock', model: '', enabled: true, reason: false, explore: true, bootstrap: false, maxRunning: 1, priority: 0, backend: 'mock' }
 function fixture() {
   const root = mkdtempSync(path.join(os.tmpdir(), 'redtrace-offline-unit-'))
-  for (const directory of ['nuclei', 'edb/exploits', 'nvd']) mkdirSync(path.join(root, directory), { recursive: true })
+  for (const directory of ['nuclei', 'nvd']) mkdirSync(path.join(root, directory), { recursive: true })
   const cves = []
   for (let index = 1; index <= 8; index++) {
     const id = `CVE-2025-${10000 + index}`
     writeFileSync(path.join(root, `nuclei/${index}.yaml`), `id: ${id}\ninfo:\n  name: Widget ${index}\n  severity: high\n  classification:\n    cve-id: ${id}\n  metadata:\n    vendor: acme\n    product: widget\nhttp:\n  - method: GET\n    path: ["{{BaseURL}}/test"]\n`)
-    writeFileSync(path.join(root, `edb/exploits/${index}.py`), `# Fixture PoC ${index}; NEVER EXECUTED\n`)
     cves.push({ cve: { id, vulnStatus: 'Analyzed', descriptions: [{ lang: 'en', value: `Widget fixture ${index}` }], configurations: [{ nodes: [{ operator: 'OR', cpeMatch: [{ vulnerable: true, criteria: 'cpe:2.3:a:acme:widget:*:*:*:*:*:*:*:*', versionStartIncluding: '1.0', versionEndExcluding: '2.0' }, { vulnerable: true, criteria: 'cpe:2.3:a:acme:widget:*:*:*:*:*:*:*:*', versionStartIncluding: '3.0', versionEndExcluding: '4.0' }] }] }] } })
   }
-  const rows = ['id,file,description,codes', ...Array.from({ length: 8 }, (_, index) => `${index + 1},exploits/${index + 1}.py,"Widget ${index + 1}, test",CVE-2025-${10001 + index}`)]
-  rows.push(rows[1]); writeFileSync(path.join(root, 'edb/files_exploits.csv'), rows.join('\n'))
   writeFileSync(path.join(root, 'nvd/fixture.json'), JSON.stringify({ vulnerabilities: cves }))
-  execFileSync(python, [path.join(install, 'tools/knowledge/knowledge.py'), 'build', '--root', path.join(root, 'data'), '--nuclei', path.join(root, 'nuclei'), '--exploitdb', path.join(root, 'edb'), '--nvd', path.join(root, 'nvd'), '--allow-partial'])
+  execFileSync(python, [path.join(install, 'tools/knowledge/knowledge.py'), 'build', '--root', path.join(root, 'data'), '--nuclei', path.join(root, 'nuclei'), '--nvd', path.join(root, 'nvd'), '--allow-partial'])
   const store = new Store(':memory:'), project = store.createProject({ title: 'Offline fixture', origin: 'http://127.0.0.1:9000', goal: 'Match offline fixtures' }).project
   const step = store.addStep(project.id, { description: 'Offline query', sourceIds: ['origin'] }), run = store.claim(project.id, 'execute', worker, step.id)
   const config = { workspaceRoot: path.join(root, 'workspaces'), commonEnv: { REDTRACE_DATA_DIR: path.join(root, 'data'), REDTRACE_KNOWLEDGE_PYTHON: python } } as unknown as EngineConfig
@@ -36,7 +33,7 @@ function fixture() {
   return { root, store, project, context, component, close() { store.close(); rmSync(root, { recursive: true, force: true }) } }
 }
 
-test('offline CVE ranges, deduplicated real source paths, pagination and bounded PoC reads (fixtures)', async () => {
+test('offline CVE ranges, deduplicated candidates, real source paths, pagination and bounded template reads (fixtures)', async () => {
   const f = fixture()
   try {
     const tools = knowledgeTools('', f.context), search = tools.find(item => item.name === 'knowledge_search')!, read = tools.find(item => item.name === 'knowledge_read')!
@@ -44,14 +41,15 @@ test('offline CVE ranges, deduplicated real source paths, pagination and bounded
     const first = (await search.execute('first', args) as any).details
     assert.equal(first.total, 8); assert.equal(first.results.length, 5); assert.equal(first.nextOffset, 5)
     assert.equal(first.results[0].status, 'candidate'); assert.equal(first.results[0].validated, false)
-    assert.deepEqual(new Set(first.results[0].sources.map((source: any) => source.source)), new Set(['nvd', 'nuclei', 'exploitdb']))
+    assert.deepEqual(new Set(first.results[0].sources.map((source: any) => source.source)), new Set(['nvd', 'nuclei']))
+    assert.equal(first.results[0].sources[0].source, 'nvd')
     const second = (await search.execute('second', { ...args, offset: 5 }) as any).details
     assert.equal(second.results.length, 3); assert.equal(second.nextOffset, null)
     assert.equal(new Set([...first.results, ...second.results].map((item: any) => item.candidateId)).size, 8)
-    const poc = first.results[0].sources.find((item: any) => item.source === 'exploitdb')
-    assert.equal((await read.execute('poc', { id: poc.id, length: 9 }) as any).details.text, '# Fixture')
-    const body = readFileSync(poc.path); writeFileSync(poc.path, '# changed')
-    await assert.rejects(read.execute('changed', { id: poc.id }), /source changed/); writeFileSync(poc.path, body)
+    const template = first.results[0].sources.find((item: any) => item.source === 'nuclei')
+    assert.equal((await read.execute('template', { id: template.id, length: 9 }) as any).details.text, 'id: CVE-2')
+    const body = readFileSync(template.path); writeFileSync(template.path, '# changed')
+    await assert.rejects(read.execute('changed', { id: template.id }), /source changed/); writeFileSync(template.path, body)
     const excluded = await vulnerabilitySearch('', f.context, { component: 'Widget', vendor: 'acme', version: '2.5', include_excluded: true })
     assert.ok(excluded.results.every(item => item.status === 'not_applicable'))
     const unknown = await vulnerabilitySearch('', f.context, { component: 'Widget' })
@@ -110,7 +108,7 @@ test('offline package export/import preserves callable CVE records and source ha
     const result = (await search.execute('roundtrip', { query: 'CVE-2025-10001' }) as any).details
     assert.equal(result.total, 1)
     assert.ok(result.database.startsWith(imported + path.sep))
-    const source = result.results[0].sources.find((item: any) => item.source === 'exploitdb')
-    assert.match((await read.execute('roundtrip-read', { id: source.id }) as any).details.text, /Fixture PoC/)
+    const source = result.results[0].sources.find((item: any) => item.source === 'nuclei')
+    assert.match((await read.execute('roundtrip-read', { id: source.id }) as any).details.text, /name: Widget 1/)
   } finally { f.close() }
 })

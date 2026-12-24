@@ -94,7 +94,7 @@ test('Run audit keeps exact usage and pending calls without writing unchanged st
 
 test('Skill entrypoints keep unattended continuation and headless defaults',()=>{
  const root=new URL('../../../skills/',import.meta.url)
- for(const name of ['ctf-web','shell-and-pivot','service-attack','privesc','ad-attack','capability-primitive-search']){
+ for(const name of ['ghidra-headless','tsecbench-api','playwright-skill']){
   const skill=readFileSync(new URL(`${name}/SKILL.md`,root),'utf8')
   assert.doesNotMatch(skill,/submit_sub_agent_output|record_finding|spawn_subagent|cookies_export|browser navigate|~\/\.claude\/skills\/(?:bin|shared)|等操作者选/)
  }

@@ -91,14 +91,14 @@ try {
   const call = async (route, body) => { const r=await fetch(api+route,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{}); const v=await r.json();assert.ok(r.ok,JSON.stringify(v)+'\n'+logs);return v }
   const graph=await call('/v2/projects',{mode:'standard',title:'Legion native protocol fixture',origin:'Only authorized local deterministic fixture, no real target',goal:'Verify Planner/Worker collaboration',bootstrap:false}); projectId=graph.project.id
   const acceptedDeadline=Date.now()+45000
-  while(Date.now()<acceptedDeadline){const board=await call('/v2/legion?projectId='+projectId);if(board.campaign.status==='stopped')throw Error(JSON.stringify(board.campaign));if(board.projects[0]?.status==='completed'&&board.campaign.status==='idle')break;await delay(20)}
+  while(Date.now()<acceptedDeadline){const board=await call('/v2/legion?projectId='+projectId);if(board.campaign.status==='stopped')throw Error(JSON.stringify(board.campaign));if(board.projects[0]?.status==='completed'&&board.campaign.status==='idle'&&(await call('/v2/projects/'+projectId+'/runs')).every(r=>r.status!=='running'))break;await delay(20)}
   let inventory;{const until=Date.now()+15000;do{inventory=await call('/console/tools');if(inventory.tools.some(t=>t.name==='legion_inspect'&&t.scopes.length===0))break;await delay(50)}while(Date.now()<until)}
   assert(liveSchemaChecked,'Model and UI both observe the active Commander registry')
   assert(inventory.tools.some(t=>t.name==='legion_inspect'&&t.scopes.length===0),'Real Schema stays listed after session disposal without retaining the disposed scope')
   const result=(await call('/v2/legion?projectId='+projectId)).campaign
   assert.equal(result.status,'idle');assert.ok(result.state.includes('Relayed board progress'),'Main relays board progress and leaves acceptance to the Planner')
   const g=await call('/v2/projects/'+projectId), runs=await call('/v2/projects/'+projectId+'/runs')
-  assert.equal(g.project.status,'completed');assert.equal(g.steps.length,3);assert.ok(g.steps.every(s=>s.status==='done'));assert.ok(runs.every(r=>r.status==='succeeded')); for (const run of runs) assert.equal(run.worker, run.stepId ? g.steps.find(s=>s.id===run.stepId).role : 'planner')
+  assert.equal(g.project.status,'completed');assert.equal(g.steps.length,3);assert.ok(g.steps.every(s=>s.status==='done'));assert.ok(runs.every(r=>r.status==='succeeded'),'unsettled runs: '+JSON.stringify(runs.filter(r=>r.status!=='succeeded'))); for (const run of runs) assert.equal(run.worker, run.stepId ? g.steps.find(s=>s.id===run.stepId).role : 'planner')
   assert(g.facts.filter(f=>f.id!=='origin').every(f=>f.evidence.some(e=>e.artifactId)),'Goal acceptance must use retained fixture bytes, not description-only claims')
   assert.deepEqual([...roles].sort(),['MAIN','PLANNER','WORKER'])
   const resumed=await call('/v2/legion/command',{projectId,worker:'main'});assert.equal(resumed.sessionId,result.sessionId);assert.equal(resumed.status,'idle');assert.equal((await call('/v2/projects/'+projectId)).steps.length,3)

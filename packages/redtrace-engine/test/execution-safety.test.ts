@@ -320,7 +320,7 @@ test('executeChannel detects split end-frame across chunks and executeSsh decode
   let releaseAbort!: () => void
   const chunksSent = new Promise<void>(resolve => { releaseAbort = resolve })
   const server = new ssh2.Server({ hostKeys: [key] }, client => {
-    client.setNoDelay(true)
+    ;(client as typeof client & { setNoDelay(noDelay: boolean): void }).setNoDelay(true) // missing from @types/ssh2
     clients.add(client); client.on('error', () => {}); client.on('close', () => clients.delete(client))
     client.on('authentication', ctx => ctx.accept())
     client.on('ready', () => client.on('session', accept => accept().on('exec', accept => {

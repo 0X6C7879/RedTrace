@@ -614,11 +614,6 @@ Python：
 
 ## 21. CVE / Exploit / PoC 工具
 
-### 建议保留
-
-- `searchsploit`
-- ExploitDB
-
 ### 大型通用框架
 
 - `metasploit-framework`
@@ -687,49 +682,13 @@ PayloadsAllTheThings/
 
 ---
 
-# 24. Vulhub / 本地 PoC 知识库
-
-建议保留 Vulhub 的：
-
-- README
-- CVE 描述
-- PoC
-- exploit scripts
-- payload examples
-- 配置说明
-
-不建议在 Benchmark 主镜像中保存：
-
-- Vulhub Docker images
-- 每个漏洞的完整运行环境
-- 大体积构建缓存
-
-可以制作：
-
-```text
-vulhub-lite/
-```
-
-只保存知识与利用脚本。
-
----
-
-# 25. 字典 / Wordlists
+# 24. 字典 / Wordlists
 
 ## SecLists
 
-建议至少保留：
+只做 sparse-checkout，文件清单见 `tools/wordlists/seclists.sparse`。
 
-```text
-SecLists/Discovery/Web-Content/
-SecLists/Discovery/DNS/
-SecLists/Discovery/Web-Content/api/
-SecLists/Fuzzing/
-SecLists/Usernames/
-SecLists/Passwords/
-```
-
-优先小型、常用字典。
+CTF 找 flag 的常见路径、文件名、环境变量名见 `tools/wordlists/flag_hunting.txt`。
 
 ## Dirsearch
 
