@@ -26,7 +26,7 @@ test('legacy tool declarations do not rewrite Step contracts or restart unconfir
         runId = run.id
       }
       const legacy = { ...store.node<Step>(projectId, step.id), status: status === 'deleted' ? 'pending' : status as StepStatus,
-        requires: ['remote.terminal.open', 'remote.command', 'remote.terminal.send'], plugins: ['redx-reverse'], ...(status === 'deleted' ? { deleted: true } : {}) }
+        requires: ['remote.terminal.open', 'remote.command', 'remote.terminal.send'], plugins: ['redx-web'], ...(status === 'deleted' ? { deleted: true } : {}) }
       store.db.prepare('UPDATE nodes SET data=? WHERE project_id=? AND id=?').run(JSON.stringify(legacy), projectId, step.id)
       originals.push(legacy)
     }

@@ -43,15 +43,6 @@ async function session(ctx, skillsDir = path.join(repoRoot, 'skills')) {
   }
 }
 
-test('vendored official LeanREA Skill and license match the pinned adaptation', () => {
-  const root = path.join(repoRoot, 'skills/leanrea')
-  const lock = JSON.parse(readFileSync(path.join(root, 'upstream.json')))
-  assert.equal(lock.repository, 'https://github.com/aicodeking/leanrea')
-  assert.match(lock.commit, /^[a-f0-9]{40}$/)
-  assert.equal(hash(readFileSync(path.join(root, 'SKILL.md'))), lock.skillSha256)
-  assert.equal(hash(readFileSync(path.join(root, 'LICENSE.LeanREA'))), lock.licenseSha256)
-})
-
 test('LeanREA loads once from the shared catalog with no added Schema or system prompt, isolated per session', async t => {
   const ctx = await host(); t.after(() => ctx.fiber.dispose())
   const s = await session(ctx)

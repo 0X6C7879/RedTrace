@@ -309,7 +309,7 @@ export class PluginManager {
    * blocking boot. */
   async boot(): Promise<void> {
     await this.readManifest()
-    const retired = new Set(['redx-http', 'redx-browser-http', 'redx-scout', 'redx-reverse'])
+    const retired = new Set(['redx-http', 'redx-browser-http', 'redx-scout'])
     if ([...(this.manifest.disabled ?? []), ...(this.manifest.enabled ?? [])].some(id => retired.has(id))) {
       this.manifest.disabled = (this.manifest.disabled ?? []).filter(id => !retired.has(id))
       this.manifest.enabled = (this.manifest.enabled ?? []).filter(id => !retired.has(id))

@@ -2,9 +2,9 @@
 
 ## 架构与来源
 
-官方来源 https://github.com/aicodeking/leanrea，固定提交 `09ba4aa0217f82cd880f855a60b877f59f39b22b`。Skill 随仓库保存在 `skills/leanrea/SKILL.md`；同目录的 `upstream.json` 保存原始、适配后及许可证 SHA-256。`LICENSE.LeanREA` 与 `NOTICE.md` 保留 MIT 许可证及上游署名；第三方原始许可证仅供署名，不是运行入口。
+来自 https://github.com/aicodeking/leanrea（MIT），基于提交 `09ba4aa0217f82cd880f855a60b877f59f39b22b`。Skill 随仓库保存在 `skills/leanrea/SKILL.md`，不锁定内容哈希，可直接修改。
 
-LeanREA 是 `skills/` 目录中的普通 Skill，与 `ghidra-headless` 走同一个 DSH 原生 skill-filesystem Provider，没有专用插件。挂载该目录的会话（执行 Worker，以及开局录题时持有 Shell 的 Commander）都能看到其名称/描述；正文由原生 `skill({name:"leanrea"})` 按需读取，不增加逆向专用常驻提示词。启停在控制台 Skill 页进行，停用后移入 `skills/.disabled/`，不取消进行中的 Step，不影响原生 Shell、文件或其他工具。在控制台编辑正文会使其偏离 `upstream.json` 锁定的 SHA-256，`reverse.test.mjs` 会报错；有意修改时须同步更新 `skillSha256`。
+LeanREA 是 `skills/` 目录中的普通 Skill，与 `ghidra-headless` 走同一个 DSH 原生 skill-filesystem Provider，没有专用插件。挂载该目录的会话（执行 Worker，以及开局录题时持有 Shell 的 Commander）都能看到其名称/描述；正文由原生 `skill({name:"leanrea"})` 按需读取，不增加逆向专用常驻提示词。启停在控制台 Skill 页进行，停用后移入 `skills/.disabled/`，不取消进行中的 Step，不影响原生 Shell、文件或其他工具。
 
 底层工具直接通过 DSH 原生 Shell 执行。无分析 CLI 封装、MCP 服务、专用 Tool Schema、环境变量、兼容层或回退实现。原 npm 分析包及其独占传递依赖、旧 Skill/references、测试样本和特殊全局 MCP 排除逻辑均删除。通用 `ghidra-headless`、GDB、radare2 与现有安全边界不变。
 

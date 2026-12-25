@@ -4,6 +4,3 @@
 *.sh text eol=lf
 *.py text eol=lf
 .gitattributes text eol=lf
-
-# Preserve the pinned official Skill bytes on Windows too.
-skills/leanrea/** text eol=lf

@@ -179,4 +179,4 @@ npm run dsh:test                              # DSH 扩展测试
 
 ## 许可证
 
-本项目基于 [**GNU AGPLv3**](LICENSE) 发布，商业授权请联系维护者。随附的第三方组件保留各自的许可证，见 [DSH](vendor/deepseek-harness/LICENSE)、[DSH 第三方声明](vendor/deepseek-harness/THIRD_PARTY_NOTICES.md)和 [LeanREA](skills/leanrea/NOTICE.md)。
+本项目基于 [**GNU AGPLv3**](LICENSE) 发布，商业授权请联系维护者。随附的第三方组件保留各自的许可证，见 [DSH](vendor/deepseek-harness/LICENSE)、[DSH 第三方声明](vendor/deepseek-harness/THIRD_PARTY_NOTICES.md)和 [LeanREA](https://github.com/aicodeking/leanrea)（MIT）。

@@ -389,5 +389,5 @@
 
 - **Status:** accepted; supersedes the task-plugin catalog retained by ADR 0016
 - **Context:** `redx-reverse` registered no tools. It mounted a second skill-filesystem Provider for one Skill and prepended `node_modules/.bin` to PATH, while requiring its own catalog, availability gate and read-only plugin-Skill path in Engine and UI.
-- **Decision:** Move the Skill, licenses and upstream pin to `skills/leanrea/`; delete the plugin, `TASK_PLUGINS`, `availableForTask()` and plugin-owned Skill handling. Set PATH in `mountExecutionTools()`. Keep `ghidra-headless` separate: it is hidden when Ghidra is absent, while LeanREA covers targets that do not need it.
-- **Consequences:** LeanREA is enabled, disabled and edited on the Skill page like any other Skill. A previous `redx-reverse` stop or uninstall is dropped from the manifest, so LeanREA becomes available until disabled there. The Commander's temporary shell now lists it too. Tool schemas are unchanged.
+- **Decision:** Move the Skill to `skills/leanrea/` without a content pin; delete the plugin, `TASK_PLUGINS`, `availableForTask()` and plugin-owned Skill handling. Set PATH in `mountExecutionTools()`. Keep `ghidra-headless` separate: it is hidden when Ghidra is absent, while LeanREA covers targets that do not need it.
+- **Consequences:** LeanREA is enabled, disabled and edited on the Skill page like any other Skill. A previous `redx-reverse` stop or uninstall has no effect, so LeanREA is available until disabled there. The Commander's temporary shell now lists it too. Tool schemas are unchanged.

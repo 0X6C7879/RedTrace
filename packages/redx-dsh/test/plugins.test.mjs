@@ -470,17 +470,16 @@ test('session plugin is default-on, explicit stop persists and can be restarted'
   assert.ok(!JSON.parse(readFileSync(manifest)).disabled.includes('redx-spill'))
 })
 
-test('General/Soldier inherit retired preset settings and the retired Scout and Reverse IDs are removed from the manifest',async t=>{
+test('General/Soldier inherit retired preset settings and the retired Scout ID is removed from the manifest',async t=>{
  const root=scratch('general-presets'),manifest=path.join(root,'plugins.json')
  t.after(()=>rmSync(root,{recursive:true,force:true}))
- writeFileSync(manifest,JSON.stringify({version:1,disabled:['redx-leader','redx-operator','redx-scout','redx-reverse']}))
+ writeFileSync(manifest,JSON.stringify({version:1,disabled:['redx-leader','redx-operator','redx-scout']}))
  const {manager}=makeManager(root,manifest,async()=>({}))
  await manager.boot()
  try{
   assert.equal(manager.view('redx-soldier').status,'stopped')
   assert.throws(()=>manager.view('redx-scout'),/unknown plugin/)
-  assert.throws(()=>manager.view('redx-reverse'),/unknown plugin/)
-  assert(!JSON.parse(readFileSync(manifest,'utf8')).disabled.some(id=>['redx-scout','redx-reverse'].includes(id)))
+  assert(!JSON.parse(readFileSync(manifest,'utf8')).disabled.includes('redx-scout'))
   assert.equal(manager.view('redx-general').status,'running')
   assert.throws(()=>manager.view('redx-leader'))
   assert.throws(()=>manager.view('redx-operator'))

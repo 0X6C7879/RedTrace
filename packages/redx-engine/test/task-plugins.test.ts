@@ -9,7 +9,7 @@ import { serveEngine } from '../src/index.ts'
 import type { Step, Worker } from '../src/types.ts'
 
 const worker: Worker = { name: 'fixture', backend: 'mock', provider: 'mock', model: '', enabled: true, reason: true, explore: true, bootstrap: true, maxRunning: 4, priority: 0 }
-const input = { description: 'Analyze fixture', sourceIds: ['origin'], plugins: ['redx-reverse'] }
+const input = { description: 'Analyze fixture', sourceIds: ['origin'], plugins: ['redx-web'] }
 
 test('retired task declarations are not stored in new Steps', t => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'redx-step-plugins-'))
