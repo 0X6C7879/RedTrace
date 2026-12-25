@@ -1,8 +1,6 @@
-# RedTrace Node FGS Runtime
+# RedX Node FGS Runtime
 
-RedTrace 的默认运行时是 TypeScript、Node 24.15+ 与内置 `node:sqlite`。一个 Node 进程同时承载 FGS 存储、事件调度、旧版 HTTP 兼容层、Cordis Web 宿主和按需外围能力；启动不需要 Python。
-
-> **退役记录（2026-09-16）**：独立的 DSH 运行时组合（`profiles/redtrace/runtime.cordis.yml`、direct/isolated/reason worker profiles、`packages/redtrace-dsh` 内的轮询 Scheduler、persona/context/contracts 预设与 Web 反代插件）已删除。`packages/redtrace-dsh` 现在只保留引擎宿主（`compat/cordis.mjs`）挂载的适配插件与共享模块；唯一入口是 `profiles/redtrace/node.cordis.yml`，由 `start-redtrace.sh` / `start-redtrace.cmd` 启动。旧 Python dispatcher 设计见 git 历史中的 `docs/specs/dispatcher-design.md`。
+RedX 的默认运行时是 TypeScript、Node 24.22.3+ 与内置 `node:sqlite`。一个 Node 进程同时承载 FGS 存储、事件调度、旧版 HTTP 兼容层、Cordis Web 宿主和按需外围能力；启动不需要 Python。
 
 ## 状态模型
 
@@ -38,23 +36,23 @@ Worker 用 `sync_step({planVersion})` 接收当前 Step、祖先 Goal 和有效�
 
 ## 执行与恢复
 
-所有真实 Worker 使用 DSH 原生 Agent Loop（当前 vendored 版本 `0.2.1-alpha.2`）；`dsh-llm-pi-ai` 仅负责 OpenAI Completions/Responses 与 Anthropic 协议适配。引擎不再依赖或运行 Pi Agent，旧 `backend: pi` 配置统一解析为 `dsh`。只有测试用 `provider: mock` 保留 mock 执行。Step 会话彼此隔离，Stop 保存当前活动的检查点，Resume 恢复同一 Step。进程重启会保留已提交的 Fact/Finding；没有确认结果的外部操作标记为 `unknown`，不会自动重放。
+所有真实 Worker 使用 DSH 原生 Agent Loop（版本见 `vendor/deepseek-harness/upstream.json`）；`dsh-llm-pi-ai` 仅负责 OpenAI Completions/Responses 与 Anthropic 协议适配。引擎不再依赖或运行 Pi Agent，旧 `backend: pi` 配置统一解析为 `dsh`。只有测试用 `provider: mock` 保留 mock 执行。Step 会话彼此隔离，Stop 保存当前活动的检查点，Resume 恢复同一 Step。进程重启会保留已提交的 Fact/Finding；没有确认结果的外部操作标记为 `unknown`，不会自动重放。
 
 ## DSH 原生能力插件
 
-凡是 DSH 原生提供的通用 Agent 能力,不再自研 Skill/MCP;RedTrace 只保留安全任务编排(FGS、Benchmark 的 Commander / General / Soldier、Standard 模式的 Main / Planner / Worker、Intent 调度、Worker/Provider 路由、Fact/Finding/Step、共享 Resource、审计)。通用能力分两类进入插件管理页(`/__redtrace/plugins`,manifest 位于 `.redtrace/plugins.json`):
+凡是 DSH 原生提供的通用 Agent 能力,不再自研 Skill/MCP;RedX 只保留安全任务编排(FGS、Benchmark 的 Commander / General / Soldier、Standard 模式的 Main / Planner / Worker、Intent 调度、Worker/Provider 路由、Fact/Finding/Step、共享 Resource、审计)。通用能力分两类进入插件管理页(`/__redx/plugins`,manifest 位于 `.redx/plugins.json`):
 
-**会话级能力栈**——`packages/redtrace-dsh/src/execution-tools.ts` 在每个 Execute 会话的 scoped 上下文里挂载,插件运行才挂载，启停对运行中的 Execute 会话生效。每个会话先 `isolate` 再挂载服务,并发 Execute 互不冲突,会话结束自动清理(后台任务、PTY、spill 文件句柄随会话销毁):
+**会话级能力栈**——`packages/redx-dsh/src/execution-tools.ts` 在每个 Execute 会话的 scoped 上下文里挂载,插件运行才挂载，启停对运行中的 Execute 会话生效。每个会话先 `isolate` 再挂载服务,并发 Execute 互不冲突,会话结束自动清理(后台任务、PTY、spill 文件句柄随会话销毁):
 
 | 插件 | 挂载的 DSH 包 | 模型得到的工具 |
 |---|---|---|
-| `redtrace-web` | `web` + `web-search-deepseek` + `web-fetch-http` + `tool-web` | `web_search`(密钥 `DEEPSEEK_API_KEY`)/ `web_fetch` |
-| `redtrace-jobs` | `jobs-local` + `tool-jobs` | `job_output` / `job_list` / `job_kill`,bash `run_in_background` |
-| `redtrace-terminal` (DSH Terminal) | `terminal` + `terminal-bash` + `experimental/tool-terminal` | `terminal_open/send/read/signal/close/list`，复用 `sessionId` |
-| `redtrace-fs-search` | `tool-fs-search` | `glob` / `grep` |
-| `redtrace-spill` | `spill-local` + `spill-policy`(12500 tokens，Explore / Bootstrap only) | 大结果落盘 + 预览与取回指引 |
-| `redtrace-tool-timeout` | `tool-call-timeout-policy` | 声明超时预算的工具统一截止 |
-| `redtrace-lsp` | `lsp` + `lsp-stdio` + `tool-lsp` | `lsp`(goToDefinition 等;只挂载本机已安装的语言服务器,一个都没有则整栈跳过) |
+| `redx-web` | `web` + `web-search-deepseek` + `web-fetch-http` + `tool-web` | `web_search`(密钥 `DEEPSEEK_API_KEY`)/ `web_fetch` |
+| `redx-jobs` | `jobs-local` + `tool-jobs` | `job_output` / `job_list` / `job_kill`,bash `run_in_background` |
+| `redx-terminal` (DSH Terminal) | `terminal` + `terminal-bash` + `experimental/tool-terminal` | `terminal_open/send/read/signal/close/list`，复用 `sessionId` |
+| `redx-fs-search` | `tool-fs-search` | `glob` / `grep` |
+| `redx-spill` | `spill-local` + `spill-policy`(12500 tokens，Explore / Bootstrap only) | 大结果落盘 + 预览与取回指引 |
+| `redx-tool-timeout` | `tool-call-timeout-policy` | 声明超时预算的工具统一截止 |
+| `redx-lsp` | `lsp` + `lsp-stdio` + `tool-lsp` | `lsp`(goToDefinition 等;只挂载本机已安装的语言服务器,一个都没有则整栈跳过) |
 
 交互终端仅保留 DSH 原生实现：Linux/macOS 使用 bash，Windows 使用 pwsh；同一 Agent 内保留 cwd/env 与交互进程，所属 Agent 销毁或插件停止后由 DSH 清理，不跨 Step、Run 或重启恢复。旧版未完成 Step 的 `remote.terminal.*` 声明在启动时自动移除，其它依赖和历史记录保留；旧 terminal Resource 仅保留离线历史，不再新建。
 
@@ -64,13 +62,13 @@ Worker 用 `sync_step({planVersion})` 接收当前 Step、祖先 Goal 和有效�
 
 | 插件 | 提供的服务 | 说明 |
 |---|---|---|
-| `redtrace-credentials` | `ctx.credentials` | DSH 凭据文档(`$DSH_HOME/.credentials.yaml` + `.env` 回退),供 web 搜索等解析 `DEEPSEEK_API_KEY`;与 RedTrace 自管 Provider 密钥互不影响 |
-| `redtrace-attachment` | `ctx.attachments` | 原生图像附件存储；工具截图先入库再以 attachment 引用送入模型，必需且不可停止 |
-| `redtrace-file-references` | `ctx.fileReferences` | `@` 路径补全服务,为交互前端预留 |
+| `redx-credentials` | `ctx.credentials` | DSH 凭据文档(`$DSH_HOME/.credentials.yaml` + `.env` 回退),供 web 搜索等解析 `DEEPSEEK_API_KEY`;与 RedX 自管 Provider 密钥互不影响 |
+| `redx-attachment` | `ctx.attachments` | 原生图像附件存储；工具截图先入库再以 attachment 引用送入模型，必需且不可停止 |
+| `redx-file-references` | `ctx.fileReferences` | `@` 路径补全服务,为交互前端预留 |
 
-manifest 语义:默认开启的插件用 `disabled` 记录停用;默认关闭的用 `enabled` 记录开启,重启后按 manifest 恢复。PTC 不再注册、挂载或恢复；上游 vendor 中的代码保留，不属于 RedTrace 可启用插件。
+manifest 语义:默认开启的插件用 `disabled` 记录停用;默认关闭的用 `enabled` 记录开启,重启后按 manifest 恢复。PTC 不再注册、挂载或恢复；上游 vendor 中的代码保留，不属于 RedX 可启用插件。
 
-插件页的垃圾桶入口需确认后卸载；「安装插件」提供内置插件恢复与本地 Cordis 模块注册，后者不会下载或复制模块文件。可选内置插件卸载后用 `removed` 记录未安装状态，并清除其 `enabled` / `disabled` 标记；从已安装列表隐藏，重启后也不会挂载或向任务授予能力。安装面板仍可发现并重新安装它们（复用 `POST /__redtrace/plugins/:id/start`）。内核、Core、Domain、Attachment 与角色预设不可卸载。共享内置代码、凭据、附件和历史记录不会被删除。
+插件页的垃圾桶入口需确认后卸载；「安装插件」提供内置插件恢复与本地 Cordis 模块注册，后者不会下载或复制模块文件。可选内置插件卸载后用 `removed` 记录未安装状态，并清除其 `enabled` / `disabled` 标记；从已安装列表隐藏，重启后也不会挂载或向任务授予能力。安装面板仍可发现并重新安装它们（复用 `POST /__redx/plugins/:id/start`）。内核、Core、Domain、Attachment 与角色预设不可卸载。共享内置代码、凭据、附件和历史记录不会被删除。
 
 自定义插件先成功释放 Fiber，再持久化停用状态，清理文件，最后移除注册及配置。`plugins/foo/dist/index.js` 等模块独占顶层 `plugins/foo/` 时会删除整个目录（含包内依赖与资源）；`plugins/foo.js` 只删除该文件。其他注册仍引用的共用目录与仓库其他位置的模块源代码保留。目录联接、符号链接根目录或包含管理配置的目录不会被递归删除。释放或清理失败会明确报错并保留注册供重试，不报告虚假的卸载成功；不保证清理插件自行写到其他位置的文件或外部副作用。
 
@@ -80,21 +78,21 @@ manifest 语义:默认开启的插件用 `disabled` 记录停用;默认关闭的
 
 ## 数据与启动
 
-数据库、会话和 Workspace 位于 `.redtrace` 与 `workspaces`(规范路径,无版本子目录)。首次启动从 `redtrace.yaml` 复制配置;后续写入只修改该副本。
+数据库、会话和 Workspace 位于 `.redx` 与 `workspaces`(规范路径,无版本子目录)。首次启动从 `redx.yaml` 复制配置;后续写入只修改该副本。
 
 ```powershell
-.\start-redtrace.cmd
+.\install\start-redx.cmd
 ```
 
 ```bash
-./start-redtrace.sh
+./install/start-redx.sh
 ```
 
-所有入口（启动脚本、`node scripts/run-redtrace-node.mjs`、引擎 CLI）均启动同一 DSH 原生 Cordis 组合；旧 `--compat` 为无操作兼容参数，不再存在精简 Pi 入口。Provider 测试也走独立 DSH LLM 服务，不修改配置修订或共享适配器。密钥只在适配器私有凭据作用域中解析，不写入进程环境、运行时快照或明文存储。
+所有入口（启动脚本、`node scripts/run-redx-node.mjs`、引擎 CLI）均启动同一 DSH 原生 Cordis 组合；旧 `--compat` 为无操作兼容参数，不再存在精简 Pi 入口。Provider 测试也走独立 DSH LLM 服务，不修改配置修订或共享适配器。密钥只在适配器私有凭据作用域中解析，不写入进程环境、运行时快照或明文存储。
 
 ## 验证
 
-`packages/redtrace-engine/test` 覆盖事务并发、Decide 不重入、并行事实唤醒、Step 唯一领取、规划不可用时继续执行、暂停恢复、崩溃副作用保护、旧 API、真实 DSH Bootstrap/Reason/direct/isolated Loop、暂停恢复、凭据轮换、原生 MCP、外围操作、配置和删除。
+`packages/redx-engine/test` 覆盖事务并发、Decide 不重入、并行事实唤醒、Step 唯一领取、规划不可用时继续执行、暂停恢复、崩溃副作用保护、旧 API、真实 DSH Bootstrap/Reason/direct/isolated Loop、暂停恢复、凭据轮换、原生 MCP、外围操作、配置和删除。
 
 ## Runtime correction contracts (2026-10-13)
 

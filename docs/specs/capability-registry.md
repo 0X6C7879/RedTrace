@@ -1,20 +1,20 @@
-# RedTrace Capability Registry(动词能力体系)
+# RedX Capability Registry(动词能力体系)
 
 能力层只有一轴:
 
 - **能力动词(capability verb)**:`remote.command`、`remote.file.read` 等动作动词,描述"系统能做什么"。动词注册表定义工具和适配器契约;Execute 会话通过工具配置和实时适配器/插件状态使用能力,不再按 Step 声明另一套能力或插件选择。
 
-Skill 无分类轴:Execute 会话统一通过 DSH 原生 skill 栈(`skill` + `skill-filesystem(customSkillDirs=.redtrace/skills)` + `tool-skill`)加载全部启用 Skill,由 agent 按需自主调用;Decide(Reason)不限制 Explore 可用的 Skill,add_step 也不再携带分类字段。
+Skill 无分类轴:Execute 会话统一通过 DSH 原生 skill 栈(`skill` + `skill-filesystem(customSkillDirs=.redx/skills)` + `tool-skill`)加载全部启用 Skill,由 agent 按需自主调用;Decide(Reason)不限制 Explore 可用的 Skill,add_step 也不再携带分类字段。
 
 ## 组成
 
 | 部件 | 位置 | 职责 |
 |---|---|---|
-| 动词注册表 | `packages/redtrace-engine/src/capability-verbs.ts` | 动词定义(id/描述/参数 schema/risk/operation action)、适配器声明(verbs/kinds/pluginId/establish 提示)、`GET /capabilities/verbs` 路由 |
+| 动词注册表 | `packages/redx-engine/src/capability-verbs.ts` | 动词定义(id/描述/参数 schema/risk/operation action)、适配器声明(verbs/kinds/pluginId/establish 提示)、`GET /capabilities/verbs` 路由 |
 | 派发器 | 同上 `dispatchVerb` | 通道选择 → `Operations.createTask` → 轮询至终态;长任务可继续查询 |
 | 工具工厂 | 同上 `verbTools` | 从标准注册表生成中立 AgentTool(`remote_command` 等)，由 DSH 宿主按活动阶段、工具配置和实时适配器状态注册到原生工具运行时 |
-| 通道族插件 | `packages/redtrace-dsh/src/webshell.ts`、`c2.ts` | Cordis 插件 `redtrace-webshell` / `redtrace-c2`,进插件管理页,提供族专属工具(探测、listener/payload/会话)并以其运行状态门控适配器 |
-| SSH/SFTP | `packages/redtrace-engine/src/operation-execution.ts` | 上传/下载仅由真实 direct SSH + 已探测 SFTP 子系统的适配器提供 |
+| 通道族插件 | `packages/redx-dsh/src/webshell.ts`、`c2.ts` | Cordis 插件 `redx-webshell` / `redx-c2`,进插件管理页,提供族专属工具(探测、listener/payload/会话)并以其运行状态门控适配器 |
+| SSH/SFTP | `packages/redx-engine/src/operation-execution.ts` | 上传/下载仅由真实 direct SSH + 已探测 SFTP 子系统的适配器提供 |
 
 ## 派发规则(通道选择)
 
@@ -23,7 +23,7 @@ Skill 无分类轴:Execute 会话统一通过 DSH 原生 skill 栈(`skill` + `sk
 3. 无 `via`/`target` → 恰好一个可用通道时自动复用;零个报"无通道";多个报歧义并要求消歧。
 4. 选中后走现有 operation_tasks 队列:按资源串行、全局 8 并发。Worker 直接排队执行，不要求项目预授权或人工审批；执行前复查资源、插件、人工锁和项目状态。Runtime 记录风险下限用于审计，不将风险用作审批门。旧 Worker 待审批任务在启动时转入普通队列并记录迁移审计；已派发或未知结果不自动重放。
 5. 适配器可用性 = 其 pluginId 对应的 Cordis 插件处于 running 状态(compat 宿主经 `adapterAvailability` 注入 `PluginManager.running`);停用插件即从派发中移除该族通道。引擎独立运行(测试)时默认全部可用。
-6. 建立通道不在派发器职责内:族专属工具(`webshell_register`、`c2_session_create`、`c2_listener_create` 等)与通用 `resource_register`(引擎侧,支持 secret)负责注册,人机共用,注册结果全部出现在 Web UI 运维页。redtrace-resource 独立插件已退役:通用注册/查询/详情由引擎侧 `resource_register / resource_list / resource_get` 承担(全部 Execute 会话可用,含 secret 存储与 pi 后端),通道族富表单注册在 redtrace-webshell / redtrace-c2 插件。
+6. 建立通道不在派发器职责内:族专属工具(`webshell_register`、`c2_session_create`、`c2_listener_create` 等)与通用 `resource_register`(引擎侧,支持 secret)负责注册,人机共用,注册结果全部出现在 Web UI 运维页。redx-resource 独立插件已退役:通用注册/查询/详情由引擎侧 `resource_register / resource_list / resource_get` 承担(全部 Execute 会话可用,含 secret 存储与 pi 后端),通道族富表单注册在 redx-webshell / redx-c2 插件。
 
 ## Execute 工具可见性
 
@@ -35,7 +35,7 @@ Skill 无分类轴:Execute 会话统一通过 DSH 原生 skill 栈(`skill` + `sk
 
 - **插件 manifest provides**:尚未交付 `plugins.json UserEntry.provides`;注册表仍只开放固定已知动词。
 - **CLI 适配器**:`PivotRuntime` 管理 SSH Forward 与 Chisel 进程、Route Resource、验证和关闭;Ligolo/TUN 仍不支持。
-- Pivot 插件默认启用，但只有真实验证过的 Route 才会出现在路径查询结果中。插件启用或进程启动不等于目标可达。Web 联网能力不走动词层:DSH 原生 `web_search` / `web_fetch` 工具由 redtrace-web 插件直接挂载进 Execute 会话。
+- Pivot 插件默认启用，但只有真实验证过的 Route 才会出现在路径查询结果中。插件启用或进程启动不等于目标可达。Web 联网能力不走动词层:DSH 原生 `web_search` / `web_fetch` 工具由 redx-web 插件直接挂载进 Execute 会话。
 
 ## 执行结果与验证边界
 

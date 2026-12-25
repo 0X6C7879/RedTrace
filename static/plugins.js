@@ -92,7 +92,7 @@ window.pluginsPage = function pluginsPage() {
       if (this.loading) return;
       this.loading = true;
       try {
-        const data = await capabilityRequest('GET', '/__redtrace/plugins');
+        const data = await capabilityRequest('GET', '/__redx/plugins');
         this.plugins = data.plugins ?? [];
       } catch (error) {
         this.setMessage(error.message, 'error');
@@ -146,7 +146,7 @@ window.pluginsPage = function pluginsPage() {
       this.setMessage('');
       const action = this.isOn(plugin) ? 'stop' : 'start';
       try {
-        await capabilityRequest('POST', `/__redtrace/plugins/${encodeURIComponent(plugin.id)}/${action}`);
+        await capabilityRequest('POST', `/__redx/plugins/${encodeURIComponent(plugin.id)}/${action}`);
         await this.load();
       } catch (error) {
         this.setMessage(error.message, 'error');
@@ -171,7 +171,7 @@ window.pluginsPage = function pluginsPage() {
       this.busyId = plugin.id;
       this.setMessage('');
       try {
-        await capabilityRequest('POST', `/__redtrace/plugins/${encodeURIComponent(plugin.id)}/start`);
+        await capabilityRequest('POST', `/__redx/plugins/${encodeURIComponent(plugin.id)}/start`);
         await this.load();
         this.setMessage(`已安装 ${plugin.label}`, 'success');
       } catch (error) {
@@ -194,7 +194,7 @@ window.pluginsPage = function pluginsPage() {
         if (this.addForm.config.trim()) {
           body.config = JSON.parse(this.addForm.config);
         }
-        await capabilityRequest('POST', '/__redtrace/plugins', body);
+        await capabilityRequest('POST', '/__redx/plugins', body);
         this.addOpen = false;
         await this.load();
         this.setMessage(`已安装 ${body.id}`, 'success');
@@ -227,7 +227,7 @@ window.pluginsPage = function pluginsPage() {
       this.busyId = plugin.id;
       this.setMessage('');
       try {
-        await capabilityRequest('DELETE', `/__redtrace/plugins/${encodeURIComponent(plugin.id)}`);
+        await capabilityRequest('DELETE', `/__redx/plugins/${encodeURIComponent(plugin.id)}`);
         this.plugins = plugin.source === 'builtin'
           ? this.plugins.map((item) => item.id === plugin.id ? { ...item, installed: false, status: 'stopped', canStop: false, canUninstall: false, error: null } : item)
           : this.plugins.filter((item) => item.id !== plugin.id);

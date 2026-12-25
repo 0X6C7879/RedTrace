@@ -46,8 +46,8 @@
 
 按影响范围选用现有命令，不机械地全部执行：
 
-- Engine 类型检查：`npm --prefix packages/redtrace-engine run check`。
-- Engine 测试入口：`npm --prefix packages/redtrace-engine test`；仅需部分用例时，按该脚本使用的 Node test runner 指定相关文件。
+- Engine 类型检查：`npm --prefix packages/redx-engine run check`。
+- Engine 测试入口：`npm --prefix packages/redx-engine test`；仅需部分用例时，按该脚本使用的 Node test runner 指定相关文件。
 - DSH 扩展测试：`npm run dsh:test`。
 - DSH 运行时与扩展构建：`npm run dsh:build`。
 

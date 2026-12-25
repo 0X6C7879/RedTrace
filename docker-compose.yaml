@@ -1,40 +1,40 @@
 services:
-  redtrace:
+  redx:
     build:
       context: .
       dockerfile: Dockerfile
-    image: redtrace-app
+    image: redx-app
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
-      - ${REDTRACE_CONFIG_FILE:-${REDTRACE_DISPATCH_CONFIG_FILE:-./redtrace.yaml}}:/redtrace/redtrace.yaml:ro
-      - ./.redtrace-secrets:/redtrace/.redtrace-secrets:ro
-      - ./skills:/redtrace/skills
-      - ./mcp:/redtrace/mcp
-      - ./.redtrace:/redtrace/.redtrace
-      - ./workspaces:/redtrace/workspaces
-      - ./output:/redtrace/output
+      - ${REDX_CONFIG_FILE:-${REDX_DISPATCH_CONFIG_FILE:-./redx.yaml}}:/redx/redx.yaml:ro
+      - ./.redx-secrets:/redx/.redx-secrets:ro
+      - ./skills:/redx/skills
+      - ./mcp:/redx/mcp
+      - ./.redx:/redx/.redx
+      - ./workspaces:/redx/workspaces
+      - ./output:/redx/output
       - type: bind
-        source: ${REDTRACE_USER_HOME:-${HOME:-${USERPROFILE}}}/.claude
+        source: ${REDX_USER_HOME:-${HOME:-${USERPROFILE}}}/.claude
         target: /root/.claude
         read_only: true
         bind:
           create_host_path: false
       - type: bind
-        source: ${REDTRACE_USER_HOME:-${HOME:-${USERPROFILE}}}/.codex
+        source: ${REDX_USER_HOME:-${HOME:-${USERPROFILE}}}/.codex
         target: /root/.codex
         read_only: true
         bind:
           create_host_path: false
       - type: bind
-        source: ${REDTRACE_USER_HOME:-${HOME:-${USERPROFILE}}}/.pi
+        source: ${REDX_USER_HOME:-${HOME:-${USERPROFILE}}}/.pi
         target: /root/.pi
         read_only: true
         bind:
           create_host_path: false
     environment:
-      REDTRACE_ROOT: /redtrace
-      REDTRACE_DATA_ROOT: /redtrace/.redtrace
+      REDX_ROOT: /redx
+      REDX_DATA_ROOT: /redx/.redx
     healthcheck:
       test: ["CMD", "node", "-e", "import('./scripts/container-host.mjs').then(({containerHost})=>fetch('http://'+containerHost()+':8000/health')).then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
       interval: 10s

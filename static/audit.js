@@ -554,7 +554,7 @@ function auditPage() {
         || legacy
         || ''
       ).trim();
-      return name.replace(/^redtrace-capabilities:/, '') || '未知技能';
+      return name || '未知技能';
     },
 
     toolArguments(event) {

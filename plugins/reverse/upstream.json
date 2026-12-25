@@ -3,7 +3,7 @@
   "commit": "09ba4aa0217f82cd880f855a60b877f59f39b22b",
   "source": "leanrea/SKILL.md",
   "upstreamSha256": "53581bd7fb1fae4352ab43252e67b84667b68895a68e372b99d302b58d9c782d",
-  "skillSha256": "4917be0adcaf3f56ea5e0f9f260f64f491558fc09153ceb8efec29c8a4b2003c",
+  "skillSha256": "0c957bee05cd6fa7a3d2112ed17a6ad62fee9b6d147d881353d6641fcfc97640",
   "licenseSha256": "f126681f66a89b4f610999a64f1a1fc6da98d221a39f65799a6d6bb6e051d922",
   "adaptations": [
     "Kali ELF first; native CLI only; deployment-only package installation",

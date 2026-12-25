@@ -1,0 +1,35 @@
+# Existing Cordis services, hosted by the Node FGS engine.
+- id: webserver
+  name: '../../vendor/deepseek-harness/packages/host/webserver/lib/index.js'
+  config:
+    host: !!js process.env.REDX_DSH_WEB_HOST ?? '127.0.0.1'
+    port: !!js Number(process.env.REDX_DSH_WEB_PORT ?? '8000')
+- id: llm-pi-ai
+  name: '../../packages/redx-engine/compat/llm.mjs'
+  config: { providers: {} }
+- id: session-data-persisted
+  name: '../../vendor/deepseek-harness/packages/session/session-data-persisted/lib/index.js'
+- id: session-projection
+  name: '../../vendor/deepseek-harness/packages/session/session-projection/lib/index.js'
+- id: token-meter
+  name: '../../vendor/deepseek-harness/packages/llm/token-meter/lib/index.js'
+- id: compaction-basic
+  name: '../../vendor/deepseek-harness/packages/compaction/compaction-basic/lib/index.js'
+  config:
+    thresholdRatio: 0.80
+    headroomTokens: 4096
+    maxTokens: 4096
+- id: compaction-tool-result-pruner
+  name: '../../vendor/deepseek-harness/packages/compaction/compaction-tool-result-pruner/lib/index.js'
+- id: subprocess
+  name: '../../vendor/deepseek-harness/packages/subprocess/subprocess-local/lib/index.js'
+- id: sessions
+  name: '../../vendor/deepseek-harness/packages/session/session-persistence-jsonl/lib/index.js'
+  config:
+    root: !!js process.env.DSH_SESSION_ROOT
+    compression: none
+- id: session-checkpoints
+  name: '../../vendor/deepseek-harness/packages/session/session-checkpoint-policy/lib/index.js'
+- id: redx-node
+  name: '../../packages/redx-engine/compat/cordis.mjs'
+  config: !!js JSON.parse(process.env.REDX_NODE_OPTIONS)

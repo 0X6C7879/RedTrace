@@ -28,9 +28,9 @@ export async function sourceDigest(root) {
   return hash.digest('hex')
 }
 
-/** Digest of the vendored tree with dsh-local.patch reversed, so every RedTrace edit must live in the patch. */
+/** Digest of the vendored tree with dsh-local.patch reversed, so every RedX edit must live in the patch. */
 export async function pristineDigest(vendor, patch) {
-  const copy = await mkdtemp(path.join(os.tmpdir(), 'redtrace-dsh-pristine-'))
+  const copy = await mkdtemp(path.join(os.tmpdir(), 'redx-dsh-pristine-'))
   try {
     await cp(vendor, copy, { recursive: true, verbatimSymlinks: true, filter: filename => filename === vendor || !ignored.has(path.basename(filename)) })
     await run('git', ['apply', '-R', patch], copy)
@@ -84,7 +84,7 @@ export async function prepareRuntime(source, destination) {
 }
 
 export async function updateDsh({ root = repository, source, release = undefined } = {}) {
-  const vendor = path.join(root, 'vendor/deepseek-harness'), patch = path.join(root, 'scripts/dsh-local.patch'), cache = path.join(root, '.redtrace/dsh-updates')
+  const vendor = path.join(root, 'vendor/deepseek-harness'), patch = path.join(root, 'scripts/dsh-local.patch'), cache = path.join(root, '.redx/dsh-updates')
   await mkdir(cache, { recursive: true })
   const lock = path.join(cache, 'lock')
   try { await mkdir(lock) } catch (error) { if (error.code === 'EEXIST') throw new Error('Another DSH update is running'); throw error }
@@ -109,39 +109,39 @@ export async function updateDsh({ root = repository, source, release = undefined
     }
     if ((await json(path.join(source, 'package.json'))).version !== release.version) throw new Error('Downloaded version does not match the release')
     const stage = path.join(work, 'stage'), candidate = path.join(stage, 'vendor/deepseek-harness')
-    console.log('Preparing runtime and applying RedTrace patches')
+    console.log('Preparing runtime and applying RedX patches')
     await prepareRuntime(source, candidate)
-    await cp(path.join(root, 'packages/redtrace-dsh'), path.join(stage, 'packages/redtrace-dsh'), { recursive: true, filter: filename => !['lib', 'node_modules'].includes(path.basename(filename)) })
-    await cp(path.join(root, 'packages/redtrace-engine'), path.join(stage, 'packages/redtrace-engine'), { recursive: true, filter: filename => !['node_modules'].includes(path.basename(filename)) })
+    await cp(path.join(root, 'packages/redx-dsh'), path.join(stage, 'packages/redx-dsh'), { recursive: true, filter: filename => !['lib', 'node_modules'].includes(path.basename(filename)) })
+    await cp(path.join(root, 'packages/redx-engine'), path.join(stage, 'packages/redx-engine'), { recursive: true, filter: filename => !['node_modules'].includes(path.basename(filename)) })
     await mkdir(path.join(stage, 'scripts'), { recursive: true })
     await cp(path.join(root, 'scripts/build-native.mjs'), path.join(stage, 'scripts/build-native.mjs'))
-    await symlink(path.join(root, 'packages/redtrace-engine/node_modules'), path.join(stage, 'packages/redtrace-engine/node_modules'), 'junction')
+    await symlink(path.join(root, 'packages/redx-engine/node_modules'), path.join(stage, 'packages/redx-engine/node_modules'), 'junction')
     for (const [name, type] of [['static', 'junction'], ['skills', 'junction'], ['.dockerignore', 'file']]) {
       if (existsSync(path.join(root, name))) await symlink(path.join(root, name), path.join(stage, name), type)
     }
-    const pnpm = args => run(process.execPath, [path.join(root, 'scripts/dsh-pnpm.mjs'), ...args], candidate, { REDTRACE_DSH_PACKAGE_ROOT: candidate })
+    const pnpm = args => run(process.execPath, [path.join(root, 'scripts/dsh-pnpm.mjs'), ...args], candidate, { REDX_DSH_PACKAGE_ROOT: candidate })
     console.log('Installing dependencies')
     await pnpm(['install', '--no-frozen-lockfile'])
-    console.log('Building DSH and RedTrace')
-    await run(process.execPath, [path.join(root, 'scripts/dsh-runtime.mjs'), 'build'], candidate, { REDTRACE_DSH_PACKAGE_ROOT: candidate })
-    await run(process.execPath, [path.join(candidate, 'node_modules/typescript/bin/tsc'), '-p', path.join(stage, 'packages/redtrace-dsh/tsconfig.json')], stage)
+    console.log('Building DSH and RedX')
+    await run(process.execPath, [path.join(root, 'scripts/dsh-runtime.mjs'), 'build'], candidate, { REDX_DSH_PACKAGE_ROOT: candidate })
+    await run(process.execPath, [path.join(candidate, 'node_modules/typescript/bin/tsc'), '-p', path.join(stage, 'packages/redx-dsh/tsconfig.json')], stage)
     console.log('Checking runtime compatibility')
-    await run(process.execPath, ['--test', ...((await readdir(path.join(stage, 'packages/redtrace-dsh/test'))).filter(name => name.endsWith('.test.mjs')).map(name => path.join(stage, 'packages/redtrace-dsh/test', name)))], root, { REDTRACE_SOURCE_ROOT: root, REDTRACE_DSH_ROOT: stage })
-    // Engine tests load the candidate runtime through REDTRACE_DSH_ROOT; dsh-update.test.ts covers this script and the installed version instead.
-    const engineTests = path.join(root, 'packages/redtrace-engine/test')
-    await run(process.execPath, ['--test', ...(await readdir(engineTests)).filter(name => name.endsWith('.test.ts') && name !== 'dsh-update.test.ts').map(name => path.join(engineTests, name))], root, { REDTRACE_DSH_ROOT: stage })
+    await run(process.execPath, ['--test', ...((await readdir(path.join(stage, 'packages/redx-dsh/test'))).filter(name => name.endsWith('.test.mjs')).map(name => path.join(stage, 'packages/redx-dsh/test', name)))], root, { REDX_SOURCE_ROOT: root, REDX_DSH_ROOT: stage })
+    // Engine tests load the candidate runtime through REDX_DSH_ROOT; dsh-update.test.ts covers this script and the installed version instead.
+    const engineTests = path.join(root, 'packages/redx-engine/test')
+    await run(process.execPath, ['--test', ...(await readdir(engineTests)).filter(name => name.endsWith('.test.ts') && name !== 'dsh-update.test.ts').map(name => path.join(engineTests, name))], root, { REDX_DSH_ROOT: stage })
     await run(process.execPath, [path.join(root, 'scripts/check-dsh-runtime.mjs'), stage], root)
     await save(path.join(candidate, 'upstream.json'), { ...release, digest: await pristineDigest(candidate, path.join(repository, 'scripts/dsh-local.patch')) })
     if (await sourceDigest(vendor) !== originalDigest) throw new Error('DSH source changed during the update; current version retained')
     console.log('Installing verified runtime; previous version retained in ' + work)
-    const lib = path.join(root, 'packages/redtrace-dsh/lib'), previousLib = path.join(work, 'previous-lib')
+    const lib = path.join(root, 'packages/redx-dsh/lib'), previousLib = path.join(work, 'previous-lib')
     await rename(vendor, path.join(work, 'previous-dsh'))
     let installed = false, libSaved = false
     keepWork = true
     try {
       await rename(candidate, vendor); installed = true
       await rename(lib, previousLib); libSaved = true
-      await rename(path.join(stage, 'packages/redtrace-dsh/lib'), lib)
+      await rename(path.join(stage, 'packages/redx-dsh/lib'), lib)
     } catch (error) {
       if (libSaved) await rename(previousLib, lib)
       if (installed) await rename(vendor, candidate)

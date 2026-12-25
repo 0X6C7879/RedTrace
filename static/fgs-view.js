@@ -1,5 +1,5 @@
 /* The canvas consumes the server's FGS projection. Active Steps render as yellow circle nodes with dashed edges; once they complete into facts, only the recorded edges remain. */
-window.redtraceFgsView = {
+window.redxFgsView = {
   fgsFocusGoal: '',
   fgsPanelOpen: false,
   fgsEdgeSelection: null,
@@ -83,7 +83,7 @@ window.redtraceFgsView = {
   },
   fgsStyles() {
     return [
-      { selector: 'node[fgs]', style: { 'font-family': 'RedTrace Mono, Cascadia Mono, Consolas, monospace', 'font-weight': 'bold', 'text-outline-width': 1, 'text-outline-color': '#050a10', 'text-outline-opacity': 0.95 } },
+      { selector: 'node[fgs]', style: { 'font-family': 'RedX Mono, Cascadia Mono, Consolas, monospace', 'font-weight': 'bold', 'text-outline-width': 1, 'text-outline-color': '#050a10', 'text-outline-opacity': 0.95 } },
       { selector: 'node[fgs]', style: { 'background-opacity': 0.98, 'text-overflow-wrap': 'anywhere', 'line-height': 1.25 } },
       { selector: 'node[fgs]', style: { shape: 'round-rectangle', label: 'data(label)', width: 'data(width)', height: 'data(height)', 'text-wrap': 'wrap', 'text-max-width': 172, 'font-size': 12, 'text-valign': 'center', 'text-halign': 'center', 'background-color': '#0c1a28', color: '#dbeeff', 'border-color': '#2c9ed0', 'border-width': 2 } },
       { selector: 'node[nodeType="scope"]', style: { 'background-color': '#0b241c', 'border-color': '#42df86', color: '#d9ffe8' } },

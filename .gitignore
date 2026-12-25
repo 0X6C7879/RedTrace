@@ -7,27 +7,24 @@ __pycache__/
 .codex-test-venv/
 output/playwright/
 output/
-.redtrace/
-redtrace.local.yaml
+.redx/
+redx.local.yaml
 .venv/
 .venv-*/
 venv/
 env/
 .workbuddy/
 .codegraph/
+.fast/
 datas/
 workspaces/
 proj_002/
-redtrace.yaml
-.redtrace-secrets/
+redx.yaml
+.redx-secrets/
 server.log
 dispatcher.log
 logs/
 data/private/
-# 迁移临时脚本
-tmp_*.ps1
-# 白盒源目录迁移后归档（确认无误后可手工删除）
-白盒skills.migrated-*/
 vendor/*
 !vendor/deepseek-harness
 !vendor/deepseek-harness/
@@ -39,18 +36,15 @@ nul
 design-qa.md
 design-qa-*.png
 
-# 构建产物/镜像归档（体积过大，不入库）
-RedTrace_X/artifacts/
-
 # Skill 运行时依赖（npm install 产物，不入库；需要时在 skills/*/ 下重新安装）
 skills/.system/
 skills/*/node_modules/
 skills/*/package-lock.json
-packages/redtrace-dsh/lib/
-packages/redtrace-engine/src/native/target/
-packages/redtrace-engine/src/native/redtrace_native.node
-packages/redtrace-engine/src/native/.build-*.node
-packages/redtrace-engine/src/native/build.sha256
+packages/redx-dsh/lib/
+packages/redx-engine/src/native/target/
+packages/redx-engine/src/native/redx_native.node
+packages/redx-engine/src/native/.build-*.node
+packages/redx-engine/src/native/build.sha256
 # Per-skill memory runtime lock (ephemeral, created by learn())
 skills/*/memory/.lock/
 # Playwright 测试产物
@@ -96,11 +90,3 @@ vendor/deepseek-harness/native/system/packages/*/bin/
 
 # 本地实验脚本/记录，不入库
 experiments/
-
-# 补丁/回滚校验的临时产物（不入库）
-static/index.baseline.html
-static/index.modified.html
-packages/redtrace-engine/test/*.baseline.test.ts
-docs/benchmark-workspace-ui-*/
-docs/benchmark-scheduling-*/
-docs/lightweight-optimization-*/artifacts/

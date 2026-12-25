@@ -2,7 +2,7 @@
 """Agent-friendly CLI for the TSec Benchmark Python SDK.
 
 The CLI intentionally does not solve challenges. It only exposes the benchmark
-control plane as compact JSON for RedTrace workers.
+control plane as compact JSON for RedX workers.
 """
 
 from __future__ import annotations

@@ -949,9 +949,9 @@ textarea.operations-dark-field {
   }
 }
 
-/* RedTrace operations workspace
+/* RedX operations workspace
    CyberStrikeAI informs the task layout; the surfaces and interaction language
-   stay aligned with the existing RedTrace desktop UI. */
+   stay aligned with the existing RedX desktop UI. */
 .operations-page-header {
   border-color: var(--ops-border);
   background: rgba(255, 255, 255, 0.92);

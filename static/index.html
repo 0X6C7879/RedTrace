@@ -3,19 +3,19 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>RedTrace</title>
-<link rel="icon" href="/static/favicon.svg?v=20260727-logo3" type="image/svg+xml">
-<link rel="stylesheet" href="/static/audit.css?v=20260825-dsh-agents-2">
-<link rel="stylesheet" href="/static/operations.css?v=20261015-c2-auth-1">
+<title>RedX</title>
+<link rel="icon" href="/static/favicon.svg?v=20261225-redx-1" type="image/svg+xml">
+<link rel="stylesheet" href="/static/audit.css?v=20261225-redx-1">
+<link rel="stylesheet" href="/static/operations.css?v=20261225-redx-1">
 <script src="/static/vendor/tailwindcss.js"></script>
-<link rel="stylesheet" href="/static/fgs-overview.css?v=20261217-dual-2">
-<script defer src="/static/audit.js?v=20261213-standard-1"></script>
-<script defer src="/static/capabilities.js?v=20261225-ui-1"></script>
-<script defer src="/static/plugins.js?v=20261201-resource-1"></script>
-<script defer src="/static/operations.js?v=20261124-readpaths-1"></script>
-<script defer src="/static/console.js?v=20261201-resource-1"></script>
-<script defer src="/static/text-preview.js?v=20261215-1"></script>
-<script defer src="/static/workbench.js?v=20261225-ui-1"></script>
+<link rel="stylesheet" href="/static/fgs-overview.css?v=20261225-redx-1">
+<script defer src="/static/audit.js?v=20261225-redx-1"></script>
+<script defer src="/static/capabilities.js?v=20261225-redx-1"></script>
+<script defer src="/static/plugins.js?v=20261225-redx-1"></script>
+<script defer src="/static/operations.js?v=20261225-redx-1"></script>
+<script defer src="/static/console.js?v=20261225-redx-1"></script>
+<script defer src="/static/text-preview.js?v=20261225-redx-1"></script>
+<script defer src="/static/workbench.js?v=20261225-redx-1"></script>
 <script defer src="/static/vendor/alpine.min.js"></script>
 <style>
   dialog::backdrop { background: rgb(15 23 42 / 55%); }
@@ -80,19 +80,19 @@
     }
   }
 </script>
-<link rel="stylesheet" href="/static/redtrace-theme.css?v=20261215-ui-2">
-  <link rel="stylesheet" href="/static/legion.css?v=20261115-artex-todo-1">
-<link rel="stylesheet" href="/static/workbench.css?v=20261215-ui-4">
-<link rel="stylesheet" href="/static/console.css?v=20261225-ui-1">
+<link rel="stylesheet" href="/static/redx-theme.css?v=20261225-redx-1">
+  <link rel="stylesheet" href="/static/legion.css?v=20261225-redx-1">
+<link rel="stylesheet" href="/static/workbench.css?v=20261225-redx-1">
+<link rel="stylesheet" href="/static/console.css?v=20261225-redx-1">
 </head>
-<body class="bg-slate-50 text-slate-800 h-screen overflow-hidden" :class="{ 'select-none cursor-col-resize': isResizingPanel }" x-data="redtraceApp()">
+<body class="bg-slate-50 text-slate-800 h-screen overflow-hidden" :class="{ 'select-none cursor-col-resize': isResizingPanel }" x-data="redxApp()">
 <div class="app-shell flex h-full min-h-0" :class="{ 'app-shell-operations': appPage === 'webshell' || appPage === 'plugins' || appPage.startsWith('c2-') }">
   <aside class="app-nav z-30 flex w-44 shrink-0 flex-col border-r border-slate-200/70">
     <div class="flex h-[53px] items-center gap-2.5 border-b border-slate-200/60 px-3.5">
       <div class="flex h-8 w-8 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm shadow-slate-200/40">
-        <img src="/static/favicon.svg?v=20260727-logo3" alt="" class="h-7 w-7">
+        <img src="/static/favicon.svg?v=20261225-redx-1" alt="" class="h-7 w-7">
       </div>
-      <span class="font-semibold tracking-tight text-slate-700">RedTrace</span>
+      <span class="font-semibold tracking-tight text-slate-700">RedX</span>
     </div>
     <nav class="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-2.5" aria-label="Primary navigation"><p class="nav-group">功能</p>
       <button type="button" @click="setAppPage('workspace')" aria-label="任务" class="app-nav-item flex h-10 w-full items-center gap-3 rounded-xl px-3 text-[13px] font-medium" :class="{ 'app-nav-item-active': appPage === 'workspace' }"><svg class="h-4 w-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg><span>任务</span></button>
@@ -456,9 +456,9 @@
   <header class="bg-white/80 backdrop-blur border-b border-slate-200/60 px-4 py-2.5 flex items-center gap-3 shrink-0">
     <div class="hidden items-center gap-2.5 min-w-0">
       <div class="h-8 w-8 rounded-lg border border-slate-200 bg-white shadow-sm shadow-slate-200/40 flex items-center justify-center shrink-0 overflow-hidden">
-        <img src="/static/favicon.svg?v=20260727-logo3" alt="" class="w-5 h-5 block">
+        <img src="/static/favicon.svg?v=20261225-redx-1" alt="" class="w-5 h-5 block">
       </div>
-      <span class="font-semibold text-slate-700 tracking-tight">RedTrace</span>
+      <span class="font-semibold text-slate-700 tracking-tight">RedX</span>
     </div>
     <div class="flex shrink-0 items-center gap-2 text-[11px] text-slate-400 tabular-nums"
       title="全局累计用量：按历史会话角色汇总；不代表当前上下文压力">
@@ -505,7 +505,7 @@
   <div x-ref="projectListScroll" @scroll.passive="rememberProjectListScroll()" class="flex-1 overflow-y-auto p-4">
     <template x-if="projects.length === 0">
       <div class="flex flex-col items-center justify-center h-full text-slate-400">
-        <img src="/static/favicon.svg?v=20260727-logo3" alt="" class="w-20 h-20 mb-5 opacity-30">
+        <img src="/static/favicon.svg?v=20261225-redx-1" alt="" class="w-20 h-20 mb-5 opacity-30">
         <p class="text-lg font-medium text-slate-500">暂无项目</p>
         <p class="text-sm mt-1">创建项目以开始探索</p>
       </div>
@@ -1475,7 +1475,7 @@
           <div class="grid gap-4 sm:grid-cols-2"><label class="operations-form-label">绑定地址<input x-model="createForm.bindHost" class="operations-dark-field"><span class="operations-form-hint">使用 0.0.0.0 允许外部访问</span></label><label class="operations-form-label">绑定端口<input type="number" x-model="createForm.bindPort" placeholder="8443" class="operations-dark-field"></label></div>
           <label class="operations-form-label">Malleable Profile<select x-model="createForm.profileId" class="operations-dark-field"><option value="">不使用</option><template x-for="profile in c2Profiles()" :key="profile.id"><option :value="profile.id" x-text="profile.name"></option></template></select><span class="operations-form-hint">用于 HTTP/HTTPS Beacon 的 User-Agent、URI、Jitter 与响应头配置。</span></label>
           <label class="operations-form-label">回连地址<input x-model="createForm.callbackHost" placeholder="目标可访问的 IP 或域名" class="operations-dark-field"></label>
-          <label x-show="createForm.listenerType === 'tcp_bind'" class="operations-form-label">Bind Shell 目标<input x-model="createForm.targetHost" placeholder="目标主机 IP 或域名" class="operations-dark-field"><span class="operations-form-hint">RedTrace 主动连接目标上已打开的 Bind Shell。</span></label>
+          <label x-show="createForm.listenerType === 'tcp_bind'" class="operations-form-label">Bind Shell 目标<input x-model="createForm.targetHost" placeholder="目标主机 IP 或域名" class="operations-dark-field"><span class="operations-form-hint">RedX 主动连接目标上已打开的 Bind Shell。</span></label>
           <div x-show="createForm.listenerType === 'external_c2'" class="space-y-4"><label class="operations-form-label">Adapter Endpoint<input x-model="createForm.endpoint" placeholder="http://adapter.internal:9000" class="operations-dark-field"><span class="operations-form-hint">需实现 GET /sessions、POST /execute、POST /payloads。</span></label><label class="operations-form-label">Adapter Token<input type="password" x-model="createForm.token" autocomplete="new-password" class="operations-dark-field"></label></div>
         </div>
 
@@ -1545,7 +1545,7 @@
   <header class="console-heading"><div><h1>系统日志</h1><p>最近 1000 条运行日志；模型消息见项目会话。</p></div><button @click="load()" :disabled="loading">刷新</button></header>
   <div class="console-filters"><input type="search" x-model="query" aria-label="搜索系统日志" placeholder="搜索日志"><select x-model="level" aria-label="日志级别"><option value="">全部级别</option><option value="error">错误</option><option value="warn">警告</option><option value="info">信息</option><option value="debug">调试</option></select><label class="system-log-live"><input type="checkbox" x-model="autoFollow">实时</label><span class="system-log-count" x-text="filtered.length+' 条'"></span><span role="status" x-text="loading?'读取中…':updatedAt?'更新于 '+updatedAt:''"></span></div>
   <p class="console-error" role="alert" x-show="error" x-text="error"></p>
-  <div class="system-log-list" x-ref="logList" role="log" aria-label="RedTrace 系统运行日志" aria-live="off">
+  <div class="system-log-list" x-ref="logList" role="log" aria-label="RedX 系统运行日志" aria-live="off">
     <template x-for="entry in filtered" :key="entry.id"><article class="system-log-entry" :data-level="entry.level"><time x-text="new Date(entry.timestamp).toLocaleString()"></time><strong x-text="({error:'错误',warn:'警告',info:'信息',debug:'调试'})[entry.level]||entry.level"></strong><span class="system-log-source" x-text="entry.source"></span><pre x-text="entry.message"></pre></article></template>
     <p class="console-empty" x-show="!loading&&!filtered.length" x-text="error?'未读取到系统日志':query||level?'无匹配日志':'暂无系统日志'"></p>
   </div>
@@ -1997,7 +1997,7 @@
         </div>
       </div>
       <p x-show="dshUpdate.message" x-text="dshUpdate.message" role="status" aria-live="polite" class="mt-3 break-words text-xs leading-5" :class="dshUpdate.state === 'failed' ? 'text-red-600' : 'text-slate-600'"></p>
-      <p x-show="dshUpdate.restartRequired" class="mt-2 text-xs text-amber-700">新任务已暂停。请重启 RedTrace，启动后将使用 <span x-text="dshUpdate.installedVersion"></span>。</p>
+      <p x-show="dshUpdate.restartRequired" class="mt-2 text-xs text-amber-700">新任务已暂停。请重启 RedX，启动后将使用 <span x-text="dshUpdate.installedVersion"></span>。</p>
     </section>
 
     <p class="mt-4 text-sm text-slate-400" x-show="!workerConfig.revision">读取中…</p>
@@ -2363,8 +2363,8 @@
   <span x-text="toast.message"></span>
 </div>
 
-<script src="/static/fgs-view.js?v=20261216-ui-2"></script>
-<script src="/static/fgs-overview.js?v=20261217-dual-1"></script>
+<script src="/static/fgs-view.js?v=20261225-redx-1"></script>
+<script src="/static/fgs-overview.js?v=20261225-redx-1"></script>
 <script>
 // Common-env row drag reordering. Module-level state keeps the per-frame hot
 // path (1:1 pointer tracking, gap transforms, spring settle) off Alpine's
@@ -2400,16 +2400,16 @@ function envSettle(el, from, velocity) {
   envDrag.settleRaf = requestAnimationFrame(step);
 }
 
-function redtraceApp() {
+function redxApp() {
   return {
     dshUpdate: { runningVersion: null, installedVersion: null, state: 'idle', message: '', restartRequired: false, latest: null },
     dshChecking: false,
     dshStarting: false,
     dshPollTimer: null,
-    ...window.redtraceFgsView,
-    ...window.redtraceOverview,
-    ...window.redtraceWorkbench,
-    ...window.redtraceTextPreview,
+    ...window.redxFgsView,
+    ...window.redxOverview,
+    ...window.redxWorkbench,
+    ...window.redxTextPreview,
     legion: null, legionPanel:'commander', legionQuery:'', legionResults:[], legionPreview:'', legionPreviewItem:null, legionPreviewMeta:null,
     legionLoading:false, legionUpdatedAt:null, legionError:'', legionNotice:'', legionPending:{}, legionErrors:{}, legionDeadline:'', nowMs:Date.now(),
     legionSearching:false, legionSearched:false, legionReading:false, legionTransferSource:null,
@@ -2655,7 +2655,7 @@ function redtraceApp() {
         });
       });
       this.$watch('surfaceFocus', () => this.highlightOverviewSelection());
-      window.redtraceConfirm = (options) => this.requestDangerConfirm(options);
+      window.redxConfirm = (options) => this.requestDangerConfirm(options);
       this._panelResizeMove = (e) => this.onPanelResize(e);
       this._panelResizeStop = () => this.stopPanelResize();
       window.addEventListener('pointermove', this._panelResizeMove);
@@ -2749,7 +2749,7 @@ function redtraceApp() {
 
     loadSidePanelWidth() {
       try {
-        const savedPanelWidth = Number(localStorage.getItem('redtrace.sidePanelWidth'));
+        const savedPanelWidth = Number(localStorage.getItem('redx.sidePanelWidth'));
         if (Number.isFinite(savedPanelWidth) && savedPanelWidth > 0) this.sidePanelWidth = savedPanelWidth;
       } catch (e) {
         console.error(e);
@@ -2758,7 +2758,7 @@ function redtraceApp() {
 
     saveSidePanelWidth() {
       try {
-        localStorage.setItem('redtrace.sidePanelWidth', String(this.sidePanelWidth));
+        localStorage.setItem('redx.sidePanelWidth', String(this.sidePanelWidth));
       } catch (e) {
         console.error(e);
       }
@@ -3781,7 +3781,7 @@ function redtraceApp() {
       this.teardownAutoFit();if(this.cy){this.cy.destroy();this.cy=null;}
       if(this.legionProjectId!==id){this.workerHistory=[];this.workerHistoryBefore=undefined;this.workerHistoryProject='';}
       this.selectedProjectId=id;this.selectedGraphId='';this.legionProjectId=id;this.view='benchmark';this.appPage='workspace';this.legionPanel='commander';
-      this.workbench=null;this.conversationPlanningTodos=[];this.commanderLogSession='';this.commanderHistory=[];this.commanderOffset=0;this.commanderSession='';this.workbenchCommand='';this.chiefEvents=[];this.chiefOffset=0;this.chiefHasMore=false;this.conversationId=localStorage.getItem('redtrace-conversation-'+id)||'';this.conversationEvents=[];this.conversationMessages=[];this.conversationGraphEvents=[];this.conversationCursor=0;this.conversationBefore=null;this.conversationEventCursor=0;
+      this.workbench=null;this.conversationPlanningTodos=[];this.commanderLogSession='';this.commanderHistory=[];this.commanderOffset=0;this.commanderSession='';this.workbenchCommand='';this.chiefEvents=[];this.chiefOffset=0;this.chiefHasMore=false;this.conversationId=localStorage.getItem('redx-conversation-'+id)||'';this.conversationEvents=[];this.conversationMessages=[];this.conversationGraphEvents=[];this.conversationCursor=0;this.conversationBefore=null;this.conversationEventCursor=0;
       location.hash='/projects/'+id+'/commander';await this.loadLegion();await this.loadWorkerConfig();
     },
     async openProject(id,graphId='') {

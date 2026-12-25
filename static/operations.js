@@ -187,7 +187,7 @@ function operationsPage() {
     },
 
     projectId() {
-      // Operations resources are project-agnostic: when no RedTrace task is
+      // Operations resources are project-agnostic: when no RedX task is
       // active, address the global pool via the ``_global`` sentinel so the
       // list view, summary, audit and single-resource queries stay usable.
       return this.selectedProjectId || '_global';
@@ -1398,7 +1398,7 @@ function operationsPage() {
     },
 
     async deleteTask(task) {
-      if (!await window.redtraceConfirm?.({
+      if (!await window.redxConfirm?.({
         title: '删除 C2 任务',
         description: '任务记录及其结果引用将被移除，事件时间线中的历史记录保持不变。',
         subject: `${task.action} · ${task.id}`,
@@ -1419,7 +1419,7 @@ function operationsPage() {
     async clearC2Tasks() {
       const deletable = this.c2TaskCount(['succeeded', 'failed', 'cancelled', 'rejected']);
       if (!deletable) return;
-      if (!await window.redtraceConfirm?.({
+      if (!await window.redxConfirm?.({
         title: '清空 C2 任务记录',
         description: `将删除 ${deletable} 条已结束的任务及其结果引用，执行中或待审批的任务会被保留。`,
         subject: 'C2 任务队列',
@@ -1438,7 +1438,7 @@ function operationsPage() {
     },
 
     async deleteEvent(event) {
-      if (!await window.redtraceConfirm?.({
+      if (!await window.redxConfirm?.({
         title: '删除 C2 事件',
         description: '该事件将从时间线中移除，其余记录不受影响。',
         subject: `${event.action} · ${this.relativeTime(event.created_at)}`,
@@ -1459,7 +1459,7 @@ function operationsPage() {
     async clearC2Events() {
       const total = this.c2EventCount();
       if (!total) return;
-      if (!await window.redtraceConfirm?.({
+      if (!await window.redxConfirm?.({
         title: '清空 C2 事件记录',
         description: `将删除 ${total} 条 C2 相关事件，其他资源与操作的审计记录保持不变。`,
         subject: 'C2 事件时间线',
@@ -1522,7 +1522,7 @@ function operationsPage() {
 
     async removeResource() {
       const resource = this.currentResource();
-      if (!resource || !await window.redtraceConfirm?.({
+      if (!resource || !await window.redxConfirm?.({
         title: `删除 ${this.kindLabel(resource.kind)}`,
         description: '对象将从管理页面移除，工作台图谱中的对应节点也会同步清理。',
         subject: resource.name,

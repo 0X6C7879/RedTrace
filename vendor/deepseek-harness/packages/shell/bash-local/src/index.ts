@@ -35,7 +35,7 @@ export const ENV_OVERRIDES = {
  * Resolve the shell executable and its "run a command" flag.
  *
  * Resolution order (Unix):
- *   1. DSH_SHELL env var (set by the RedTrace launcher from the parent shell)
+ *   1. DSH_SHELL env var (set by the RedX launcher from the parent shell)
  *   2. platform default: /bin/bash (macOS), /bin/sh (other Unix)
  *
  * Windows:

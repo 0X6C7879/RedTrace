@@ -198,9 +198,9 @@ function fgsNodeObject(node, geometries) {
   return group;
 }
 
-window.redtraceSurfaceHelpers = { surfacePrefixAnchor, createPrefixClusterForce, SURFACE_STATUS_LIST, SURFACE_REL_COLORS };
+window.redxSurfaceHelpers = { surfacePrefixAnchor, createPrefixClusterForce, SURFACE_STATUS_LIST, SURFACE_REL_COLORS };
 
-window.redtraceOverview = {
+window.redxOverview = {
   overviewQuery: '',
   overviewFrozen: false,
   overviewAutoRotate: true,

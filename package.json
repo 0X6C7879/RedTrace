@@ -1,5 +1,5 @@
 {
-  "name": "redtrace-root",
+  "name": "redx-root",
   "private": true,
   "engines": {
     "node": "^24.22.3 || >=26.13.1"
@@ -8,14 +8,13 @@
     "native:build": "node scripts/build-native.mjs",
     "bench:runtime": "node scripts/bench-runtime.mjs",
     "bench:agent": "node scripts/bench-agent-run.mjs",
-    "bench:output": "node scripts/bench-tool-output.mjs",
     "bench:graph": "node scripts/bench-graph.mjs",
     "dsh:install": "node scripts/dsh-pnpm.mjs install --frozen-lockfile",
     "dsh:update": "node scripts/update-dsh.mjs",
     "dsh:build:upstream": "node scripts/dsh-runtime.mjs build",
-    "dsh:build:redtrace": "npm run native:build && node scripts/dsh-pnpm.mjs exec tsc -p ../../packages/redtrace-dsh/tsconfig.json",
-    "dsh:build": "npm run dsh:build:upstream && npm run dsh:build:redtrace",
-    "dsh:test": "node --test packages/redtrace-dsh/test/*.test.mjs"
+    "dsh:build:redx": "npm run native:build && node scripts/dsh-pnpm.mjs exec tsc -p ../../packages/redx-dsh/tsconfig.json",
+    "dsh:build": "npm run dsh:build:upstream && npm run dsh:build:redx",
+    "dsh:test": "node --test packages/redx-dsh/test/*.test.mjs"
   },
   "dependencies": {
     "corepack": "0.34.0",

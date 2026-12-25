@@ -88,7 +88,7 @@
 
 - **Status:** accepted; external-bind authentication remains pending product decision
 - **Context:** Browser caches/preferences, API request helpers, Cordis logs, server error responses, project ownership checks (including audit deletion), worker provenance, C2 credentials, and deletion confirmations have different lifetimes and security purposes. Listener and session token persistence also differ.
-- **Decision:** Document their current owners and keep them separate absent a demonstrated behavioral duplicate. Do not treat `x-redtrace-worker` as authentication or infer a remote-access policy from loopback default binding. Resolve API authentication requirements before endorsing non-loopback exposure.
+- **Decision:** Document their current owners and keep them separate absent a demonstrated behavioral duplicate. Do not treat `x-redx-worker` as authentication or infer a remote-access policy from loopback default binding. Resolve API authentication requirements before endorsing non-loopback exposure.
 - **Consequences:** The oneliner-kinds route now checks the requested project's resource ownership, and audit-event/C2 cleanup is project-scoped except through `_global`; authorized response shapes and global semantics are unchanged. Other storage, logging, and client-cache behavior is unchanged. Remote-bind deployments remain outside the assurance established by this map; reverse-proxy and deployment controls require separate review. Listener/session token storage differences remain explicit.
 
 ## ADR 0014 — Share the retryable model failure-code set
@@ -130,8 +130,8 @@
 ## ADR 0019 — Use one runtime code-root variable
 
 - **Status:** accepted
-- **Context:** `REDTRACE_CODE_ROOT` was only a launcher-derived alias for `REDTRACE_DSH_ROOT`, while `scripts/dsh-pnpm.mjs` also used `REDTRACE_DSH_ROOT` for its vendor-package working directory. The WSL layout installs Engine dependencies in the runtime code root, but the loader routed them to the source checkout; adapter compilation also resolved Node types from the source checkout.
-- **Decision:** Use `REDTRACE_DSH_ROOT` as the runtime code root throughout runtime loaders, update routes, staged tests, and benchmarks. Rename the package-manager helper override to `REDTRACE_DSH_PACKAGE_ROOT`. Route Engine `node_modules` through the runtime loader root and compile the adapter with Node types from the selected DSH root. Keep `REDTRACE_SOURCE_ROOT` for project assets and user plugins.
+- **Context:** `REDX_CODE_ROOT` was only a launcher-derived alias for `REDX_DSH_ROOT`, while `scripts/dsh-pnpm.mjs` also used `REDX_DSH_ROOT` for its vendor-package working directory. The WSL layout installs Engine dependencies in the runtime code root, but the loader routed them to the source checkout; adapter compilation also resolved Node types from the source checkout.
+- **Decision:** Use `REDX_DSH_ROOT` as the runtime code root throughout runtime loaders, update routes, staged tests, and benchmarks. Rename the package-manager helper override to `REDX_DSH_PACKAGE_ROOT`. Route Engine `node_modules` through the runtime loader root and compile the adapter with Node types from the selected DSH root. Keep `REDX_SOURCE_ROOT` for project assets and user plugins.
 - **Consequences:** Removes the redundant internal root alias and fixes the two verified split-root failures. Existing source-root behavior and same-root deployments remain unchanged. The internal helper override name changes; no documented external contract used it.
 
 
@@ -182,7 +182,7 @@
 ## ADR 0026 — Keep Host and session modules in the selected runtime
 
 - **Status:** accepted
-- **Context:** The loader selects `REDTRACE_DSH_ROOT` for compiled DSH/session code, but a generated profile selected Engine Host modules from the launcher's own root. When source, launcher and runtime roots differ, byte-identical Host/session `state.js` files are distinct ESM instances. Actual native dispatch reproduced a missing live task and failed before its local API request.
+- **Context:** The loader selects `REDX_DSH_ROOT` for compiled DSH/session code, but a generated profile selected Engine Host modules from the launcher's own root. When source, launcher and runtime roots differ, byte-identical Host/session `state.js` files are distinct ESM instances. Actual native dispatch reproduced a missing live task and failed before its local API request.
 - **Decision:** Change the existing Engine profile rewrite to the selected runtime code root, matching vendor/session resolution. Keep source-owned assets, the existing profile and loader, native state lifecycle, and the launcher's native build owner. Reject a `globalThis` state bridge, another loader, fallback or new root setting.
 - **Consequences:** Default and WSL root alignment is unchanged; a separate complete runtime now supplies both Host and session adapters. A real-launcher profile regression plus actual native Context/Agent/tool execution checks the two boundaries. Mixed-root whole-Engine/native-builder and Windows/WSL execution remain unverified; arbitrary user modules remain outside the finite built-in path inventory.
 
@@ -210,13 +210,13 @@
 ## ADR 0030 — Keep Operations colors at the theme owner
 
 - **Status:** accepted
-- **Context:** The sole product page loads `operations.css` before `redtrace-theme.css`. Nineteen dark/light/contrast token declarations in the view stylesheet are overwritten by the theme's scoped aliases; one alias has no consumer.
+- **Context:** The sole product page loads `operations.css` before `redx-theme.css`. Nineteen dark/light/contrast token declarations in the view stylesheet are overwritten by the theme's scoped aliases; one alias has no consumer.
 - **Decision:** Delete the old declarations, their duplicate shell background/text rules and the unused raised-surface alias. Keep the eight consumed aliases at the theme owner and all existing view references. Do not merge Tailwind utility colors or rewrite unrelated layout, hover, focus and accessibility rules.
 - **Consequences:** Operations has one palette mapping with no standalone historical palette fallback. Browser comparisons cover the eight Operations pages under normal, high-contrast and reduced-motion conditions using the actual product HTML/CSS. This CSS fixture does not validate live Engine APIs or establish runtime/Token gains; no production control, dependency or test is added.
 
 ## ADR 0031 — Freeze the historical Runtime benchmark default
 
-- **Status:** accepted
+- **Status:** superseded; the historical Runtime baseline was removed with the RedX rename
 - **Context:** The documented Runtime historical mode extracts the original inline Run listener, but its bare `--baseline` default followed HEAD. HEAD now delegates to the canonical `recordRunEvent`, so this mode failed its source-shape assertion before running the fixture. The documented fixed historical revision still completes the workload.
 - **Decision:** Default only Runtime's bare historical flag to the existing `42d6b795` baseline and explain its boundary in the performance document. Keep explicit revisions and the existing shape assertion. Reject a second modern-handler adapter, automatic revision detection and removal of a functioning documented comparison. Current execution already imports the canonical handler directly.
 - **Consequences:** The bare flag runs the intended historical fixture; ordinary execution and Agent/Graph defaults remain unchanged. Existing benchmark assertions provide direct verification, without another test file or runtime mechanism. The historical mode substitutes selected old units into the current fixture, and is not a complete historical product or remote-target benchmark.
@@ -224,7 +224,7 @@
 ## ADR 0032 — Build native code at the selected runtime owner
 
 - **Status:** accepted
-- **Context:** The launcher selected Host/session code from `REDTRACE_DSH_ROOT` but imported the native builder from its own directory first. A complete selected runtime was blocked when only the launcher's unrelated native addon was missing. Actual mixed-root Engine execution reproduced the wrong Cargo manifest and exit 37.
+- **Context:** The launcher selected Host/session code from `REDX_DSH_ROOT` but imported the native builder from its own directory first. A complete selected runtime was blocked when only the launcher's unrelated native addon was missing. Actual mixed-root Engine execution reproduced the wrong Cargo manifest and exit 37.
 - **Decision:** Resolve the existing code root before importing its existing builder. Copy that same script into DSH update staging, which already supplies Engine sources and compiled adapters. WSL already copies this script with the launcher. Reject a second builder, root resolver, fallback to launcher sources or another environment setting.
 - **Consequences:** Native compilation and consumers share one runtime owner. Strengthen the existing split-root launcher test rather than add a parallel test. Actual same-input Engine boot and executable rollback cover the missing-launcher-addon case; existing staged compatibility smoke covers local plugins, Provider hot reload and Web UI. No tool schema, prompt, concurrency or scheduling changes are involved, and these checks do not establish Windows/WSL execution or remote-target performance.
 
@@ -360,7 +360,7 @@
 ## ADR 0051 — Publish Session ownership after native durability
 
 - **Status:** accepted
-- **Context:** JSONL Session creation is lazy. Live first activation failed to load the external runtime's native flock addon after RedTrace had already published `hasSession:true`, leaving no durable history and correctly blocking historical-session recovery.
+- **Context:** JSONL Session creation is lazy. Live first activation failed to load the external runtime's native flock addon after RedX had already published `hasSession:true`, leaving no durable history and correctly blocking historical-session recovery.
 - **Decision:** Initialize newly created Campaigns with `hasSession:false`; await the existing native Session flush before publishing `true`. Preserve the thrown dependency error code. Keep recovery's refusal to recreate missing recorded history; repair only the observed zero-execution record as an explicit operator action. Build missing runtime artifacts through the existing upstream build, without fallback or a second builder.
 - **Consequences:** One native durability barrier per fresh activation, no extra model input or concurrency control. Real offline failure/fix/rollback verifies ownership and recovery with zero model requests. The Commander concurrency fixture uses only canonical `workspace-root/change`, retaining cwd and Session continuity assertions.
 
@@ -374,7 +374,7 @@
 ## ADR 0053 — Admit queued reports at the owning planning activation
 
 - **Status:** accepted
-- **Context:** Native `concludeTurn` drains next-step input. A report arriving during General completion therefore started extra model steps after RedTrace had marked the activation finished. Merely requeuing the report also exposed a first-launch ordering defect: it could miss the first native claim and remain pending behind an acknowledged event.
+- **Context:** Native `concludeTurn` drains next-step input. A report arriving during General completion therefore started extra model steps after RedX had marked the activation finished. Merely requeuing the report also exposed a first-launch ordering defect: it could miss the first native claim and remain pending behind an acknowledged event.
 - **Decision:** Requeue only unread Legion references at planning completion, remove their native queued copies, and attach the mailbox before constructing the next launch. The initial scan injects without waking; the caller's one launch claims that input. Later idle/running delivery keeps its existing steer/inject behavior. Retain the completion guard, message identity and original event/cursor ownership; reject new queues, polling, wake events, prompts and compatibility paths.
 - **Consequences:** The actual offline Host, Scheduler and DSH reproduce four/two/four model requests and one/zero/one post-completion rejections at baseline/fix/executable rollback. One report is admitted once in the next activation's first step, using the same Run/Session and original event. Existing mailbox tests and independent cursor-order review pass. No live speedup or new remote-session capability is claimed.
 

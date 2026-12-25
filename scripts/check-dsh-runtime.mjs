@@ -7,18 +7,18 @@ import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const root = fileURLToPath(new URL('../', import.meta.url)), candidate = path.resolve(process.argv[2] || root)
-await mkdir(path.join(root, '.redtrace/dsh-smoke'), { recursive: true })
-const work = await mkdtemp(path.join(root, '.redtrace/dsh-smoke/check-'))
+await mkdir(path.join(root, '.redx/dsh-smoke'), { recursive: true })
+const work = await mkdtemp(path.join(root, '.redx/dsh-smoke/check-'))
 await symlink(path.join(root, 'static'), path.join(work, 'static'), 'dir')
-await mkdir(path.join(candidate, 'profiles/redtrace'), { recursive: true })
-if (candidate !== root) await writeFile(path.join(candidate, 'profiles/redtrace/node.cordis.yml'), await readFile(path.join(root, 'profiles/redtrace/node.cordis.yml')))
+await mkdir(path.join(candidate, 'profiles/redx'), { recursive: true })
+if (candidate !== root) await writeFile(path.join(candidate, 'profiles/redx/node.cordis.yml'), await readFile(path.join(root, 'profiles/redx/node.cordis.yml')))
 const listener = createServer()
 await new Promise(resolve => listener.listen(0, '127.0.0.1', resolve))
 const port = listener.address().port
 await new Promise(resolve => listener.close(resolve))
-const child = spawn(process.execPath, [path.join(root, 'scripts/run-redtrace-node.mjs'), '--mock', '--root', work, '--port', String(port)], {
+const child = spawn(process.execPath, [path.join(root, 'scripts/run-redx-node.mjs'), '--mock', '--root', work, '--port', String(port)], {
   cwd: root,
-  env: { ...process.env, DSH_HOME: path.join(work, '.dsh'), REDTRACE_SOURCE_ROOT: candidate, REDTRACE_DSH_ROOT: candidate, REDTRACE_DATA_ROOT: path.join(work, '.redtrace') },
+  env: { ...process.env, DSH_HOME: path.join(work, '.dsh'), REDX_SOURCE_ROOT: candidate, REDX_DSH_ROOT: candidate, REDX_DATA_ROOT: path.join(work, '.redx') },
   stdio: ['ignore', 'pipe', 'pipe'],
 })
 let logs = '', exited = false
@@ -28,17 +28,17 @@ for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { 
 try {
   let healthy = false
   for (let attempt = 0; attempt < 100 && !exited; attempt++) {
-    try { healthy = (await fetch(`http://127.0.0.1:${port}/__redtrace/plugins`, { signal: AbortSignal.timeout(500) })).ok } catch { /* Host is still starting. */ }
+    try { healthy = (await fetch(`http://127.0.0.1:${port}/__redx/plugins`, { signal: AbortSignal.timeout(500) })).ok } catch { /* Host is still starting. */ }
     if (healthy) break
     await delay(200)
   }
   assert.ok(healthy, 'DSH compatibility host did not start\n' + logs)
-  const plugins = await (await fetch(`http://127.0.0.1:${port}/__redtrace/plugins`)).json()
+  const plugins = await (await fetch(`http://127.0.0.1:${port}/__redx/plugins`)).json()
   const entries = Array.isArray(plugins) ? plugins : plugins.plugins
   assert.ok(Array.isArray(entries), 'Plugin list was not returned')
   const failed = entries.filter(plugin => plugin.status === 'failed' || plugin.error)
   assert.deepEqual(failed, [], 'DSH plugins failed to mount')
-  assert.ok(entries.some(plugin => plugin.id === 'redtrace-core' && plugin.status === 'running'), 'Core plugin did not start: ' + JSON.stringify(entries))
+  assert.ok(entries.some(plugin => plugin.id === 'redx-core' && plugin.status === 'running'), 'Core plugin did not start: ' + JSON.stringify(entries))
   assert.equal((await fetch(`http://127.0.0.1:${port}/worker-config`)).status, 200)
   const config = await (await fetch(`http://127.0.0.1:${port}/worker-config`)).json()
   const provider = { expected_revision: config.revision, name: 'dsh-smoke', api: 'openai-completions', base_url: 'http://127.0.0.1:1/v1', models: [{ id: 'fixture', reasoning: 'off' }] }

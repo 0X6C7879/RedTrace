@@ -1,39 +1,13 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs'
-import { registerHooks } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
-import { fileURLToPath } from 'node:url'
 
-const root = fileURLToPath(new URL('../', import.meta.url))
-const baseline = process.argv.indexOf('--baseline')
-const revision = baseline < 0 ? undefined : process.argv[baseline + 1] ?? '42d6b795'
-if (revision) {
-  const sources = new Map(['store.ts', 'run-trace.ts'].map(name => {
-    const relative = `packages/redtrace-engine/src/${name}`
-    return [new URL(relative, `file://${root}`).href, execFileSync('git', ['show', `${revision}:${relative}`], { cwd: root, encoding: 'utf8' })]
-  }))
-  registerHooks({ load(url, context, next) {
-    const source = sources.get(url)
-    return source === undefined ? next(url, context) : { source, format: 'module-typescript', shortCircuit: true }
-  } })
-}
-const { Store } = await import('../packages/redtrace-engine/src/store.ts')
-const { readRunTrace } = await import('../packages/redtrace-engine/src/run-trace.ts')
-let { recordRunEvent } = await import('../packages/redtrace-engine/compat/run-audit.mjs')
-if (revision) {
-  const source = execFileSync('git', ['show', `${revision}:packages/redtrace-engine/compat/cordis.mjs`], { cwd: root, encoding: 'utf8' })
-  const start = source.indexOf("    const unlisten = ctx.on('session/event'")
-  const begin = source.indexOf('      const data = event.data ?? {}', start)
-  const end = source.indexOf("      if(event.type==='tool/result')engine.legion.settleHandoff", begin)
-  assert.ok(start >= 0 && begin > start && end > begin, 'Baseline Run event handler not found')
-  const { eventProjection, accumulateUsage } = await import('../packages/redtrace-dsh/lib/audit.js')
-  const legacy = new Function('store', 'run', 'task', 'event', 'eventProjection', 'accumulateUsage', 'json', source.slice(begin, end))
-  recordRunEvent = (store, run, task, event) => legacy(store, run, task, event, eventProjection, accumulateUsage, value => JSON.parse(JSON.stringify(value)))
-}
-const directory = mkdtempSync(path.join(tmpdir(), 'redtrace-runtime-bench-'))
+const { Store } = await import('../packages/redx-engine/src/store.ts')
+const { readRunTrace } = await import('../packages/redx-engine/src/run-trace.ts')
+const { recordRunEvent } = await import('../packages/redx-engine/compat/run-audit.mjs')
+const directory = mkdtempSync(path.join(tmpdir(), 'redx-runtime-bench-'))
 const filename = path.join(directory, 'engine.db')
 const worker = { name: 'fixture', backend: 'mock', provider: 'mock', model: '', enabled: true, roles: ['soldier'], reason: false, explore: true, bootstrap: false, maxRunning: 8, priority: 0 }
 let store

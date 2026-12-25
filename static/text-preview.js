@@ -94,5 +94,5 @@
     }).join('');
   }
 
-  Object.assign(window, { redtraceTextPreview: { highlightYaml, highlightTimeline } });
+  Object.assign(window, { redxTextPreview: { highlightYaml, highlightTimeline } });
 })();

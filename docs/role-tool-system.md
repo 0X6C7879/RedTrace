@@ -5,14 +5,14 @@
 
 ## 身份与执行
 
-`Project.mode` 选择固定身份。共同定义位于 `packages/redtrace-dsh/src/roles.ts`，Engine 配置、Worker 调度、Mission、模板、实际工具注册和调用入口使用这份定义，不用 `角色:模式` 字符串。
+`Project.mode` 选择固定身份。共同定义位于 `packages/redx-dsh/src/roles.ts`，Engine 配置、Worker 调度、Mission、模板、实际工具注册和调用入口使用这份定义，不用 `角色:模式` 字符串。
 
 | 模式 | `Project.mode` | 固定角色 |
 | --- | --- | --- |
 | Benchmark | `benchmark` | Commander / General / Soldier |
 | Standard（通用模式） | `standard` | Main / Planner / Worker |
 
-角色名以 [MODE_ROLES](../packages/redtrace-dsh/src/roles.ts) 为准。`general` 是 Benchmark 的角色键。`mode` 只接受 `benchmark` / `standard`，`role=general` 表示 Benchmark 角色。独立全局助手不属于任何一个项目。它的[提示词、工具 Schema 与实测结果](global-chat-audit.md)单独记录。
+角色名以 [MODE_ROLES](../packages/redx-dsh/src/roles.ts) 为准。`general` 是 Benchmark 的角色键。`mode` 只接受 `benchmark` / `standard`，`role=general` 表示 Benchmark 角色。独立全局助手不属于任何一个项目。它的提示词与工具见 [chat.mjs](../packages/redx-engine/compat/chat.mjs)。
 
 Standard 的 Planner 是唯一规划者，独占主 FGS、Goal 验收、Step 创建和任务级 TodoList。Worker 仅领取执行 Step、调用执行工具并写回 Fact / Finding；没有 TodoList、建 Step、Goal 管理或验收工具。不创建动态 Agent、专业小队或 Sapper 式升级角色。Benchmark 专业 Agent 仍继承 Soldier；原有报告、单题规划、首派和交接保持（Benchmark 派题现由引擎执行，Commander 按消息唤醒）。
 
@@ -42,25 +42,25 @@ Standard 的图状态变化、Worker 完成/失败和 Finding 写入通过现有
 
 ## 配置迁移
 
-打开旧库时将项目和工具调用索引中的模式名从 `general` 改为 `standard`。工具索引与 Token 统计对 Standard 的 `general/decide`、`soldier/execute` 分别归入 `main`、`worker`，不凭名字猜测其他阶段。保留原始审计内容、会话 ID 和 Benchmark 身份。见[迁移回归](../packages/redtrace-engine/test/project-mode.test.ts)和[测量口径](prompt-schema-audit.md)。
+打开旧库时将项目和工具调用索引中的模式名从 `general` 改为 `standard`。工具索引与 Token 统计对 Standard 的 `general/decide`、`soldier/execute` 分别归入 `main`、`worker`，不凭名字猜测其他阶段。保留原始审计内容、会话 ID 和 Benchmark 身份。见[迁移回归](../packages/redx-engine/test/project-mode.test.ts)。
 
-同一条 Worker 模型路由可以同时具有 Benchmark 和 Standard 资格，共用 Provider、Model、max_running 和 priority。[配置迁移代码](../packages/redtrace-engine/src/config.ts) 使用 `role_version: 5` 标识当前版本。从 v4 升级时，原 `general` 资格补充 `main` 和 `planner`，原 `soldier` 资格补充 `worker`。新版本中显式设置的角色资格按原值保留。
+同一条 Worker 模型路由可以同时具有 Benchmark 和 Standard 资格，共用 Provider、Model、max_running 和 priority。[配置迁移代码](../packages/redx-engine/src/config.ts) 使用 `role_version: 5` 标识当前版本。从 v4 升级时，原 `general` 资格补充 `main` 和 `planner`，原 `soldier` 资格补充 `worker`。新版本中显式设置的角色资格按原值保留。
 
 旧 Worker 实例工具绑定迁为固定角色集合。旧通用模式的 Step 按历史角色映射迁移；历史 Scout Step 保持原角色，解除 specialist 和 parentStepId，保留报告 Finding 引用、Run/Session、交接和证据。原始审计不重写，查询按模式映射当前角色。
 
 ## 工具注册和权限
 
 - 工具目录按来源与名称分行。`schemas[]` 按名称、说明和参数的序列化内容分版本。规划者与执行者即便参数相同，只要说明不同就分别保留。完全相同的定义共用一份文本，`roles` 列出所有声明角色。每个版本的 `assistants` 单列项目参谋长 `chief` 和全局助手 `global`，二者均不加入任务角色绑定。
-- 目录顶层显示参数文本最长的代表版本。逐角色审计时请查 `schemas[]` 及其来源。目录不记录每个角色使用工具的具体目的，判断语义重复还要核对该角色的职责、可读范围和是否有写入权。示例与计量见[角色与会话审计](prompt-schema-audit.md)。
+- 目录顶层显示参数文本最长的代表版本。逐角色审计时请查 `schemas[]` 及其来源。目录不记录每个角色使用工具的具体目的，判断语义重复还要核对该角色的职责、可读范围和是否有写入权。
 - 角色绑定是原有工厂权限的交集，不能授予该角色未注册的能力。Commander 仅在题目清单尚未读取/定稿或平台 list 异常时挂载与默认 Worker 相同的 Shell、文件和 Skill 工具，不挂载逆向分析、C2 或 WebShell。Planner 对齐 ARTEX 的基础文件、Bash、Skill、可用 Web 工具；任务派发与验收仍走 Planner 的既有 FGS 工具。
-- RedTrace 和 MCP 的启用/角色条件同时进入 DSH `when` 与原生 dispatch guard，覆盖普通调用和程序子调用；下一模型步骤及新调用生效，不中断已经进行的调用。
+- RedX 和 MCP 的启用/角色条件同时进入 DSH `when` 与原生 dispatch guard，覆盖普通调用和程序子调用；下一模型步骤及新调用生效，不中断已经进行的调用。
 - 外部 MCP 使用原生定义与执行函数，仅在执行 scope 增加同一角色条件，不增加代理或发现路由。LeanREA 仅由执行 Worker 按需读取 Skill，不建立分析服务连接。
-- DSH 原生 Schema、执行函数、原生激活条件和生命周期未改；角色绑定和全局启停现在同样适用于 DSH 工具。RedTrace 在原生 resolve 结果上做单层过滤并保留原始 dispose，调用入口使用同一份最新配置；不代理执行工具。CLI、Skill 文件、历史调用不计入 Schema。原生 `skill` 工具本身仍是 DSH Schema。
+- DSH 原生 Schema、执行函数、原生激活条件和生命周期未改；角色绑定和全局启停现在同样适用于 DSH 工具。RedX 在原生 resolve 结果上做单层过滤并保留原始 dispose，调用入口使用同一份最新配置；不代理执行工具。CLI、Skill 文件、历史调用不计入 Schema。原生 `skill` 工具本身仍是 DSH Schema。
 - 全局目录数量与活动 Run 经原生条件解析后的当前可见 Schema 数量分开返回。后者受插件、角色、启用状态、Skill 是否加载和当前模型条件影响，不把目录总数当 Run 输入。本轮原生本地 Provider 夹具测得 Planner 34、Worker 69 个可见 Schema（未加载 LeanREA Skill），同时核对实际请求和活动 Run 的可见数量；不同任务/报告工作流和 Skill 加载状态会影响数量，不将全局目录数量注入单次 Run。
 
 ## LeanREA：只有按需 Skill，无新增 Schema
 
-沿用 `redtrace-reverse` 的 Worker 会话级生命周期与管理端启停，仅挂载官方 `leanrea` Skill 的原生文件 Provider。Skill 正文不进入常驻系统提示词；通过 DSH 原生 `skill` 按需读取、原生 Shell 执行已部署的 CLI。无逆向专用服务、MCP、环境变量或额外 Tool Schema。Commander / Planner 职责不变。来源、Kali 适配和部署说明见 [leanrea-integration.md](leanrea-integration.md)。
+沿用 `redx-reverse` 的 Worker 会话级生命周期与管理端启停，仅挂载官方 `leanrea` Skill 的原生文件 Provider。Skill 正文不进入常驻系统提示词；通过 DSH 原生 `skill` 按需读取、原生 Shell 执行已部署的 CLI。无逆向专用服务、MCP、环境变量或额外 Tool Schema。Commander / Planner 职责不变。来源、Kali 适配和部署说明见 [leanrea-integration.md](leanrea-integration.md)。
 
 ## 调用统计
 
@@ -82,15 +82,6 @@ Standard 的图状态变化、Worker 完成/失败和 Finding 写入通过现有
 ## 验证
 
 历史回归覆盖当时的六角色路由、同 Worker 跨模式并发、旧配置/Step 迁移、Planner 规划权限、Benchmark 小队边界和动态模板、通用模式禁止动态编队、前置依赖、Debounce 事件触发、工具启停/固定角色绑定与 stale/PTC 调用、真实目录、502 次跨 Run 审计配对/分页与 API。Benchmark 的 General / Soldier / Scout / 内部报告 Mission 保持原文；Commander 按用户后续要求补充本地证据读写和交接约束，不改变首派、巡检、换人、止损或常驻 Session 调度。Commander 增加 evidence_read / read_run 检查工具，平台工具数由 20 变为 22；其他 Benchmark 执行权限不变。
-
-
-### 本次验收结果
-
-- TypeScript 检查、完整 DSH 上游 / RedTrace 构建通过。新增热加载回归验证现有 Web 会话密钥更新/移除、旧搜索继续完成，以及 MCP 保存新增/修改/停用无需目录轮询。
-- Benchmark 原生常驻巡检、单题隔离、交接和压缩恢复回归通过；Commander 提示词只按本次批注增加文件/证据检查职责，其他 Mission 保持原文。
-- ego lite 桌面验收：固定角色组、绑定保存 / 恢复、Schema 启停和过滤、统计按需加载、成功 / 失败 / 未完成区分、Project / 模式 / 角色 / 时间筛选、调用历史；1600×1000 无页面横向溢出。工具路径未出现应用 JavaScript 错误。
-- 回归夹具同步替换旧通用模式编队/自动报告/Bootstrap 契约。一次全量运行的原生协议夹具出现 ECONNRESET；随后单独验证和完整重跑通过，没有增加生产重试或修改调度来掩盖它。
-- 所有临时日志、截图和验证副本位于项目外。没有提交、暂存、推送或主动重启用户已有服务；实际配置 / 数据在新代码下次加载时按上述规则迁移。
 
 ## 浏览器批注修正：协调者文件能力、原生工具配置与系统日志
 

@@ -21,7 +21,7 @@ the one-time build and runtime dependency tree; it is not an app install lock.
 Create a temporary directory. Save `overview-build-lock.json` as
 `package-lock.json`; use the root package metadata below as `package.json`.
 Run `npm ci --ignore-scripts --no-audit --no-fund`. No build tooling is required
-when running RedTrace.
+when running RedX.
 
 ```json
 {

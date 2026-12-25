@@ -1,4 +1,4 @@
-# RedTrace Security Tool Dependencies
+# RedX Security Tool Dependencies
 # Install: pip3 install -r tools/requirements.txt
 
 # ── HTTP / Web / API ──────────────────────────────────────────────

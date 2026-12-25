@@ -1,23 +1,23 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { setTimeout as delay } from 'node:timers/promises'
-import { fileURLToPath, pathToFileURL } from 'node:url'
-import { Configuration } from '../packages/redtrace-engine/src/config.ts'
-import { Store } from '../packages/redtrace-engine/src/store.ts'
-import { quoteShell } from '../packages/redtrace-engine/src/execution-result.ts'
-import { domainFixtureRequest } from '../packages/redtrace-engine/test/domain-fixture.mjs'
+import { fileURLToPath } from 'node:url'
+import { Configuration } from '../packages/redx-engine/src/config.ts'
+import { Store } from '../packages/redx-engine/src/store.ts'
+import { quoteShell } from '../packages/redx-engine/src/execution-result.ts'
+import { domainFixtureRequest } from '../packages/redx-engine/test/domain-fixture.mjs'
 
 const repository = fileURLToPath(new URL('../', import.meta.url))
 const baseline = process.argv.indexOf('--baseline')
 const revision = baseline < 0 ? undefined : process.argv[baseline + 1] ?? 'HEAD'
 const outputMode = process.argv.includes('--tool-output')
 const toolName = outputMode ? (process.platform === 'win32' ? 'pwsh' : 'bash') : 'read'
-const root = mkdtempSync(path.join(tmpdir(), 'redtrace-agent-bench-'))
+const root = mkdtempSync(path.join(tmpdir(), 'redx-agent-bench-'))
 const observedOutputs = new Set()
 let child, store, logs = '', failure, requests = 0, firstRequest, exited = false
 const model = createServer(async (req, res) => {
@@ -61,29 +61,22 @@ try {
   configuration.initialize()
   configuration.commit(configuration.read().revision, raw => {
     raw.providers = { fixture: { api: 'openai-completions', base_url: `http://127.0.0.1:${model.address().port}/v1`, api_key: 'fixture', models: [{ id: 'fixture', context_window: 1_000_000, max_tokens: 1024, reasoning: 'off', reasoning_efforts: false }] } }
-    raw.workers = [{ name: 'fixture', roles: ['soldier'], provider: 'fixture', model: 'fixture', max_running: 4 }]
+    raw.workers = [{ name: 'fixture', roles: ['worker'], provider: 'fixture', model: 'fixture', max_running: 4 }]
     raw.runtime = { max_project_workers: 4, max_running_projects: 1 }
-    raw.tasks = { soldier: { timeout: 60, conclude_timeout: 5 } }
+    raw.tasks = { worker: { timeout: 60, conclude_timeout: 5 } }
   })
-  store = new Store(path.join(root, '.redtrace/engine.db'))
+  store = new Store(path.join(root, '.redx/engine.db'))
   const project = store.createProject({ title: 'Agent benchmark', origin: 'Local fixture files only', goal: 'Verify local runtime', bootstrap: false }).project
   mkdirSync(path.join(root, 'workspaces', project.id), { recursive: true })
   writeFileSync(path.join(root, 'workspaces', project.id, 'fixture.txt'), 'Local retained fixture 中文 😀\n'.repeat(outputMode ? 12000 : 400))
   for (let i = 0; i < 4; i++) store.addStep(project.id, { description: `Read local fixture ${i}`, sourceIds: ['origin'] })
   const hook = path.join(root, 'measure.mjs')
-  const sources = revision ? ['packages/redtrace-engine/compat/cordis.mjs', 'packages/redtrace-engine/src/store.ts', 'packages/redtrace-engine/src/run-trace.ts', 'packages/redtrace-dsh/src/tool-domains.ts', 'packages/redtrace-dsh/lib/tool-domains.js'].map(file => [new URL(file, new URL('../', import.meta.url)).href, execFileSync('git', ['show', `${revision}:${file.replace('/lib/tool-domains.js', '/src/tool-domains.ts')}`], { cwd: repository, encoding: 'utf8' })]) : []
-  if (process.argv.includes('--original-output')) {
-    const file = 'packages/redtrace-dsh/lib/spill.js'
-    const source = execFileSync('git', ['show', '42d6b795:packages/redtrace-dsh/src/spill.ts'], { cwd: repository, encoding: 'utf8' })
-    sources.push([new URL(file, new URL('../', import.meta.url)).href, source])
-    const codeRoot = process.env.REDTRACE_DSH_ROOT
-    if (codeRoot) sources.push([new URL(file, pathToFileURL(realpathSync(codeRoot) + path.sep)).href, source])
-  }
+  const sources = revision ? ['packages/redx-engine/compat/cordis.mjs', 'packages/redx-engine/src/store.ts', 'packages/redx-engine/src/run-trace.ts', 'packages/redx-dsh/src/tool-domains.ts', 'packages/redx-dsh/lib/tool-domains.js'].map(file => [new URL(file, new URL('../', import.meta.url)).href, execFileSync('git', ['show', `${revision}:${file.replace('/lib/tool-domains.js', '/src/tool-domains.ts')}`], { cwd: repository, encoding: 'utf8' })]) : []
   writeFileSync(hook, `import {registerHooks} from 'node:module';
 const sources=new Map(${JSON.stringify(sources)});registerHooks({load(id,context,next){const source=sources.get(id);return source===undefined?next(id,context):{source,format:id.endsWith('.mjs')?'module':'module-typescript',shortCircuit:true}}});
 process.on('exit',()=>{const cpu=process.cpuUsage();console.log('AGENT_BENCH_METRICS '+JSON.stringify({cpuMs:(cpu.user+cpu.system)/1000,peakRssBytes:process.resourceUsage().maxRSS*1024}))})`)
   const start = performance.now()
-  child = spawn(process.execPath, [...process.execArgv, '--import', hook, path.join(repository, 'scripts/run-redtrace-node.mjs'), '--root', root, '--port', '0'], { cwd: repository, env: { ...process.env, DSH_HOME: path.join(root, '.dsh'), REDTRACE_DATA_ROOT: path.join(root, '.redtrace') }, stdio: ['ignore', 'pipe', 'pipe'] })
+  child = spawn(process.execPath, [...process.execArgv, '--import', hook, path.join(repository, 'scripts/run-redx-node.mjs'), '--root', root, '--port', '0'], { cwd: repository, env: { ...process.env, DSH_HOME: path.join(root, '.dsh'), REDX_DATA_ROOT: path.join(root, '.redx') }, stdio: ['ignore', 'pipe', 'pipe'] })
   child.once('close', () => { exited = true })
   for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { logs += chunk })
   const deadline = start + 80_000

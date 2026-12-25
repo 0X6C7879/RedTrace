@@ -7,12 +7,12 @@ import { fileURLToPath } from 'node:url'
 const repositoryRoot = new URL('..', import.meta.url)
 const corepack = fileURLToPath(new URL('node_modules/corepack/dist/corepack.js', repositoryRoot))
 const managerBin = fileURLToPath(new URL('node_modules/.bin/', repositoryRoot))
-const dshRoot = process.env.REDTRACE_DSH_PACKAGE_ROOT
-  ? resolve(process.env.REDTRACE_DSH_PACKAGE_ROOT)
+const dshRoot = process.env.REDX_DSH_PACKAGE_ROOT
+  ? resolve(process.env.REDX_DSH_PACKAGE_ROOT)
   : resolve(fileURLToPath(new URL('vendor/deepseek-harness', repositoryRoot)))
 const manager = JSON.parse(readFileSync(join(dshRoot, 'package.json'), 'utf8')).packageManager
 if (!/^pnpm@\d+\.\d+\.\d+$/.test(manager)) throw new Error('Invalid DSH package manager')
-const shimDir = mkdtempSync(join(tmpdir(), 'redtrace-corepack-'))
+const shimDir = mkdtempSync(join(tmpdir(), 'redx-corepack-'))
 writeFileSync(join(shimDir, 'pnpm'), `#!/bin/sh\nexec corepack ${manager} "$@"\n`)
 chmodSync(join(shimDir, 'pnpm'), 0o755)
 writeFileSync(join(shimDir, 'pnpm.cmd'), `@echo off\r\ncorepack ${manager} %*\r\n`)

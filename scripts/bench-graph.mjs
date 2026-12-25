@@ -8,13 +8,13 @@ import { fileURLToPath } from 'node:url'
 const baseline = process.argv.indexOf('--baseline')
 const revision = baseline < 0 ? undefined : process.argv[baseline + 1] ?? 'HEAD'
 if (revision) {
-  const file = 'packages/redtrace-engine/src/fgs.ts'
+  const file = 'packages/redx-engine/src/fgs.ts'
   const url = new URL('../' + file, import.meta.url).href
   const source = execFileSync('git', ['show', `${revision}:${file}`], { cwd: fileURLToPath(new URL('../', import.meta.url)), encoding: 'utf8' })
   registerHooks({ load(id, context, next) { return id === url ? { source, format: 'module-typescript', shortCircuit: true } : next(id, context) } })
 }
-const { Store } = await import('../packages/redtrace-engine/src/store.ts')
-const { projectFgs, liveSteps } = await import('../packages/redtrace-engine/src/fgs.ts')
+const { Store } = await import('../packages/redx-engine/src/store.ts')
+const { projectFgs, liveSteps } = await import('../packages/redx-engine/src/fgs.ts')
 const store = new Store(':memory:')
 try {
   const { project } = store.createProject({ title: 'Graph benchmark', origin: 'Local fixture', goal: 'Render pending work' })

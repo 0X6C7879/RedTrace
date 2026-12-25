@@ -4,7 +4,7 @@
 
 漏洞情报查询只访问本地文件；模型端点可以联网。这不是 harness 被动关联，也不订阅 Fact/HTTP/Nmap 事件，不扫描目标，不运行模板或 PoC。保持原 FGS、Reason、Explore、DSH 和插件开关。
 
-在插件管理页保持 `redtrace-knowledge` 启用。工具 `knowledge_search` 的描述会动态显示数据目录和 SQLite 的绝对路径；无库时显示缺失并返回本地诊断，无在线回退。默认目录是项目根目录下 `.redtrace/data/knowledge`，可通过 `common_env.REDTRACE_DATA_DIR` 覆盖。工具按当前任务配置解析路径，不向模型暴露其他环境变量或密钥。
+在插件管理页保持 `redx-knowledge` 启用。工具 `knowledge_search` 的描述会动态显示数据目录和 SQLite 的绝对路径；无库时显示缺失并返回本地诊断，无在线回退。默认目录是项目根目录下 `.redx/data/knowledge`，可通过 `common_env.REDX_DATA_DIR` 覆盖。工具按当前任务配置解析路径，不向模型暴露其他环境变量或密钥。
 
 ## 工具调用
 
@@ -27,10 +27,10 @@
 
 ## 数据维护与离线安装
 
-- 维护机显式执行 `./install-knowledge.sh --online`，获取 NVD 2.0 年度 JSON feed（META SHA256 校验）、Nuclei Templates。查询进程没有这条下载分支。
+- 维护机显式执行 `./install/install-knowledge.sh --online`，获取 NVD 2.0 年度 JSON feed（META SHA256 校验）、Nuclei Templates。查询进程没有这条下载分支。
 - `node scripts/knowledge.mjs status` 查看本地状态。
 - `node scripts/knowledge.mjs export --output /absolute/path/knowledge.tar.gz` 导出当前数据代际。
-- 新机器需要 Node 24.15+、Python 3.12+、对应平台的 Python wheelhouse；把 wheelhouse 放在 `.redtrace/runtime/knowledge/wheelhouse`，执行 `./install-knowledge.sh --offline --package /absolute/path/knowledge.tar.gz`。安装使用 pip --no-index，不需要 Go、Docker 或常驻检索服务。可用 `REDTRACE_KNOWLEDGE_BOOTSTRAP_PYTHON=/absolute/path/python3.14` 选择与 wheelhouse 对应的解释器（macOS 的 /usr/bin/python3 可能过旧）。Bash 安装脚本面向 macOS/Linux，Windows 使用 WSL 或自行准备 Python 运行时并设置 `REDTRACE_KNOWLEDGE_PYTHON`。
+- 新机器需要 Node 24.22.3+、Python 3.12+、对应平台的 Python wheelhouse；把 wheelhouse 放在 `.redx/runtime/knowledge/wheelhouse`，执行 `./install/install-knowledge.sh --offline --package /absolute/path/knowledge.tar.gz`。安装使用 pip --no-index，不需要 Go、Docker 或常驻检索服务。可用 `REDX_KNOWLEDGE_BOOTSTRAP_PYTHON=/absolute/path/python3.14` 选择与 wheelhouse 对应的解释器（macOS 的 /usr/bin/python3 可能过旧）。Bash 安装脚本面向 macOS/Linux，Windows 使用 WSL 或自行准备 Python 运行时并设置 `REDX_KNOWLEDGE_PYTHON`。
 - 缺源/解析错误默认阻止完整代际发布；部分数据需显式 --allow-partial。新索引先在临时代际构建，完整性检查通过后原子切换 current.json，旧代际保留；支持显式 rollback --generation。
 - 导入包拒绝路径穿越、符号链接、超限包和不匹配的数据库/来源哈希。SHA256 是完整性校验，不是可信发布者签名；只导入可信维护机的包。
 - 数据库按主键、组件索引和 FTS5 搜索，只给当前页加载来源；哈希检查按文件状态缓存，同一查询缓存最多 128 项，代际切换使缓存键改变。没有 embedding、额外模型调用或后台预检索。

@@ -13,7 +13,7 @@ for (let index = 0; index < values.length; index++) {
   if (!key.startsWith('--')) throw new Error(`Unexpected argument: ${key}`)
   options[key.slice(2)] = values[index + 1]?.startsWith('--') || index + 1 === values.length ? true : values[++index]
 }
-const data = path.resolve(String(options.root ?? process.env.REDTRACE_DATA_DIR ?? path.join(root, '.redtrace/data/knowledge')))
+const data = path.resolve(String(options.root ?? process.env.REDX_DATA_DIR ?? path.join(root, '.redx/data/knowledge')))
 function current() {
   const manifest = JSON.parse(readFileSync(path.join(data, 'current.json'), 'utf8'))
   if (!/^[A-Za-z0-9_-]+$/.test(manifest.generation)) throw new Error('Invalid generation')
@@ -44,5 +44,5 @@ try {
     const result = spawnSync('tar', ['-czf', path.resolve(String(options.output)), '-C', data, 'current.json', 'generations/' + path.basename(generation)], { stdio: 'inherit' })
     if (result.error || result.status) throw result.error ?? new Error('Offline package export failed')
     console.log(JSON.stringify({ output: path.resolve(String(options.output)) }))
-  } else throw new Error('Commands: status, export, rollback. Explicit local build/import: tools/knowledge/knowledge.py build. Online acquisition: install-knowledge.sh --online.')
+  } else throw new Error('Commands: status, export, rollback. Explicit local build/import: tools/knowledge/knowledge.py build. Online acquisition: install/install-knowledge.sh --online.')
 } catch (error) { console.error(JSON.stringify({ error: String(error), noOnlineFallback: true })); process.exitCode = 1 }

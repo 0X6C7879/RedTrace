@@ -5,7 +5,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const repositoryRoot = fileURLToPath(new URL('..', import.meta.url))
-const profile = JSON.parse(readFileSync(new URL('../profiles/redtrace/dsh-packages.json', import.meta.url), 'utf8'))
+const profile = JSON.parse(readFileSync(new URL('../profiles/redx/dsh-packages.json', import.meta.url), 'utf8'))
 const packageGlobs = ['vendor/*/package.json', 'packages/*/*/package.json', 'native/system/package.json', 'native/system/packages/*/package.json', 'apps/*/package.json']
 const dependencyFields = ['dependencies', 'peerDependencies', 'optionalDependencies']
 
@@ -18,7 +18,7 @@ function readTsconfigReferences(filename) {
   return JSON.parse(raw).references ?? []
 }
 
-export function planDshRuntime(dshRoot = process.env.REDTRACE_DSH_PACKAGE_ROOT ?? join(repositoryRoot, 'vendor/deepseek-harness')) {
+export function planDshRuntime(dshRoot = process.env.REDX_DSH_PACKAGE_ROOT ?? join(repositoryRoot, 'vendor/deepseek-harness')) {
   const vendorRoot = resolve(dshRoot)
   const packages = new Map()
   const names = new Map()
@@ -102,7 +102,7 @@ export function prepareDshRuntime(dshRoot) {
 function pnpm(vendorRoot, args) {
   const result = spawnSync(process.execPath, [join(repositoryRoot, 'scripts/dsh-pnpm.mjs'), ...args], {
     cwd: vendorRoot,
-    env: { ...process.env, REDTRACE_DSH_PACKAGE_ROOT: vendorRoot },
+    env: { ...process.env, REDX_DSH_PACKAGE_ROOT: vendorRoot },
     stdio: 'inherit',
   })
   if (result.error) throw result.error
