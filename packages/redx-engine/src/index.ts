@@ -1,5 +1,4 @@
 import { executionRole } from '../../redx-dsh/src/roles.ts'
-import { TASK_PLUGINS } from '../../redx-dsh/src/task-plugins.ts'
 import { parkResumeWhenSchema } from './graph-contracts.ts'
 import { HttpError } from './types.ts'
 import { Type } from 'typebox'
@@ -97,8 +96,7 @@ export async function createEngine(options: { root: string; database?: string; c
   const sourceRoot = path.resolve(process.env.REDX_SOURCE_ROOT || root)
   const dshUpdate = await dshUpdateRoutes(router, sourceRoot, scheduler)
   auditRoutes(router, store, configuration.workspaceRoot)
-  const pluginSkills = TASK_PLUGINS.map(plugin => ({ plugin: plugin.id, skillsDir: path.join(sourceRoot, plugin.skillsDir) }))
-  const capabilities = new Capabilities(managed, root, pluginSkills, adapterGate)
+  const capabilities = new Capabilities(managed, root)
   capabilities.initialize(root)
   capabilityRoutes(router, capabilities)
   consoleRoutes(router, store, configuration, options.runtimeCatalog)

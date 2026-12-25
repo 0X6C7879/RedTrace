@@ -46,7 +46,7 @@ test('resident planning tools enforce live Max Step in both project modes and qu
   const p = store.createProject({ mode: 'benchmark', title: 'questions', origin: 'local fixture', goal: 'verify' }).project
   for (const taskKey of ['A', 'B']) store.createGraph(p.id, { taskKey, title: taskKey, origin: 'local fixture', goal: 'verify' })
   legion.claimCommand(p.id)
-  const tools = legionTools(store, 'commander', p.id, 1, () => {}, config, undefined, () => config)
+  const tools = legionTools(store, 'commander', p.id, () => {}, config, undefined, () => config)
   const spawn = (taskKey: string, text = taskKey) => tools.find(t => t.name === 'legion_spawn')!.execute('fixture', { taskKey, role: 'soldier', mission: text })
   await spawn('A'); await spawn('A','queued direction'); config = {...config,maxSteps:2}; await spawn('A', 'independent evidence-based reinforcement')
   await assert.rejects(spawn('B'), /Question concurrency limit/)
@@ -56,7 +56,7 @@ test('resident planning tools enforce live Max Step in both project modes and qu
   const g = store.createProject({ mode: 'standard', title: 'directions', origin: 'local fixture', goal: 'verify' }).project
   config={...config,maxSteps:1}
   const gplan = store.forGraph(g.id, store.projectGraphs(g.id)[0].id).claim(g.id, 'plan', { name: 'fixture', backend: 'mock' })
-  const standardTools = legionTools(store, gplan.id, g.id, 1, () => {}, config, undefined, () => config)
+  const standardTools = legionTools(store, gplan.id, g.id, () => {}, config, undefined, () => config)
   const add = (description: string) => standardTools.find(t => t.name === 'legion_step')!.execute('fixture', { steps: [{ description, sourceIds: ['origin'] }] })
   await add('direction one'); await add('direction two')
   config = { ...config, maxSteps: 2 }; await add('direction three')

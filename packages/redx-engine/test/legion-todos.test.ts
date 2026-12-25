@@ -18,7 +18,7 @@ function fixture(t: any) {
   const tools=(graph=graphs[0],role:'soldier'|'general'|'scout'='general')=>{
     const step=role==='general'?store.addPlanner(p.id,graph.id,{description:'general fixture',sourceIds:[graph.originId]}):store.forGraph(p.id,graph.id).addStep(p.id,{role,taskKey:graph.taskKey!,description:role+' fixture',sourceIds:[graph.originId],goalId:graph.goalId})
     const run=role==='general'?store.forGraph(p.id,graph.id).claim(p.id,'plan',worker):store.claim(p.id,'execute',worker,step.id)
-    return legionTools(store.forGraph(p.id,graph.id),run.id,p.id,null,()=>{})
+    return legionTools(store.forGraph(p.id,graph.id),run.id,p.id,()=>{})
   }
   return {store,p,graphs,legion,tools}
 }
@@ -67,16 +67,16 @@ test('Benchmark TodoWrite accepts only items and binds writes to the assigned Gr
 
 test('Benchmark Commander has no Todo tools and Scout is rejected; task Planner owns the list',t=>{
   const {store,p,tools}=fixture(t)
-  assert(!legionTools(store,'commander',p.id,null,()=>{},undefined,new LegionStore(store).planningTodos(p.id)).some(t=>['TodoWrite','legion_todos'].includes(t.name)))
+  assert(!legionTools(store,'commander',p.id,()=>{},undefined,new LegionStore(store).planningTodos(p.id)).some(t=>['TodoWrite','legion_todos'].includes(t.name)))
   assert.throws(()=>tools(undefined,'scout'),/Scout is retired|Invalid benchmark role/)
   const q=store.createProject({mode:'standard',title:'roles',origin:'local',goal:'verify'}).project,qg=store.projectGraphs(q.id)[0],l=new LegionStore(store,q.id)
   l.claimCommand(q.id)
-  assert(!legionTools(store,'commander',q.id,null,()=>{}).some(t=>t.name==='TodoWrite'))
+  assert(!legionTools(store,'commander',q.id,()=>{}).some(t=>t.name==='TodoWrite'))
   const qplan=store.forGraph(q.id,qg.id).claim(q.id,'plan',worker)
-  assert(legionTools(store,qplan.id,q.id,null,()=>{}).some(t=>t.name==='TodoWrite'))
+  assert(legionTools(store,qplan.id,q.id,()=>{}).some(t=>t.name==='TodoWrite'))
   for(const role of ['worker'] as const){
     const step=l.spawn(q.id,{taskKey:role,role,description:'fixture',sourceIds:['origin']}),run=store.claim(q.id,'execute',worker,step.id)
-    assert(!legionTools(store,run.id,q.id,null,()=>{}).some(t=>t.name==='TodoWrite'))
+    assert(!legionTools(store,run.id,q.id,()=>{}).some(t=>t.name==='TodoWrite'))
     assert(!graphTools({store,run,worker:worker as any,config:{maxSteps:null} as EngineConfig,signal:new AbortController().signal},()=>{}).some(t=>t.name==='TodoWrite'))
   }
 })
@@ -85,7 +85,7 @@ test('Standard Planner TodoWrite refuses to complete a Todo without verified evi
   const store=new Store(':memory:');t.after(()=>store.close())
   const q=store.createProject({mode:'standard',title:'adv',origin:'local',goal:'verify'}).project,qg=store.projectGraphs(q.id)[0]
   const qplan=store.forGraph(q.id,qg.id).claim(q.id,'plan',worker)
-  const write=legionTools(store,qplan.id,q.id,null,()=>{}).find(t=>t.name==='TodoWrite')!
+  const write=legionTools(store,qplan.id,q.id,()=>{}).find(t=>t.name==='TodoWrite')!
   await assert.rejects(write.execute('no-evidence',{todos:[{content:'done?',status:'completed'}]}),/without acceptance and evidence-backed factIds/)
   const claim=store.forGraph(q.id,qg.id).addFact(q.id,'worker claimed success',{title:'claim',creator:'worker',evidence:[{description:'said it worked'}]})
   await assert.rejects(write.execute('claim-only',{todos:[{content:'done?',status:'completed',acceptance:'proven',factIds:[claim.id]}]}),/retained evidence or a real tool result/)
@@ -95,7 +95,7 @@ test('Standard Planner TodoWrite refuses to complete a Todo without verified evi
 
 test('Benchmark General owns task subgoals while Commander keeps global allocation',async t=>{
   const {store,p,graphs,tools}=fixture(t)
-  const command=legionTools(store,'commander',p.id,null,()=>{})
+  const command=legionTools(store,'commander',p.id,()=>{})
   assert(!command.some(t=>['legion_goal','legion_update_goal','TodoWrite'].includes(t.name)))
   const general=tools(),create=general.find(t=>t.name==='legion_goal')!
   const goal=(await create.execute('stage',{description:'verify stage'})).details as {id:string}
@@ -131,9 +131,9 @@ test('project-detail HTTP snapshot reads current task Graph TodoList without cha
     const base='/v2/projects/'+p.id+'/graph?graphId='
     const a=base+graphs[0].id,b=base+graphs[1].id
     assert.deepEqual((await request(a)).body.planningTodos,[])
-    const step=engine.store.addPlanner(p.id,graphs[0].id,{description:'plan',sourceIds:[graphs[0].originId]})
+    engine.store.addPlanner(p.id,graphs[0].id,{description:'plan',sourceIds:[graphs[0].originId]})
     const run=engine.store.forGraph(p.id,graphs[0].id).claim(p.id,'plan',worker)
-    const write=legionTools(engine.store.forGraph(p.id,graphs[0].id),run.id,p.id,null,()=>{}).find(t=>t.name==='TodoWrite')!
+    const write=legionTools(engine.store.forGraph(p.id,graphs[0].id),run.id,p.id,()=>{}).find(t=>t.name==='TodoWrite')!
     const before=JSON.stringify(engine.store.forGraph(p.id,graphs[0].id).graph(p.id))
     await write.execute('first',{todos:plan})
     assert.deepEqual((await request(a)).body.planningTodos,plan)

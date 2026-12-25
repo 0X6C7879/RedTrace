@@ -37,7 +37,7 @@ test('4/6 + open Goal + other tasks terminal exposes one readiness edge; only Co
   assert.equal(f.store.projectGraph(f.p.id,f.graph.id).planner!.status,'parked','Board cannot schedule the task')
   assert.throws(()=>f.scoped.claim(f.p.id,'plan',worker),/Planner is not ready/)
   f.legion.claimCommand()
-  const tool=legionTools(f.store,'commander',f.p.id,null,()=>{}).find(t=>t.name==='legion_reactivate')!
+  const tool=legionTools(f.store,'commander',f.p.id,()=>{}).find(t=>t.name==='legion_reactivate')!
   await tool.execute('wake',{taskKey:'b-02',reason:'observed readiness'})
   assert.equal(f.store.projectGraph(f.p.id,f.graph.id).planner!.status,'pending')
   assert.equal(f.store.node<Goal>(f.p.id,f.graph.goalId,'goal').status,'open')
@@ -99,7 +99,7 @@ test('effective Native missions require discriminating experiments and preserve 
 
 test('Commander Park schema accepts structured triggers and rejects unknown or empty conditions',async t=>{
   const f=fixture(t);f.legion.claimCommand()
-  const park=legionTools(f.store,'commander',f.p.id,null,()=>{}).find(t=>t.name==='legion_park')!
+  const park=legionTools(f.store,'commander',f.p.id,()=>{}).find(t=>t.name==='legion_park')!
   const args={taskKey:'b-02',reason:'blocked',resumeCondition:'audit text'}
   for(const resumeWhen of [[],['unknown']])await assert.rejects(park.execute('invalid',{...args,resumeWhen}))
   await park.execute('park',{...args,resumeWhen:['platform_progress','new_fact']})

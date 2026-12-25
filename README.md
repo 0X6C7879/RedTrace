@@ -167,7 +167,7 @@ npm run dsh:test                              # DSH 扩展测试
 | `vendor/deepseek-harness/` | 随仓库提供的 DSH 运行时，本地补丁在 `scripts/dsh-local.patch` |
 | `profiles/redx/` | 运行时组装配置 |
 | `static/` | Web 控制台 |
-| `skills/`、`mcp/`、`plugins/` | 共享 Skill、MCP 配置与逆向插件 |
+| `skills/`、`mcp/`、`plugins/` | 共享 Skill、MCP 配置与自定义插件 |
 | `install/`、`scripts/`、`tools/` | 安装启动、构建基准与知识库工具 |
 
 ## 授权与安全
@@ -179,4 +179,4 @@ npm run dsh:test                              # DSH 扩展测试
 
 ## 许可证
 
-本项目基于 [**GNU AGPLv3**](LICENSE) 发布，商业授权请联系维护者。随附的第三方组件保留各自的许可证，见 [DSH](vendor/deepseek-harness/LICENSE)、[DSH 第三方声明](vendor/deepseek-harness/THIRD_PARTY_NOTICES.md)和 [LeanREA](plugins/reverse/NOTICE.md)。
+本项目基于 [**GNU AGPLv3**](LICENSE) 发布，商业授权请联系维护者。随附的第三方组件保留各自的许可证，见 [DSH](vendor/deepseek-harness/LICENSE)、[DSH 第三方声明](vendor/deepseek-harness/THIRD_PARTY_NOTICES.md)和 [LeanREA](skills/leanrea/NOTICE.md)。

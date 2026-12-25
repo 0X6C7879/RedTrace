@@ -4,7 +4,7 @@ import {Store} from '../src/store.ts'
 import {LegionStore} from '../src/legion-store.ts'
 import {graphTools,launchContext} from '../src/runner.ts'
 import {executorRole} from '../../redx-dsh/src/roles.ts'
-import type {EngineConfig,Step,Run} from '../src/types.ts'
+import type {EngineConfig,Run} from '../src/types.ts'
 const worker={name:'fixture',backend:'mock' as const,provider:'mock',model:'mock',enabled:true,maxRunning:4,priority:0}
 const config={workspaceRoot:'/tmp/redx-final-contract',maxSteps:2} as EngineConfig
 

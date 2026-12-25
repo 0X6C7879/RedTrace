@@ -98,7 +98,7 @@ test('Benchmark and Standard tool descriptions stay mode-isolated without cross-
     const std = store.createProject({ mode: 'standard', title: 'std', origin: 'local', goal: 'verify' }).project
     const stdGraph = store.projectGraphs(std.id)[0]
     const stdScoped = store.forGraph(std.id, stdGraph.id)
-    const stdMainTools = legionTools(store, 'commander', std.id, 2, () => {}, config)
+    const stdMainTools = legionTools(store, 'commander', std.id, () => {}, config)
     const stdPlanRun = stdScoped.claim(std.id, 'plan', worker)
     const stdPlanTools = graphTools({ store: stdScoped, run: stdPlanRun, worker, config, signal: new AbortController().signal }, () => {})
     const stdStep = stdScoped.addStep(std.id, { role: 'worker', taskKey: 't', description: 'work', sourceIds: [stdGraph.originId] })
@@ -114,7 +114,7 @@ test('Benchmark and Standard tool descriptions stay mode-isolated without cross-
     const bmGraph = store.createGraph(bm.id, { taskKey: 'T', title: 'T', origin: 'local', goal: 'verify' })
     const bmScoped = store.forGraph(bm.id, bmGraph.id)
     store.addPlanner(bm.id, bmGraph.id, { description: 'plan', sourceIds: [bmGraph.originId] })
-    const bmCmdTools = legionTools(store, 'commander', bm.id, 2, () => {}, config)
+    const bmCmdTools = legionTools(store, 'commander', bm.id, () => {}, config)
     const bmGenRun = bmScoped.claim(bm.id, 'plan', worker)
     const bmGenTools = graphTools({ store: bmScoped, run: bmGenRun, worker, config, signal: new AbortController().signal }, () => {})
     const bmStep = bmScoped.addStep(bm.id, { role: 'soldier', taskKey: 'T', description: 'work', sourceIds: [bmGraph.originId] })
@@ -157,11 +157,11 @@ test('every tool a role prompt names is one that role can call', () => {
     const finding = main.addFinding(std.id, { title: 'f', description: 'd', type: 't', severity: 'low', factIds: [main.addFact(std.id, 'proof', {}).id] })
     const stdTools = (run: ReturnType<typeof soldier>) => tools(main, run)
     const roles = [
-      ['commander', legionMission('commander', 'benchmark'), callable(legionTools(store, 'commander', p.id, 4, () => {}, config))],
+      ['commander', legionMission('commander', 'benchmark'), callable(legionTools(store, 'commander', p.id, () => {}, config))],
       ['general', legionMission('general', 'benchmark'), tools(led.s, led.s.claim(p.id, 'plan', worker))],
       ['solo Soldier', legionMission('soldier', 'benchmark', true), tools(solo.s, soldier(solo))],
       ['Step Executor', legionMission('soldier', 'benchmark', false), tools(led.s, soldier(led))],
-      ['main', legionMission('main', 'standard'), callable(legionTools(store, 'commander', std.id, 4, () => {}, config))],
+      ['main', legionMission('main', 'standard'), callable(legionTools(store, 'commander', std.id, () => {}, config))],
       ['planner', legionMission('planner', 'standard'), stdTools(main.claim(std.id, 'plan', worker))],
       ['worker', legionMission('worker', 'standard', false), stdTools(store.claim(std.id, 'execute', worker, main.addStep(std.id, { role: 'worker', taskKey: 't', description: 'work', sourceIds: ['origin'] }).id))],
       ['report', reportWorkflowPrompt, stdTools(store.claim(std.id, 'execute', worker, main.requestFindingReport(std.id, finding.id).id))],

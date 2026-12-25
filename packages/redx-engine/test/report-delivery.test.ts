@@ -4,7 +4,6 @@ import {mkdtempSync,mkdirSync,rmSync} from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import {Store} from '../src/store.ts'
-import {LegionStore} from '../src/legion-store.ts'
 import {graphTools} from '../src/runner.ts'
 import {legionTools} from '../src/legion-tools.ts'
 import type {EngineConfig,Finding} from '../src/types.ts'
@@ -28,7 +27,7 @@ for(const mode of ['benchmark','standard'] as const)test(mode+' Finding creates 
 test('Standard Planner requests report in active producer Session; saving does not end other work',async t=>{
  const f=fixture(t);let finished=false
  const planRun=f.scoped.claim(f.project.id,'plan',worker)
- const planner=legionTools(f.store,planRun.id,f.project.id,null,()=>{},f.config).find(t=>t.name==='legion_report')!
+ const planner=legionTools(f.store,planRun.id,f.project.id,()=>{},f.config).find(t=>t.name==='legion_report')!
  const assigned=(await planner.execute('report',{findingId:f.finding.id})).details as any
  assert.equal(assigned.id,f.step.id);assert.equal(f.store.runs(f.project.id,{activity:'execute'}).length,1)
  const tools=graphTools({store:f.scoped,run:f.run,worker,config:f.config,signal:new AbortController().signal},()=>{finished=true})

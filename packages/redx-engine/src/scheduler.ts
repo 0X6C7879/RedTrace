@@ -70,7 +70,7 @@ export class Scheduler {
         : previous?.status==='failed' && recoverableModelFailure(previous.failureCode) && (isRouteFailure(previous.failureCode) || (step.failureCount ?? 0) >= 2) ? recoveryWorker(this.config,w,previous,role)
         : w
       if (!resume && isUnhealthy(selected.provider, selected.model)) {
-        const healthy = recoveryRoutes(this.config, w, selected, role).find(r => !isUnhealthy(r.provider, r.model))
+        const healthy = recoveryRoutes(this.config, w, role).find(r => !isUnhealthy(r.provider, r.model))
         if (healthy) selected = withRoute(selected, healthy)
       }
       return selected
@@ -248,7 +248,7 @@ export class Scheduler {
       const project=this.store.project(run.projectId)
       const worker=this.config.workers.find(w=>w.name===run.worker)
       const role=executionRole(project.mode,step.role)
-      const routes=recoveryRoutes(this.config,worker,run,role)
+      const routes=recoveryRoutes(this.config,worker,role)
       const failureCode=run.failureCode
       if(project.mode==='standard'&&isPermanentCredentialFailure(failureCode)&&(step.failureCount??0)>=Math.max(1,routes.length))continue
       if(project.mode==='benchmark'&&isPermanentCredentialFailure(failureCode)&&(step.failureCount??0)+1>=Math.max(1,routes.length)) {

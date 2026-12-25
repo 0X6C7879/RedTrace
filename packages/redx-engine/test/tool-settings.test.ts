@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync} from 'node:fs'
+import {mkdtempSync, rmSync, readFileSync} from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import vm from 'node:vm'

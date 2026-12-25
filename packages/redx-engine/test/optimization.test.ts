@@ -12,7 +12,7 @@ import {launchContext} from '../src/runner.ts'
 import {domainTools,TOOL_DOMAINS,domainAction} from '../../redx-dsh/src/tool-domains.ts'
 import {toolAllowed} from '../src/console-api.ts'
 import {Configuration} from '../src/config.ts'
-import type {EngineConfig,GraphPlanner,Step} from '../src/types.ts'
+import type {EngineConfig,Step} from '../src/types.ts'
 const worker={name:'fixture',backend:'mock' as const,provider:'mock',model:'mock',roles:['general','soldier','scout','worker'] as ('general'|'soldier'|'scout'|'worker')[],enabled:true,priority:0,maxRunning:100}
 const settle=async()=>{for(let i=0;i<30;i++)await new Promise(r=>setImmediate(r))}
 const config={workers:[worker],providers:{},maxSteps:3,maxProjectWorkers:100,maxRunningProjects:10,maxBenchmarkTasks:10,workspaceRoot:os.tmpdir()} as EngineConfig
@@ -247,7 +247,7 @@ test('evidence_query aggregates run/project/legion reads, PlanGuard allows proje
   // Single-action domain (Standard Commander evidence_query=legion only) omits redundant tail signature.
   const std=store.createProject({mode:'standard',title:'std',origin:'local',goal:'verify'}).project
   new LegionStore(store,std.id).claimCommand()
-  const cmdDomains=domainTools(legionTools(store,'commander',std.id,null,()=>{},{...config,workspaceRoot:root}))
+  const cmdDomains=domainTools(legionTools(store,'commander',std.id,()=>{},{...config,workspaceRoot:root}))
   const state=cmdDomains.find(t=>t.name==='legion_state')!
   assert.equal(state.isConcurrencySafe?.({}),true)
   assert.equal(state.isConcurrencySafe?.({summary:'save state'}),false)

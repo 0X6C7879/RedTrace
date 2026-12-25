@@ -69,28 +69,6 @@ function scratch(name) {
 
 const tick = () => new Promise(resolve => setImmediate(resolve))
 
-test('task plugin is default-on and autonomous; explicit stop veto persists', async t => {
-  const root = scratch('task-policy'), manifest = path.join(root, 'plugins.json')
-  t.after(() => rmSync(root, { recursive: true, force: true }))
-  const { manager } = makeManager(root, manifest, async () => ({}))
-  await manager.boot()
-  assert.equal(manager.running('redx-reverse'), true)
-  assert.equal(manager.view('redx-reverse').taskSelectable, undefined)
-  assert.equal(manager.taskPluginAllowed('redx-reverse'), true)
-  assert.equal(manager.availableForTask('redx-reverse'), true)
-  assert.equal(manager.taskPluginAllowed('redx-core'), false)
-  await manager.start('redx-reverse')
-  assert.equal(manager.availableForTask('redx-reverse'), true, 'global start makes the lazy feature available to Explore')
-  await manager.stop('redx-reverse')
-  assert.equal(manager.availableForTask('redx-reverse'), false)
-  const restarted = makeManager(root, manifest, async () => ({})).manager
-  await restarted.boot()
-  assert.equal(restarted.taskPluginAllowed('redx-reverse'), false)
-  await restarted.start('redx-reverse')
-  assert.equal(restarted.availableForTask('redx-reverse'), true)
-  assert.equal(restarted.availableForTask('redx-fs-search'), restarted.running('redx-fs-search'))
-})
-
 test('boot mounts enabled plugins in order; kernel entries are locked', async (t) => {
   const root = scratch('boot')
   t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -126,7 +104,7 @@ test('boot mounts enabled plugins in order; kernel entries are locked', async (t
   // Every builtin entry boots running unless it is explicitly opt-in (defaultOff).
   const optIn = new Set([
     'redx-credentials', 'redx-file-references',
-    'redx-lsp', 'redx-reverse',
+    'redx-lsp',
     'redx-webshell', 'redx-c2',
     'redx-terminal', 'redx-fs-search',
   ])
@@ -424,7 +402,7 @@ test('HTTP API: list, add, start/stop, and unknown routes', async (t) => {
 
   const list = await call('GET', '/__redx/plugins')
   assert.equal(list.status, 200)
-  assert.equal(JSON.parse(list.body).plugins.length, 34)
+  assert.equal(JSON.parse(list.body).plugins.length, 33)
   for (const id of ['redx-trace-search', 'redx-repeat-reminder', 'redx-shell', 'redx-remote-terminal', 'redx-ptc', 'redx-scout']) {
     assert.ok(!JSON.parse(list.body).plugins.some(plugin => plugin.id === id))
     assert.equal((await call('POST', `/__redx/plugins/${id}/start`)).status, 400)
@@ -476,35 +454,33 @@ test('HTTP API: list, add, start/stop, and unknown routes', async (t) => {
 })
 
 
-test('reverse plugin is default-on, explicit stop persists and can be restarted', async t => {
-  const root = scratch('reverse')
+test('session plugin is default-on, explicit stop persists and can be restarted', async t => {
+  const root = scratch('session-plugin')
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const manifest = path.join(root, 'plugins.json')
-  const first = makeManager(root, manifest, async () => ({}))
-  await first.manager.boot()
-  assert.equal(first.manager.view('redx-reverse').status, 'running')
-  await first.manager.start('redx-reverse')
-  assert.equal(first.manager.view('redx-reverse').status, 'running')
-  assert.ok(!JSON.parse(readFileSync(manifest)).disabled.includes('redx-reverse'))
-  const second = makeManager(root, manifest, async () => ({}))
-  await second.manager.boot()
-  assert.equal(second.manager.view('redx-reverse').status, 'running')
-  await second.manager.stop('redx-reverse')
-  assert.equal(second.manager.view('redx-reverse').status, 'stopped')
-  await second.manager.start('redx-reverse')
-  assert.equal(second.manager.view('redx-reverse').status, 'running')
+  const first = makeManager(root, manifest, async () => ({})).manager
+  await first.boot()
+  assert.equal(first.running('redx-spill'), true)
+  await first.stop('redx-spill')
+  const second = makeManager(root, manifest, async () => ({})).manager
+  await second.boot()
+  assert.equal(second.view('redx-spill').status, 'stopped')
+  await second.start('redx-spill')
+  assert.equal(second.running('redx-spill'), true)
+  assert.ok(!JSON.parse(readFileSync(manifest)).disabled.includes('redx-spill'))
 })
 
-test('General/Soldier inherit retired preset settings and the retired Scout ID is removed from the manifest',async t=>{
+test('General/Soldier inherit retired preset settings and the retired Scout and Reverse IDs are removed from the manifest',async t=>{
  const root=scratch('general-presets'),manifest=path.join(root,'plugins.json')
  t.after(()=>rmSync(root,{recursive:true,force:true}))
- writeFileSync(manifest,JSON.stringify({version:1,disabled:['redx-leader','redx-operator','redx-scout']}))
+ writeFileSync(manifest,JSON.stringify({version:1,disabled:['redx-leader','redx-operator','redx-scout','redx-reverse']}))
  const {manager}=makeManager(root,manifest,async()=>({}))
  await manager.boot()
  try{
   assert.equal(manager.view('redx-soldier').status,'stopped')
   assert.throws(()=>manager.view('redx-scout'),/unknown plugin/)
-  assert(!JSON.parse(readFileSync(manifest,'utf8')).disabled.includes('redx-scout'))
+  assert.throws(()=>manager.view('redx-reverse'),/unknown plugin/)
+  assert(!JSON.parse(readFileSync(manifest,'utf8')).disabled.some(id=>['redx-scout','redx-reverse'].includes(id)))
   assert.equal(manager.view('redx-general').status,'running')
   assert.throws(()=>manager.view('redx-leader'))
   assert.throws(()=>manager.view('redx-operator'))
@@ -549,7 +525,7 @@ test('installed views expose uninstall only for optional managed plugins', async
 test('HTTP DELETE uninstalls an optional builtin and start reinstalls without deleting sources', async t => {
   const id = 'redx-lsp', user = [{ id: 'fixture', module: 'plugins/foo.js', enabled: false }]
   const { root, manifest, manager } = await uninstallFixture(t, {
-    enabled: [id, 'redx-file-references'], disabled: [id, 'redx-web'], removed: ['redx-reverse'], user,
+    enabled: [id, 'redx-file-references'], disabled: [id, 'redx-web'], removed: ['redx-spill'], user,
   })
   const source = uninstallFile(root, manager.view(id).module, 'vendor source')
   const routes = []
@@ -566,7 +542,7 @@ test('HTTP DELETE uninstalls an optional builtin and start reinstalls without de
   const saved = JSON.parse(readFileSync(manifest, 'utf8'))
   assert.deepEqual(saved.enabled, ['redx-file-references'])
   assert.deepEqual(saved.disabled, ['redx-web'])
-  assert.deepEqual(new Set(saved.removed), new Set(['redx-reverse', id]))
+  assert.deepEqual(new Set(saved.removed), new Set(['redx-spill', id]))
   assert.deepEqual(saved.user, user)
   const response = await call('POST', `/__redx/plugins/${id}/start`)
   assert.equal(response.status, 200)
@@ -575,16 +551,15 @@ test('HTTP DELETE uninstalls an optional builtin and start reinstalls without de
   const next = makeManager(root, manifest, async () => ({ apply() {} })).manager
   await next.boot()
   assert.equal(next.running(id), true)
-  assert.deepEqual(JSON.parse(readFileSync(manifest, 'utf8')).removed, ['redx-reverse'])
+  assert.deepEqual(JSON.parse(readFileSync(manifest, 'utf8')).removed, ['redx-spill'])
   assert.equal(readFileSync(source, 'utf8'), 'vendor source')
 })
 
-for (const enabled of [undefined, ['redx-reverse', 'redx-credentials']]) {
+for (const enabled of [undefined, ['redx-spill', 'redx-credentials']]) {
   test(`removed ${enabled ? 'overrides enabled flags' : 'works in a removed-only manifest'} at boot`, async t => {
-    const ids = ['redx-reverse', 'redx-credentials']
+    const ids = ['redx-spill', 'redx-credentials']
     const { root, manifest, ctx, manager } = await uninstallFixture(t, { removed: ids, ...(enabled ? { enabled } : {}) })
-    assert.equal(manager.taskPluginAllowed('redx-reverse'), false)
-    assert.equal(manager.availableForTask('redx-reverse'), false)
+    assert.equal(manager.running('redx-spill'), false)
     for (const id of ids) {
       const view = manager.view(id)
       assert.deepEqual([view.installed, view.status, view.canStop, view.canUninstall], [false, 'stopped', false, false], id)
@@ -594,7 +569,7 @@ for (const enabled of [undefined, ['redx-reverse', 'redx-credentials']]) {
     const next = makeManager(root, manifest, async () => ({ apply() {} })).manager
     await next.boot()
     assert.equal(next.running('redx-credentials'), true)
-    assert.equal(next.taskPluginAllowed('redx-reverse'), false)
+    assert.equal(next.running('redx-spill'), false)
   })
 }
 

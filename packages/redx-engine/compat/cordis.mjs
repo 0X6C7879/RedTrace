@@ -5,20 +5,19 @@ import { runtimeCatalog, mountToolSettings, mountMcpRoleTools, platformToolEnabl
 import { inspectToolCatalog } from './tool-catalog.mjs'
 import { mountLegionContext } from './legion-context.mjs'
 import { Type } from 'typebox'
-import { body, queryNumber } from '../src/http.ts'
+import { body } from '../src/http.ts'
 import { mountGlobalChat } from './chat.mjs'
 import { attachLegionMailbox, runCommander, createCommanderController, readCommanderLog } from './legion.mjs'
 import path from 'node:path'
-import { mkdir, realpath } from 'node:fs/promises'
+import { mkdir } from 'node:fs/promises'
 import { watch, realpathSync } from 'node:fs'
 import { createEngine } from '../src/index.ts'
 import { createPlanGuard } from '../src/plan-guard.ts'
 import { taskTodoOwner } from '../src/legion-todos.ts'
-import { legionTools } from '../src/legion-tools.ts'
 import { efficiencyToolAvailable, graphTools, activityPrompt, activityLimits, graphUpdate, livePlan, launchContext, reportContext, runMock, LIVE_PLAN_CONTEXT_ORDER } from '../src/runner.ts'
 import { verbTools, verbToolAvailable, resourceTools, projectRemotePrerequisites, remoteToolPrereqSatisfied } from '../src/capability-verbs.ts'
 import { PluginManager, registerPluginRoutes } from '../../redx-dsh/lib/plugins.js'
-import { load, mount, repoRoot } from '../../redx-dsh/lib/loader.js'
+import { load, repoRoot } from '../../redx-dsh/lib/loader.js'
 import { mountExecutionTools } from '../../redx-dsh/lib/execution-tools.js'
 import { activateAgent, resolveReasoningEffort } from '../../redx-dsh/lib/agent.js'
 import { state } from '../../redx-dsh/lib/state.js'
@@ -139,7 +138,7 @@ export async function apply(ctx, options) {
       return worker
     },
     runTask: input => {
-      const context = { ...input, featureAvailable: id => manager.availableForTask(id) }
+      const context = { ...input, featureAvailable: id => manager.running(id) }
       return context.run.backend === 'mock' ? runMock(context) : executeDsh(context)
     } })
   const runtime = { runtime: true, sessionRoot: path.join(managed, 'sessions'), skillsDir: engine.capabilities.skillsDir,
@@ -157,7 +156,7 @@ export async function apply(ctx, options) {
   // The engine handler serves the Web UI and the whole API; the Cordis web
   // server only owns the plugin-manager routes and falls through to it.
   ctx.effect(() => ctx.webServer.registerFallback({ handler: engine.handler, auth: 'anonymous' }))
-  let profileRevision = '', profileSignature = '', watcher, mcpWatcher
+  let profileSignature = '', watcher, mcpWatcher
   let refreshPending = Promise.resolve()
   const refresh = () => refreshPending = refreshPending.catch(() => {}).then(refreshProfiles)
   const refreshProfiles = async () => {
@@ -188,7 +187,7 @@ export async function apply(ctx, options) {
       limits: { maxProjectWorkers: config.maxProjectWorkers, maxRunningProjects: config.maxRunningProjects, interval: 0 } }
     ctx.logger.info('Configuration reloaded: revision='+revision.slice(0,12)+' workers='+config.workers.length)
     await Promise.all([...sessionRefresh.values()].map(refresh=>refresh()))
-    profileRevision = revision; profileSignature = signature
+    profileSignature = signature
   }
   const replacements = {
     // The domain owns MCP clients; the host publishes the first snapshot at boot.
@@ -289,7 +288,7 @@ export async function apply(ctx, options) {
       if (!reporting && !planning) {
         // Skills mount DSH-natively from the project root skills catalog; the
         // agent discovers and loads them through the skill tool on demand.
-        scoped = await mountExecutionTools(scoped, { task, cwd, sessionRoot: runtime.sessionRoot, skillsDir: runtime.skillsDir, toolsDir: path.join(repoRoot, 'tools'), available: id => manager.availableForTask(id),
+        scoped = await mountExecutionTools(scoped, { task, cwd, sessionRoot: runtime.sessionRoot, skillsDir: runtime.skillsDir, toolsDir: path.join(repoRoot, 'tools'), available: id => manager.running(id),
           toolEnabled: name => platformToolEnabled(engine, name, task.type) && (!(name === 'c2_payload' || name.startsWith('c2_payload_')) || c2ListenerReady()),
           onRefresh: refresh => { refreshExecutionTools=refresh } })
       }

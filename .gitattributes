@@ -6,4 +6,4 @@
 .gitattributes text eol=lf
 
 # Preserve the pinned official Skill bytes on Windows too.
-plugins/reverse/skills/** text eol=lf
+skills/leanrea/** text eol=lf

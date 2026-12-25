@@ -6,7 +6,6 @@ import path from 'node:path'
 import {Store} from '../src/store.ts'
 import {LegionStore} from '../src/legion-store.ts'
 import {legionTools} from '../src/legion-tools.ts'
-import {graphTools} from '../src/runner.ts'
 import {benchmarkInstance,discoverBenchmarkTasks,finishBenchmarkTask} from '../src/benchmark.ts'
 import {domainTools} from '../../redx-dsh/src/tool-domains.ts'
 import type {EngineConfig,Step,Goal} from '../src/types.ts'
@@ -26,7 +25,7 @@ test('completed-task recovery wakes only its existing Planner and never requeues
 test('Commander dispatches without classification but cannot manipulate task platforms',async()=>{
  const store=new Store(':memory:');try{
  const p=store.createProject({mode:'benchmark',title:'boundary',origin:'local fixture',goal:'verify'}).project,l=new LegionStore(store,p.id),g=store.createGraph(p.id,{taskKey:'T',title:'T',origin:'local',goal:'verify'})
- l.claimCommand();const tools=domainTools(legionTools(store,'commander',p.id,1,()=>{}))
+ l.claimCommand();const tools=domainTools(legionTools(store,'commander',p.id,()=>{}))
  assert(!tools.some(t=>['legion_instance','legion_evidence_read','tsecbench_task','tsecbench_submit','legion_experience','legion_platform'].includes(t.name)))
  const inspectActions=JSON.parse(JSON.stringify(tools.find(t=>t.name==='legion_inspect')!.parameters)).properties.action.enum
  for(const action of ['platform','run','node'])assert(inspectActions.includes(action),action)

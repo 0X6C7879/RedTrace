@@ -214,7 +214,7 @@ test('Spill is Execute-only, session-isolated, hot-reloadable and preserves evid
     agent.ctx = scoped
     if (type === 'commander') scoped.tools.restrict({ allow: [] })
     else scoped = await mountExecutionTools(scoped, { task: { type }, cwd: root,
-      sessionRoot: root, skillsDir: root, available: id => manager.availableForTask(id), onRefresh: value => { refresh = value } })
+      sessionRoot: root, skillsDir: root, available: id => manager.running(id), onRefresh: value => { refresh = value } })
     agent.ctx = scoped
     scoped.tools.register({ name: 'fixture', description: 'Native retention fixture', parameters: {},
       output: { schema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] }, render: (_args, value) => [{ type: 'text', text: value.text }] },

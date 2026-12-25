@@ -13,7 +13,7 @@ import { legionTools } from '../src/legion-tools.ts'
 import { Scheduler } from '../src/scheduler.ts'
 import { ColdCompactor } from '../src/cold-compactor.ts'
 import { INERT_SCAN_CREATOR } from '../src/graph-content.ts'
-import type { EngineConfig, Fact, Goal, Step, Run, TaskAssignment, GraphPlanner } from '../src/types.ts'
+import type { EngineConfig, Fact, Goal, Step, Run, TaskAssignment } from '../src/types.ts'
 
 const worker = {name:'fixture',backend:'mock' as const,provider:'fixture',model:'fixture',enabled:true,roles:['general','soldier'] as ('general'|'soldier')[],priority:0,maxRunning:8}
 const settle = async () => { for(let i=0;i<15;i++) await new Promise<void>(r=>setImmediate(r)) }
@@ -75,7 +75,7 @@ test('upgrade preserves FGS, evidence, runs and transfers ownership to General w
 
 test('Max Step counts claimed executions, never Planner or Pending; parallel Steps queue cleanly',async t=>{
   const f=fixture(t),general=f.add(),ctx=f.context(general);f.store.stepLimit=()=>3
-  const tools=legionTools(f.scoped,ctx.run.id,f.p.id,3,()=>{},f.config),queue=tools.find(t=>t.name==='legion_step')!
+  const tools=legionTools(f.scoped,ctx.run.id,f.p.id,()=>{},f.config),queue=tools.find(t=>t.name==='legion_step')!
   assert.equal(tools.find(t=>t.name==='legion_steps'),undefined)
   const children:Step[]=[]
   for(let i=0;i<10;i++)children.push(((await queue.execute('queue-'+i,{steps:[{description:'angle '+i,sourceIds:[f.graph.originId],goalId:f.graph.goalId}]})).details as {steps:Step[]}).steps[0])
@@ -87,9 +87,9 @@ test('Max Step counts claimed executions, never Planner or Pending; parallel Ste
 })
 
 test('Planner and three Workers overlap, event processing commits only on success and quiet heartbeat never wakes LLM',async t=>{
- const f=fixture(t),general=f.add();f.config.maxSteps=3
+ const f=fixture(t);f.add();f.config.maxSteps=3
  const launched:Run[]=[],held=new Map<string,()=>void>()
- const scheduler=new Scheduler(f.store,f.config,async ctx=>{launched.push(ctx.run);if(ctx.run.activity==='plan'){const payload=launchContext(ctx.store,ctx.run.id) as any;const tools=graphTools(ctx,()=>{});if(!ctx.store.nodeCount(f.p.id,'step'))for(const description of ['A','B','C','D'])await tools.find(t=>t.name==='legion_step')!.execute('dispatch-'+description,{steps:[{description,sourceIds:[f.graph.originId],goalId:f.graph.goalId}]});await tools.find(t=>t.name==='legion_plan_done')!.execute('done',{state:'queued four independent directions'})}else await new Promise<void>(r=>{held.set(ctx.run.id,r);ctx.signal.addEventListener('abort',()=>r(),{once:true})})})
+ const scheduler=new Scheduler(f.store,f.config,async ctx=>{launched.push(ctx.run);if(ctx.run.activity==='plan'){launchContext(ctx.store,ctx.run.id);const tools=graphTools(ctx,()=>{});if(!ctx.store.nodeCount(f.p.id,'step'))for(const description of ['A','B','C','D'])await tools.find(t=>t.name==='legion_step')!.execute('dispatch-'+description,{steps:[{description,sourceIds:[f.graph.originId],goalId:f.graph.goalId}]});await tools.find(t=>t.name==='legion_plan_done')!.execute('done',{state:'queued four independent directions'})}else await new Promise<void>(r=>{held.set(ctx.run.id,r);ctx.signal.addEventListener('abort',()=>r(),{once:true})})})
  try{scheduler.start();await settle();assert.equal(launched.filter(r=>r.activity==='execute').length,3);assert.equal(f.scoped.planningCapacity(f.p.id).activeSteps,3);assert.equal(f.scoped.nodeCount(f.p.id,'step'),4)
  await new Promise(r=>setTimeout(r,950));await settle();const rounds=launched.filter(r=>r.activity==='plan').length
  await new Promise(r=>setTimeout(r,950));await settle();assert.equal(launched.filter(r=>r.activity==='plan').length,rounds,'quiet Planner stays asleep')
@@ -101,7 +101,7 @@ test('Planner and three Workers overlap, event processing commits only on succes
 test('Planner round end commits its new STATE and only processed delivered events and does not spin on the same trigger',async t=>{
  const f=fixture(t),general=f.add(),ctx=f.context(general)
  let finished=false
- const tools=legionTools(f.scoped,ctx.run.id,f.p.id,null,()=>{finished=true},f.config),done=tools.find(t=>t.name==='legion_plan_done')!
+ const tools=legionTools(f.scoped,ctx.run.id,f.p.id,()=>{finished=true},f.config),done=tools.find(t=>t.name==='legion_plan_done')!
  assert(!tools.some(t=>t.name==='legion_wait'),'no way to end a round on stale STATE')
  const child=((await tools.find(t=>t.name==='legion_step')!.execute('queue',{steps:[{description:'local fixture work',sourceIds:[f.graph.originId],goalId:f.graph.goalId}]})).details as {steps:Step[]}).steps[0]
  const planner=()=>f.store.projectGraph(f.p.id,f.graph.id).planner!
@@ -114,7 +114,7 @@ test('Planner round end commits its new STATE and only processed delivered event
  assert(Number.isFinite(f.store.plannerWakeAt(planner())),'completed Worker still wakes Planner')
  f.store.plannerEvents(planner());const paused=planner();paused.retryAfter=0;f.store.savePlanner(paused)
  f.store.db.prepare("UPDATE events SET created_at='2000-01-01T00:00:00Z' WHERE project_id=?").run(f.p.id)
- const second=f.context(paused),again=legionTools(f.scoped,second.run.id,f.p.id,null,()=>{},f.config).find(t=>t.name==='legion_plan_done')!
+ const second=f.context(paused),again=legionTools(f.scoped,second.run.id,f.p.id,()=>{},f.config).find(t=>t.name==='legion_plan_done')!
  f.store.plannerEvents(planner());await again.execute('paused',{state:'paused STATE'});f.store.finishRun(second.run.id,'paused')
  assert.equal(planner().cursor.acknowledged,delivered,'paused rounds never acknowledge pending evidence')
 })
@@ -158,7 +158,7 @@ test('Finding report queues even when execution slots are full',t=>{
 })
 
 test('legacy completed Todos without Fact acceptance are durably reopened for review without losing the attack chain',t=>{
-  const f=fixture(t),general=f.add(),ctx=f.context(general),proof=f.fact()
+  const f=fixture(t),general=f.add();f.context(general);const proof=f.fact()
   const legacy=[{content:'old untraceable completion',status:'completed',stepIds:[general.id]},{content:'verified phase',status:'completed',acceptance:'literal proof',factIds:[proof.id]},{content:'next phase',status:'pending'}]
   f.store.db.prepare('UPDATE commander_todos SET data=? WHERE project_id=? AND graph_id=?').run(JSON.stringify(legacy),f.p.id,f.graph.id)
   f.store.db.prepare("DELETE FROM metadata WHERE key='todo-fact-acceptance'").run()
@@ -197,7 +197,7 @@ test('Planner wake ignores its own actions and inert Facts, while Worker Facts w
   const w={name:'std-planner',backend:'mock' as const,provider:'fixture',model:'fixture',enabled:true,roles:['planner','worker'] as ('planner'|'worker')[],priority:0,maxRunning:4}
   const wake=()=>store.plannerWakeAt(store.projectGraph(p.id,graph.id).planner!)
   const first=scoped.claim(p.id,'plan',w),initial=launchContext(scoped,first.id) as any
-  const tools=legionTools(scoped,first.id,p.id,null,()=>{},{workers:[w],providers:{},maxProjectWorkers:4,maxRunningProjects:1,maxSteps:null,workspaceRoot:root} as EngineConfig)
+  const tools=legionTools(scoped,first.id,p.id,()=>{},{workers:[w],providers:{},maxProjectWorkers:4,maxRunningProjects:1,maxSteps:null,workspaceRoot:root} as EngineConfig)
   const call=async(name:string,args:object)=>(await tools.find(t=>t.name===name)!.execute(name,args)).details as any
   const [a,b]=(await call('legion_step',{steps:[{description:'a',sourceIds:[graph.originId]},{description:'b',sourceIds:[graph.originId]}]})).steps as Step[]
   const ra=store.claim(p.id,'execute',w,a.id),rb=store.claim(p.id,'execute',w,b.id)
@@ -240,7 +240,7 @@ test('events read through legion_triggers are acknowledged by legion_plan_done a
   const w={name:'std-planner',backend:'mock' as const,provider:'fixture',model:'fixture',enabled:true,roles:['planner','worker'] as ('planner'|'worker')[],priority:0,maxRunning:4}
   const wake=()=>store.plannerWakeAt(store.projectGraph(p.id,graph.id).planner!)
   const first=scoped.claim(p.id,'plan',w)
-  const tools=legionTools(scoped,first.id,p.id,null,()=>{},{workers:[w],providers:{},maxProjectWorkers:4,maxRunningProjects:1,maxSteps:null,workspaceRoot:root} as EngineConfig)
+  const tools=legionTools(scoped,first.id,p.id,()=>{},{workers:[w],providers:{},maxProjectWorkers:4,maxRunningProjects:1,maxSteps:null,workspaceRoot:root} as EngineConfig)
   const call=async(name:string,args:object)=>(await tools.find(t=>t.name===name)!.execute(name,args)).details as any
   const step=scoped.addStep(p.id,{description:'probe',sourceIds:[graph.originId]})
   store.finishRun(store.claim(p.id,'execute',w,step.id).id,'failed','boom')
@@ -260,7 +260,7 @@ test('standard mode Planner uses ARTEX-style fresh Session, batch legion_step, c
   const graph=store.projectGraphs(p.id)[0],scoped=store.forGraph(p.id,graph.id)
   const stdWorker={name:'std-planner',backend:'mock' as const,provider:'fixture',model:'fixture',enabled:true,roles:['planner','worker'] as ('planner'|'worker')[],priority:0,maxRunning:4}
   const first=scoped.claim(p.id,'plan',stdWorker)
-  const tools=legionTools(scoped,first.id,p.id,null,()=>{},{workers:[stdWorker],providers:{},maxProjectWorkers:4,maxRunningProjects:1,maxSteps:null,workspaceRoot:root} as EngineConfig)
+  const tools=legionTools(scoped,first.id,p.id,()=>{},{workers:[stdWorker],providers:{},maxProjectWorkers:4,maxRunningProjects:1,maxSteps:null,workspaceRoot:root} as EngineConfig)
   const batchRes=(await tools.find(t=>t.name==='legion_step')!.execute('batch',{steps:[{description:'probe /admin',sourceIds:[graph.originId]},{description:'probe /api',sourceIds:[graph.originId]}]})).details as {steps:Step[]}
   assert.equal(batchRes.steps.length,2,'legion_step supports batch steps[]')
   const initial=launchContext(scoped,first.id) as any

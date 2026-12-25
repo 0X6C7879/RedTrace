@@ -1,5 +1,5 @@
 import { RECOVERABLE_MODEL_FAILURES, isPermanentCredentialFailure, recoverableModelFailure, modelRecoveryDelay } from './model-recovery.ts'
-import { executorRole, plannerRole, isReportStep, isGraphPlannerRole, LEGACY_ROLE_ALIASES } from '../../redx-dsh/src/roles.ts'
+import { executorRole, plannerRole, isReportStep, LEGACY_ROLE_ALIASES } from '../../redx-dsh/src/roles.ts'
 import { TOOL_DOMAINS } from '../../redx-dsh/src/tool-domains.ts'
 import { parseExitStatus } from '../../../vendor/deepseek-harness/packages/shell/shell/src/render.ts'
 import { DatabaseSync, type StatementSync } from 'node:sqlite'

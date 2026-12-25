@@ -9,14 +9,14 @@ import { legionTools } from '../src/legion-tools.ts'
 import { CommanderTodos } from '../src/legion-todos.ts'
 import { chatTools, ChatStore } from '../src/chat.ts'
 import { resourceTools, verbTools, verbToolAvailable } from '../src/capability-verbs.ts'
-import { load, mount } from '../../redx-dsh/lib/loader.js'
+import { mount } from '../../redx-dsh/lib/loader.js'
 import { mountExecutionTools } from '../../redx-dsh/lib/execution-tools.js'
 import { toolAllowed } from '../src/console-api.ts'
 
 /** Inspect the real factories in a disposable registry, not model sessions or audit history. */
 export async function inspectToolCatalog(ctx, engine, manager, runtime) {
   const { config, raw } = engine.configuration.resolvedSnapshot()
-  const available = id => manager.availableForTask(id)
+  const available = id => manager.running(id)
   const executionRoles = ['soldier']
   const rows = []
   const add = (tools, { role, assistant }, enabled = () => true) => {
@@ -46,7 +46,7 @@ export async function inspectToolCatalog(ctx, engine, manager, runtime) {
       } })
     for (const mode of ['standard', 'benchmark']) {
       const project = store.createProject({ mode, title: 'Schema inspection', origin: 'tsecbench Schema inspection', goal: 'Inspect definitions', bootstrap: false }).project
-      add(legionTools(store, 'commander', project.id, config.maxSteps, () => {}, config, new CommanderTodos(store, project.id)), { role: coordinatorRole(mode) })
+      add(legionTools(store, 'commander', project.id, () => {}, config, new CommanderTodos(store, project.id)), { role: coordinatorRole(mode) })
       for (const role of MODE_ROLES[mode].slice(1)) {
         const graph = mode === 'benchmark' ? store.createGraph(project.id, { taskKey: role, title: role, origin: 'Schema inspection', goal: 'Inspect definitions' }) : store.projectGraphs(project.id)[0]
         const step = role===plannerRole(mode)?(mode==='benchmark'?store.addPlanner(project.id,graph.id,{description:'Inspect definitions',sourceIds:[graph.originId]}):null):store.forGraph(project.id, graph.id).addStep(project.id, { role, taskKey: role, description: 'Inspect definitions', sourceIds: [graph.originId], goalId: graph.goalId })

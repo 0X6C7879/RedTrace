@@ -27,7 +27,7 @@ test('shipped DSH host executes Planner/Worker identities, HELP reply, shared FG
 
 test('Standard Worker has no delegation or plan tools and messages never become Facts', async t => {
   const {store,legion,project}=fixture(t),step=spawnTask(legion,project.id,{role:'worker',taskKey:'a',description:'work',sourceIds:['origin']}),run=store.claim(project.id,'execute',worker,step.id)
-  const tools=legionTools(store,run.id,project.id,null,()=>{})
+  const tools=legionTools(store,run.id,project.id,()=>{})
   assert(!tools.some(t=>['legion_spawn','legion_step','TodoWrite','legion_todos','legion_accept'].includes(t.name)))
   const count=store.nodeCount(project.id,'fact')
   await tools.find(t=>t.name==='legion_message')!.execute('help',{receiver:'commander',type:'HELP',content:'verified blocker; Planner decision needed'})
@@ -72,7 +72,7 @@ test('native mailbox steers idle, injects running, and records admission separat
 test('Commander completion holds the existing campaign claim until native flush/disposal', async t => {
   const { store, legion } = fixture(t)
   legion.claimCommand()
-  await legionTools(store,'commander',store.projects()[0].id, null, () => {}).find(tool => tool.name === 'legion_finish')!.execute('finish', { processed: {}, state: 'saved STATE' })
+  await legionTools(store,'commander',store.projects()[0].id, () => {}).find(tool => tool.name === 'legion_finish')!.execute('finish', { processed: {}, state: 'saved STATE' })
   assert.equal(legion.campaign().status, 'running'); assert.throws(() => legion.claimCommand(), /not idle/)
 })
 
@@ -112,9 +112,9 @@ test('uncertain native enqueue is retained and never automatically delivered twi
 
 
 test('the first Commander board is compact and leaves FGS details on demand', async t => {
-  const { store, legion, project } = fixture(t); legion.claimCommand()
+  const { store, legion } = fixture(t); legion.claimCommand()
   const benchmark=store.createProject({mode:'benchmark',title:'board',origin:'local',goal:'verify'}).project;new LegionStore(store,benchmark.id).claimCommand()
-  const tool = legionTools(store,'commander',benchmark.id, null, () => {}).find(t => t.name === 'legion_board')!
+  const tool = legionTools(store,'commander',benchmark.id, () => {}).find(t => t.name === 'legion_board')!
   const board = (await tool.execute('board', {})).details as any
   assert.equal(board.projectId, benchmark.id); assert.ok(board.lines.length<=100)
   assert.ok(!('projects' in board)); assert.ok(!JSON.stringify(board).includes('evidenceIds'))
@@ -127,8 +127,8 @@ test('Commander native automatic compaction continues in place on the same Sessi
 
 test('native ownership recovery resumes only confirmed stopped Sessions and never replays unknown calls',{timeout:90000},async()=>{const r=await exec(process.execPath,[new URL('./legion-recovery.fixture.mjs',import.meta.url).pathname]);assert.match(r.stdout,/NATIVE_RECOVERY=true/);assert.match(r.stdout,/active_owner_blocked=true/);assert.match(r.stdout,/unknown_tools_not_replayed=true/)})
 
-test('Commander board details are lossless JSON at the native tool boundary',async t=>{const{store,legion,project}=fixture(t);legion.claimCommand();const tools=legionTools(store,'commander',project.id,null,()=>{});assert.equal(tools.some(t=>t.name==='legion_board'),false);const output=await tools.find(t=>t.name==='legion_roster')!.execute('roster',{projectId:project.id});assert.deepEqual(output.details,JSON.parse(JSON.stringify(output.details)))})
+test('Commander board details are lossless JSON at the native tool boundary',async t=>{const{store,legion,project}=fixture(t);legion.claimCommand();const tools=legionTools(store,'commander',project.id,()=>{});assert.equal(tools.some(t=>t.name==='legion_board'),false);const output=await tools.find(t=>t.name==='legion_roster')!.execute('roster',{projectId:project.id});assert.deepEqual(output.details,JSON.parse(JSON.stringify(output.details)))})
 
-test('Standard Main omits legion_wait and finishes its turn directly via legion_finish',async t=>{const{store,legion,project}=fixture(t),step=store.addStep(project.id,{description:'Worker',sourceIds:['origin']}),run=store.claim(project.id,'execute',worker,step.id);const c=legion.claimCommand();legion.saveCampaign({...c,workerName:'fixture'});const tools=legionTools(store,'commander',store.projects()[0].id,null,()=>{},{workers:[{...worker,roles:['general','soldier'],maxRunning:2}],maxWorkers:4} as any);assert.equal(tools.some(t=>t.name==='legion_wait'),false);assert.equal(tools.some(t=>t.name==='legion_finish'),true);assert.equal(store.run(run.id).status,'running');assert.equal(legion.campaign().status,'running')})
+test('Standard Main omits legion_wait and finishes its turn directly via legion_finish',async t=>{const{store,legion,project}=fixture(t),step=store.addStep(project.id,{description:'Worker',sourceIds:['origin']}),run=store.claim(project.id,'execute',worker,step.id);const c=legion.claimCommand();legion.saveCampaign({...c,workerName:'fixture'});const tools=legionTools(store,'commander',store.projects()[0].id,()=>{},{workers:[{...worker,roles:['general','soldier'],maxRunning:2}],maxWorkers:4} as any);assert.equal(tools.some(t=>t.name==='legion_wait'),false);assert.equal(tools.some(t=>t.name==='legion_finish'),true);assert.equal(store.run(run.id).status,'running');assert.equal(legion.campaign().status,'running')})
 
 test('disabled Commander preset does not acquire the campaign or bypass native plugin availability',async t=>{const{store,legion}=fixture(t),{createCommanderController}=await import(new URL('../compat/legion.mjs',import.meta.url).href);const controller=createCommanderController({get(){return undefined},logger:{warn(){}}},{store,legion,scheduler:{maintenance:false,wake(){}},configuration:{resolvedSnapshot(){throw Error('Disabled preset must not select a model')}}},()=>false);controller.start();await new Promise(r=>setTimeout(r,30));await controller.close();assert.equal(legion.campaign().status,'idle')})

@@ -22,7 +22,6 @@ import type { Operations } from './operations.ts'
 import type { Router } from './http.ts'
 import type { TaskContext } from './scheduler.ts'
 import type { Step } from './types.ts'
-import { HttpError } from './types.ts'
 
 export type VerbRisk = 'low' | 'medium' | 'high' | 'critical'
 

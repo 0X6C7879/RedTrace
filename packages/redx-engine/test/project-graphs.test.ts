@@ -36,7 +36,7 @@ test('Standard Planner funds a Worker directly without Scout classification; sco
  const s=new Store(':memory:');try{const p=create(s,'Standard'),other=create(s,'other')
  assert.equal(s.projectGraphs(p.id).length,1);assert.throws(()=>s.createGraph(p.id,{taskKey:'x',title:'x',origin:'o',goal:'g'}))
  const g=s.projectGraphs(p.id)[0],planRun=s.forGraph(p.id,g.id).claim(p.id,'plan',worker)
- const tools=legionTools(s.forGraph(p.id,g.id),planRun.id,p.id,null,()=>{}),spawn=tools.find(t=>t.name==='legion_step')!
+ const tools=legionTools(s.forGraph(p.id,g.id),planRun.id,p.id,()=>{}),spawn=tools.find(t=>t.name==='legion_step')!
  await spawn.execute('',{steps:[{description:'direct',sourceIds:['origin']}]})
  assert.equal(s.graph(p.id).steps.length,1);assert.equal(s.graph(p.id).steps[0].role,'worker')
  assert.throws(()=>s.forProject(p.id).node(other.id,'origin'))
@@ -71,10 +71,10 @@ test('three task Workers share Scheduler capacity concurrently and initial Hints
 test('Standard Main omits legion_wait even when other Projects remain active',async()=>{
  const s=new Store(':memory:');try{const p=create(s,'A'),q=create(s,'B'),l=new LegionStore(s,p.id);l.claimCommand();l.saveCampaign({...l.campaign(),workerName:'commander'})
  const route:Worker={name:'commander',roles:['commander'],provider:'mock',model:'fixture',enabled:true,maxRunning:2,priority:0,backend:'mock'}
- let tools=legionTools(s.forProject(p.id),'commander',p.id,null,()=>{},{workers:[route],maxProjectWorkers:1} as any)
+ let tools=legionTools(s.forProject(p.id),'commander',p.id,()=>{},{workers:[route],maxProjectWorkers:1} as any)
  assert.equal(tools.some(t=>t.name==='legion_wait'),false);assert.equal(tools.some(t=>t.name==='legion_finish'),true)
  const step=s.addStep(q.id,{description:'other Project',sourceIds:['origin']});s.claim(q.id,'execute',worker,step.id)
- tools=legionTools(s.forProject(p.id),'commander',p.id,null,()=>{},{workers:[route],maxProjectWorkers:5} as any)
+ tools=legionTools(s.forProject(p.id),'commander',p.id,()=>{},{workers:[route],maxProjectWorkers:5} as any)
  assert.equal(tools.some(t=>t.name==='legion_wait'),false);assert.equal(tools.some(t=>t.name==='legion_finish'),true)
  }finally{s.close()}
 })

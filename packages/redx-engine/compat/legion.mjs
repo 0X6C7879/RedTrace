@@ -117,7 +117,7 @@ export async function runCommander(ctx, engine, worker, signal, projectId) {
     if(freshActivation){
       const cwd=path.join(config.workspaceRoot,projectId);await mkdir(cwd,{recursive:true})
       const effort=await resolveReasoningEffort(ctx.get('llm'),{provider:providerRoute,model:worker.model,reasoning:campaign.reasoning??worker.reasoning??model?.reasoning??'auto_max'})
-      const originalTools=legionTools(store,'commander',projectId,config.maxSteps,()=>{resident.cycle.finished=true},config,todos,()=>configuration.resolvedSnapshot().config)
+      const originalTools=legionTools(store,'commander',projectId,()=>{resident.cycle.finished=true},config,todos,()=>configuration.resolvedSnapshot().config)
       const setup=async (scoped,agent)=>{
         agent.model.select({provider:providerRoute,model:worker.model,...(effort?{reasoningEffort:effort}:{})})
         const directory=ctx.get('workingDirectory')
@@ -189,7 +189,7 @@ export async function runCommander(ctx, engine, worker, signal, projectId) {
   }catch(error){
     const rawFailure=cycle.failure??error
     const failureCode=signal.aborted?(signal.reason?.name==='TimeoutError'?'TIMEOUT':'ABORTED'):rawFailure?.code?normalizeFailureCode(rawFailure):(handle?'PROCESS_EXIT':undefined)
-    const routes=recoveryRoutes(config,worker,worker,role).length
+    const routes=recoveryRoutes(config,worker,role).length
     legion.saveCampaign({...legion.campaign(),status:'stopped',failureCode,retryAt:Date.now()+modelRecoveryDelay((legion.campaign().restarts??0)+1,isPermanentCredentialFailure(failureCode)?routes:undefined),error:error instanceof Error?error.message:String(error)})
     throw error
   }finally{
@@ -353,7 +353,7 @@ export function createCommanderController(ctx, engine, canRun=()=>true) {
         if(c.status==='stopped'&&recoverableModelFailure(c.failureCode)&&(c.retryAt??0)<=Date.now()){
           const config=engine.configuration.resolvedSnapshot().config,role=coordinatorRole(project.mode)
           const worker=c.nextWorker?conversationWorker(config,c.nextWorker,project.mode):conversationWorkers(config,project.mode).find(w=>w.name===c.workerName)
-          const candidateRouteCount=recoveryRoutes(config,worker,worker,role).length
+          const candidateRouteCount=recoveryRoutes(config,worker,role).length
           if(project.mode==='standard'&&isPermanentCredentialFailure(c.failureCode)&&(c.restarts??0)>=Math.max(1,candidateRouteCount))continue
           await release(project.id)
           const result=await recoverLegion(ctx,engine,true,project.id,false)

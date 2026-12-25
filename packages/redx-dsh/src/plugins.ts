@@ -19,7 +19,6 @@ import type { CordisFiber, RuntimeConfig, RuntimeContext, TaskType } from './typ
 import { load, repoRoot } from './loader.js'
 import { userPluginFiles } from './plugin-files.js'
 import { state } from './state.js'
-import { TASK_PLUGINS } from './task-plugins.js'
 import * as core from './core.js'
 import * as domain from './domain.js'
 import * as scheduler from './scheduler.js'
@@ -109,8 +108,6 @@ export interface PluginView {
   canStop: boolean
   canUninstall: boolean
   error: string | null
-  taskSelectable?: boolean
-  taskAllowed?: boolean
 }
 
 const KERNEL: readonly KernelEntry[] = [
@@ -149,7 +146,6 @@ const KERNEL: readonly KernelEntry[] = [
 ]
 
 const MANAGED: readonly ManagedEntry[] = [
-  ...TASK_PLUGINS.map(entry => ({ ...entry, category: 'feature' as const })),
   { id: 'redx-critical-events', label: '关键事件调度', category: 'feature', modulePath: 'packages/redx-engine/src/scheduler.ts', description: '运行时验证的关键事件提前规划', intro: '只消费平台确认或运行时验证的能力、路由及失效信号；停用后保留原 Fact＋Step 结束契约，不删除证据。' },
   { id: 'redx-knowledge', label: '离线知识检索', category: 'feature', modulePath: 'packages/redx-engine/src/knowledge.ts', description: '主动查询离线 CVE、组件版本与本地模板/PoC', intro: '模型按需调用 knowledge_search：query 为 CVE 或组件名，可传 version/vendor/cpe；knowledge_read 读详情。工具描述显示库的绝对路径；无版本可查相关漏洞，不被动检索、不下载、不扫描、不自动执行 PoC。' },
 
@@ -313,7 +309,7 @@ export class PluginManager {
    * blocking boot. */
   async boot(): Promise<void> {
     await this.readManifest()
-    const retired = new Set(['redx-http', 'redx-browser-http', 'redx-scout'])
+    const retired = new Set(['redx-http', 'redx-browser-http', 'redx-scout', 'redx-reverse'])
     if ([...(this.manifest.disabled ?? []), ...(this.manifest.enabled ?? [])].some(id => retired.has(id))) {
       this.manifest.disabled = (this.manifest.disabled ?? []).filter(id => !retired.has(id))
       this.manifest.enabled = (this.manifest.enabled ?? []).filter(id => !retired.has(id))
@@ -522,17 +518,6 @@ export class PluginManager {
   /** Live running check for capability gating; pending boots count as down. */
   running(id: string): boolean {
     return this.statuses.get(id) === 'running'
-  }
-
-  /** Management stop remains a persistent veto; Reason declarations do not grant tools. */
-  taskPluginAllowed(id: string): boolean {
-    return TASK_PLUGINS.some(p => p.id === id) && !(this.manifest.removed ?? []).includes(id)
-      && !(this.manifest.disabled ?? []).includes(id) && this.statuses.get(id) !== 'error'
-  }
-
-  availableForTask(id: string): boolean {
-    return TASK_PLUGINS.some(p => p.id === id)
-      ? this.running(id) && this.taskPluginAllowed(id) : this.running(id)
   }
 
   async start(id: string): Promise<PluginView> {

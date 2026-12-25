@@ -1,6 +1,6 @@
 ---
 name: leanrea
-description: Reverse engineer shipped software with plain local CLI tools, no MCP needed. Covers Electron/JS bundles, native Mach-O/ELF/PE, Go/Rust/.NET/Flutter/WASM binaries, APKs, SQLite, pcaps, firmware and websites. Use to explain how a feature works, extract versions/deps, compare builds, or rebuild a feature.
+description: "用本地 CLI 逆向已发布软件：Electron/JS、Mach-O/ELF/PE、Go/Rust/.NET/Flutter/WASM、APK、SQLite、pcap、固件与网站。用于还原功能逻辑、提取版本/依赖、比对构建或重建功能。"
 ---
 
 # leanrea: fast path

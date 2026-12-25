@@ -114,7 +114,7 @@ test('all flags accepted finishes the task by code and dispatches the next one',
   const step = scoped.addStep(f.p.id, { role: 'soldier', taskKey: 'A', description: 'chain', sourceIds: [f.graph('A').originId] })
   const sibling = scoped.addStep(f.p.id, { role: 'soldier', taskKey: 'A', description: 'other direction', sourceIds: [f.graph('A').originId] })
   const run = f.run(step)
-  const submit = legionTools(scoped, run.id, f.p.id, null, () => {}, f.config).find(tool => tool.name === 'submit_flag')!
+  const submit = legionTools(scoped, run.id, f.p.id, () => {}, f.config).find(tool => tool.name === 'submit_flag')!
   const first = await submit.execute('1', { flag: 'a' })
   assert.equal(first.terminate, undefined); assert.deepEqual(pendingFinishes(f.store, f.p.id), [])
   const second = await submit.execute('2', { flag: 'b' })
@@ -161,7 +161,7 @@ test('a flag board without any submission interface keeps the candidate as evide
   setBenchmarkTasks(f.store, f.p.id, [{ taskKey: 'A', title: 'A', description: 'd', flagCount: 1 }], true)
   f.dispatch()
   const [step] = f.steps('A'), run = f.run(step), scoped = f.store.forGraph(f.p.id, f.graph('A').id)
-  const tools = legionTools(scoped, run.id, f.p.id, null, () => {}, f.config)
+  const tools = legionTools(scoped, run.id, f.p.id, () => {}, f.config)
   assert(!tools.some(tool => tool.name === 'submit_flag'))
   f.store.audit({ id: run.id, project_id: f.p.id, graph_id: f.graph('A').id }, [{ kind: 'tool.completed', call_id: 'c', content: 'flag{candidate}' }])
   const fact = scoped.addFact(f.p.id, 'candidate', { runId: run.id, evidence: [{ description: 'out', runId: run.id, toolCallId: 'c' }] })
@@ -227,7 +227,7 @@ test('user cancel sticks, and a user request reopens the task ahead of board ord
   const f = fixture(t)
   setBenchmarkTasks(f.store, f.p.id, [{ taskKey: 'A', title: 'A', description: 'd' }, { taskKey: 'B', title: 'B', description: 'd' }], true)
   f.legion.claimCommand()
-  const tools = legionTools(f.store, 'commander', f.p.id, null, () => {}, f.config), use = (name: string, args: object) => tools.find(tool => tool.name === name)!.execute('', args)
+  const tools = legionTools(f.store, 'commander', f.p.id, () => {}, f.config), use = (name: string, args: object) => tools.find(tool => tool.name === name)!.execute('', args)
   await use('legion_spawn', { taskKey: 'B', role: 'soldier', mission: 'user asked for B first' })
   f.dispatch()
   assert.deepEqual(f.steps().map(s => s.taskKey), ['B'])
@@ -300,7 +300,7 @@ test('a stalled Soldier wakes Commander once per stall to choose a concrete seco
 
   // Commander inspects Facts/Surface/Trace/Node, writes a durable hint, and spawns Soldier 2 on a concrete different angle.
   f.legion.claimCommand()
-  const cmdTools = legionTools(f.store, 'commander', f.p.id, null, () => {}, f.config)
+  const cmdTools = legionTools(f.store, 'commander', f.p.id, () => {}, f.config)
   const use = (name: string, args: object) => cmdTools.find(tool => tool.name === name)!.execute('', args)
   const boardDetail = (await use('legion_board', { taskKey: 'a', detail: true })).details as any
   assert.equal(boardDetail.details[0].facts[0].title, 'POST /login SQLi 实测否定')
@@ -660,7 +660,7 @@ test('legion_roster puts active runs first, legion_read_changes supports latest/
   const liveRun = f.run(sb)
 
   f.legion.claimCommand()
-  const tools = legionTools(f.store, 'commander', f.p.id, null, () => {}, f.config)
+  const tools = legionTools(f.store, 'commander', f.p.id, () => {}, f.config)
   const roster = tools.find(tool => tool.name === 'legion_roster')!
   const all = (await roster.execute('', {})).details as any[]
   assert.equal(all[0].runId, liveRun.id, 'active runs appear before historical finished runs')

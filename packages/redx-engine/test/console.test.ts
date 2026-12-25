@@ -107,8 +107,8 @@ test('Skills files are read from the same catalog DSH mounts; traversal and disa
     assert.equal(engine.capabilities.skillsDir,root+'/skills');assert.equal(existsSync(root+'/.redx/skills'),false)
     const api='http://127.0.0.1:'+(engine.server.address() as {port:number}).port
     assert.equal((await(await fetch(api+'/capabilities/skills/sample/files/scripts/main.py')).json() as any).content,'print("actual file")\n')
-    engine.capabilities.setEnabled('sample',false);assert.equal(engine.capabilities.skill('sample').enabled,false);assert.equal(existsSync(root+'/skills/sample'),false);assert.equal(existsSync(root+'/skills/.disabled/sample/SKILL.md'),true)
-    engine.capabilities.setEnabled('sample',true);assert.equal(engine.capabilities.skill('sample').enabled,true)
+    engine.capabilities.write('sample',engine.capabilities.skill('sample').content,false);assert.equal(engine.capabilities.skill('sample').enabled,false);assert.equal(existsSync(root+'/skills/sample'),false);assert.equal(existsSync(root+'/skills/.disabled/sample/SKILL.md'),true)
+    engine.capabilities.write('sample',engine.capabilities.skill('sample').content,true);assert.equal(engine.capabilities.skill('sample').enabled,true)
     assert.equal((await fetch(api+'/capabilities/skills/sample/files/.redx.json')).status,404)
   }finally{await engine.close();rmSync(root,{recursive:true,force:true})}
 })

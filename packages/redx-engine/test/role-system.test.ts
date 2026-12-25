@@ -6,11 +6,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { Configuration } from '../src/config.ts'
 import { Store } from '../src/store.ts'
-import { LegionStore } from '../src/legion-store.ts'
 import { legionMission } from '../src/legion-missions.ts'
 import { legionTools } from '../src/legion-tools.ts'
 import { Scheduler } from '../src/scheduler.ts'
-import { MODE_ROLES, executorRole, executionRole, type FixedRole } from '../../redx-dsh/src/roles.ts'
+import { MODE_ROLES, executorRole, type FixedRole } from '../../redx-dsh/src/roles.ts'
 import { toolStatistics } from '../src/tool-stats.ts'
 import { serveEngine } from '../src/index.ts'
 import type { EngineConfig, Worker, Step } from '../src/types.ts'
@@ -40,13 +39,13 @@ test('Planner is sole planner; Worker has execution identity without planning to
  const p=store.createProject({mode:'standard',title:'roles',origin:'local',goal:'verify'}).project,g=store.projectGraphs(p.id)[0]
  assert.deepEqual(MODE_ROLES.standard,['main','planner','worker']);assert.equal(store.nodeCount(p.id,'step'),0)
  for(const role of ['general','main','planner','commander','scout','leader','operator'])assert.throws(()=>store.addStep(p.id,{role:role as any,taskKey:role,description:role,sourceIds:['origin']}),/Invalid standard role/)
- const plan=store.forGraph(p.id,g.id).claim(p.id,'plan',worker);const tools=legionTools(store,plan.id,p.id,null,()=>{})
+ const plan=store.forGraph(p.id,g.id).claim(p.id,'plan',worker);const tools=legionTools(store,plan.id,p.id,()=>{})
  assert(tools.some(t=>t.name==='TodoWrite'));assert(tools.some(t=>t.name==='legion_experience_search'));assert(tools.some(t=>t.name==='legion_experience_capture'))
  const create=tools.find(t=>t.name==='legion_step')!
  for(const attempt of [1,2]){
  const step=((await create.execute('create',{steps:[{description:'local work '+attempt,sourceIds:['origin']}]})).details as {steps:Step[]}).steps[0]
  assert.equal(step.role,'worker');
- const run=store.claim(p.id,'execute',worker,step.id),names=legionTools(store,run.id,p.id,null,()=>{}).map(t=>t.name)
+ const run=store.claim(p.id,'execute',worker,step.id),names=legionTools(store,run.id,p.id,()=>{}).map(t=>t.name)
  for(const name of ['TodoWrite','legion_todos','legion_goal','legion_accept','legion_spawn','legion_step','legion_roster','legion_experience_search','legion_experience_capture'])assert(!names.includes(name),name)
  assert.match(legionMission('planner','standard'),/不执行任务/);assert.match(legionMission('worker','standard',false),/你是 WORKER/)
  store.finishRun(run.id,'cancelled')

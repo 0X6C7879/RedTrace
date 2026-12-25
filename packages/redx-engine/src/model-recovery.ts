@@ -37,7 +37,7 @@ function uniqueRoutes(list: Array<{ provider: string; model: string }>): Array<{
   return out
 }
 
-export function recoveryRoutes(config: EngineConfig, worker?: Pick<Worker, 'roles'>, current?: { provider?: string; model?: string }, role?: string): Array<{ provider: string; model: string }> {
+export function recoveryRoutes(config: EngineConfig, worker?: Pick<Worker, 'roles'>, role?: string): Array<{ provider: string; model: string }> {
   const targetRoles = role ? [role] : (worker?.roles ?? [])
   const workerRoutes = uniqueRoutes(
     (config.workers ?? [])
@@ -58,7 +58,7 @@ export function recoveryRoutes(config: EngineConfig, worker?: Pick<Worker, 'role
 
 /** Keep role, capacity and tools on the same Worker; change only its declared model route. */
 export function recoveryWorker(config: EngineConfig, worker: Worker, current: {provider?: string; model?: string}, role?: string): Worker {
-  const routes = recoveryRoutes(config, worker, current, role)
+  const routes = recoveryRoutes(config, worker, role)
   const index = routes.findIndex(route => route.provider === current.provider && route.model === current.model)
   const next = routes.length ? routes[(index + 1) % routes.length] : undefined
   return next ? withRoute(worker, next) : worker

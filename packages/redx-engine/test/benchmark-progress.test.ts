@@ -23,7 +23,7 @@ function fixture(t: any, origin = 'local fixture') {
     return scoped.addFact(p.id, title, { runId, evidence: [{ description: 'local output', runId, toolCallId: 'proof-' + runId }] })
   }
   const finishStep = () => { const s = step(), run = store.claim(p.id, 'execute', worker, s.id), f = fact(run.id); store.finishRun(run.id, 'succeeded'); return { step: s, fact: f } }
-  const tools = (runId: string, finish = () => {}) => legionTools(scoped, runId, p.id, null, finish, config)
+  const tools = (runId: string, finish = () => {}) => legionTools(scoped, runId, p.id, finish, config)
   return { root, store, p, legion, graph, scoped, config, step, fact, finishStep, tools }
 }
 
@@ -135,7 +135,7 @@ test('parked tasks take turns once nothing is unstarted, and a resumed task gets
   const p = store.createProject({ mode: 'benchmark', title: 'rotation', origin: 'local', goal: 'verify' }).project, legion = new LegionStore(store, p.id)
   const graphs = ['A', 'B', 'C'].map(taskKey => store.createGraph(p.id, { taskKey, title: taskKey, origin: 'local', goal: 'verify' })), [a, b, c] = graphs
   legion.claimCommand()
-  const commander = legionTools(store, 'commander', p.id, null, () => {}), call = (name: string, args: object) => commander.find(tool => tool.name === name)!.execute(name, args)
+  const commander = legionTools(store, 'commander', p.id, () => {}), call = (name: string, args: object) => commander.find(tool => tool.name === name)!.execute(name, args)
   const start = (graph: typeof a) => {
     const step = store.forGraph(p.id, graph.id).addStep(p.id, { role: 'soldier', taskKey: graph.taskKey!, description: 'work', sourceIds: [graph.originId] })
     return [store.forGraph(p.id, graph.id).claim(p.id, 'plan', worker), store.claim(p.id, 'execute', worker, step.id)]
@@ -172,7 +172,7 @@ test('Standard Planner supersedes a Fact and retires only Findings left without 
   const lost = finding([wrong.id]), partial = finding([wrong.id, other.id])
   const report = store.requestFindingReport(p.id, lost.id, true), stage = scoped.addGoal(p.id, 'stage')
   scoped.updateGoal(p.id, stage.id, { status: 'achieved', evidenceIds: [partial.id, other.id] })
-  const tool = legionTools(scoped, run.id, p.id, null, () => {}).find(tool => tool.name === 'legion_supersede_fact')!
+  const tool = legionTools(scoped, run.id, p.id, () => {}).find(tool => tool.name === 'legion_supersede_fact')!
   assert.deepEqual((await tool.execute('x', { factId: wrong.id, reason: 'refuted' })).details, { factId: wrong.id, supersededFindingIds: [lost.id], weakenedFindingIds: [partial.id], cancelledStepIds: [report.id], reopenedGoalIds: [stage.id], runningStepIds: [] })
   assert.deepEqual(scoped.node<Goal>(p.id, stage.id, 'goal').evidenceIds, [other.id])
   assert.throws(() => store.requestFindingReport(p.id, lost.id), /superseded/)

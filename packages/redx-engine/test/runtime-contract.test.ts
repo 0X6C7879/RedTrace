@@ -1,4 +1,3 @@
-import{LegionStore}from'../src/legion-store.ts'
 import{legionTools}from'../src/legion-tools.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -7,16 +6,15 @@ import path from 'node:path'
 import { tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
 import { Store } from '../src/store.ts'
-import { graphTools, launchContext } from '../src/runner.ts'
+import { graphTools } from '../src/runner.ts'
 import { serveEngine } from '../src/index.ts'
 import { executionResult } from '../src/execution-result.ts'
 import { resourceTools, verbTask } from '../src/capability-verbs.ts'
-import { HttpError } from '../src/types.ts'
 import type { EngineConfig, Worker } from '../src/types.ts'
 const { executionEvidenceReadGuard } = await import(new URL('../compat/cordis.mjs', import.meta.url).href)
 const worker: Worker = {name:'fixture',backend:'mock',provider:'mock',model:'',enabled:true,reason:true,explore:true,bootstrap:false,maxRunning:4,priority:0}
 
-test('Planner respects Mission capacity and Worker cannot complete without confirmed Facts',async()=>{const store=new Store(':memory:');try{const project=store.createProject({title:'fixture',origin:'scope',goal:'check'}).project,g=store.projectGraphs(project.id)[0],planRun=store.forGraph(project.id,g.id).claim(project.id,'plan',worker);const tools=legionTools(store,planRun.id,project.id,2,()=>{}),spawn=tools.find(t=>t.name==='legion_step')!,mission={description:'one',sourceIds:['origin']};await spawn.execute('one',{steps:[mission]});await spawn.execute('two',{steps:[{...mission,description:'two'}]});await spawn.execute('queued',{steps:[{...mission,description:'three'}]});const step=store.nodes<import('../src/types.ts').Step>(project.id,['step'])[0],run=store.claim(project.id,'execute',worker,step.id),exec=graphTools({store,run,worker,config:{maxSteps:2} as EngineConfig,signal:new AbortController().signal},()=>{});await assert.rejects(exec.find(t=>t.name==='finish_step')!.execute('no',{summary:'no Fact'}),/at least one Fact/);store.addFact(project.id,'local fixture verified',{runId:run.id,evidence:[{description:'literal fixture output'}]});await exec.find(t=>t.name==='finish_step')!.execute('done',{summary:'verified'});assert.equal(store.finishRun(run.id,'succeeded').status,'succeeded')}finally{store.close()}})
+test('Planner respects Mission capacity and Worker cannot complete without confirmed Facts',async()=>{const store=new Store(':memory:');try{const project=store.createProject({title:'fixture',origin:'scope',goal:'check'}).project,g=store.projectGraphs(project.id)[0],planRun=store.forGraph(project.id,g.id).claim(project.id,'plan',worker);const tools=legionTools(store,planRun.id,project.id,()=>{}),spawn=tools.find(t=>t.name==='legion_step')!,mission={description:'one',sourceIds:['origin']};await spawn.execute('one',{steps:[mission]});await spawn.execute('two',{steps:[{...mission,description:'two'}]});await spawn.execute('queued',{steps:[{...mission,description:'three'}]});const step=store.nodes<import('../src/types.ts').Step>(project.id,['step'])[0],run=store.claim(project.id,'execute',worker,step.id),exec=graphTools({store,run,worker,config:{maxSteps:2} as EngineConfig,signal:new AbortController().signal},()=>{});await assert.rejects(exec.find(t=>t.name==='finish_step')!.execute('no',{summary:'no Fact'}),/at least one Fact/);store.addFact(project.id,'local fixture verified',{runId:run.id,evidence:[{description:'literal fixture output'}]});await exec.find(t=>t.name==='finish_step')!.execute('done',{summary:'verified'});assert.equal(store.finishRun(run.id,'succeeded').status,'succeeded')}finally{store.close()}})
 
 
 test('Execute recovery guard and evidence_read retain real-path containment and producer integrity', async () => {

@@ -10,7 +10,7 @@ import { Operations } from '../src/operations.ts'
 import { createPlanGuard } from '../src/plan-guard.ts'
 import { livePlan } from '../src/runner.ts'
 import { executionResult } from '../src/execution-result.ts'
-import type { EngineConfig, Worker, Step } from '../src/types.ts'
+import type { Worker, Step } from '../src/types.ts'
 
 const worker: Worker = {name:'audit-fixture',backend:'mock',provider:'mock',model:'',enabled:true,reason:true,explore:true,bootstrap:false,maxRunning:8,priority:0}
 test('WAL NORMAL and incremental evidence preserve live execution contracts while explicit amendments still invalidate them', () => {

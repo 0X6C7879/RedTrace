@@ -52,15 +52,15 @@ Standard 的图状态变化、Worker 完成/失败和 Finding 写入通过现有
 
 - 工具目录按来源与名称分行。`schemas[]` 按名称、说明和参数的序列化内容分版本。规划者与执行者即便参数相同，只要说明不同就分别保留。完全相同的定义共用一份文本，`roles` 列出所有声明角色。每个版本的 `assistants` 单列项目参谋长 `chief` 和全局助手 `global`，二者均不加入任务角色绑定。
 - 目录顶层显示参数文本最长的代表版本。逐角色审计时请查 `schemas[]` 及其来源。目录不记录每个角色使用工具的具体目的，判断语义重复还要核对该角色的职责、可读范围和是否有写入权。
-- 角色绑定是原有工厂权限的交集，不能授予该角色未注册的能力。Commander 仅在题目清单尚未读取/定稿或平台 list 异常时挂载与默认 Worker 相同的 Shell、文件和 Skill 工具，不挂载逆向分析、C2 或 WebShell。Planner 对齐 ARTEX 的基础文件、Bash、Skill、可用 Web 工具；任务派发与验收仍走 Planner 的既有 FGS 工具。
+- 角色绑定是原有工厂权限的交集，不能授予该角色未注册的能力。Commander 仅在题目清单尚未读取/定稿或平台 list 异常时挂载与默认 Worker 相同的 Shell、文件和 Skill 工具（含共享目录中的 LeanREA），不挂载 C2 或 WebShell。Planner 对齐 ARTEX 的基础文件、Bash、Skill、可用 Web 工具；任务派发与验收仍走 Planner 的既有 FGS 工具。
 - RedX 和 MCP 的启用/角色条件同时进入 DSH `when` 与原生 dispatch guard，覆盖普通调用和程序子调用；下一模型步骤及新调用生效，不中断已经进行的调用。
-- 外部 MCP 使用原生定义与执行函数，仅在执行 scope 增加同一角色条件，不增加代理或发现路由。LeanREA 仅由执行 Worker 按需读取 Skill，不建立分析服务连接。
+- 外部 MCP 使用原生定义与执行函数，仅在执行 scope 增加同一角色条件，不增加代理或发现路由。LeanREA 是共享目录中的按需 Skill，不建立分析服务连接。
 - DSH 原生 Schema、执行函数、原生激活条件和生命周期未改；角色绑定和全局启停现在同样适用于 DSH 工具。RedX 在原生 resolve 结果上做单层过滤并保留原始 dispose，调用入口使用同一份最新配置；不代理执行工具。CLI、Skill 文件、历史调用不计入 Schema。原生 `skill` 工具本身仍是 DSH Schema。
 - 全局目录数量与活动 Run 经原生条件解析后的当前可见 Schema 数量分开返回。后者受插件、角色、启用状态、Skill 是否加载和当前模型条件影响，不把目录总数当 Run 输入。本轮原生本地 Provider 夹具测得 Planner 34、Worker 69 个可见 Schema（未加载 LeanREA Skill），同时核对实际请求和活动 Run 的可见数量；不同任务/报告工作流和 Skill 加载状态会影响数量，不将全局目录数量注入单次 Run。
 
 ## LeanREA：只有按需 Skill，无新增 Schema
 
-沿用 `redx-reverse` 的 Worker 会话级生命周期与管理端启停，仅挂载官方 `leanrea` Skill 的原生文件 Provider。Skill 正文不进入常驻系统提示词；通过 DSH 原生 `skill` 按需读取、原生 Shell 执行已部署的 CLI。无逆向专用服务、MCP、环境变量或额外 Tool Schema。Commander / Planner 职责不变。来源、Kali 适配和部署说明见 [leanrea-integration.md](leanrea-integration.md)。
+官方 `leanrea` Skill 位于共享目录 `skills/leanrea/`，随该目录的原生文件 Provider 挂载，在 Skill 页启停，没有专用插件。Skill 正文不进入常驻系统提示词；通过 DSH 原生 `skill` 按需读取、原生 Shell 执行已部署的 CLI。无逆向专用服务、MCP、环境变量或额外 Tool Schema。Commander / Planner 职责不变。来源、Kali 适配和部署说明见 [leanrea-integration.md](leanrea-integration.md)。
 
 ## 调用统计
 

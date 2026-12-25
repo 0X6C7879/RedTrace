@@ -15,11 +15,10 @@ export class ProjectDeletion {
   stopRuntime?: (projectId:string)=>Promise<void>
   private store: Store
   private operations: Operations
-  private root: string
   private dataRoot: string
   private workspaceRoot: string
   private readonly completing = new Map<number, Promise<boolean>>()
-  constructor(store: Store, operations: Operations, root: string, workspaceRoot: string, dataRoot = path.join(root, '.redx')) { this.store = store; this.operations = operations; this.root = root; this.dataRoot = dataRoot; this.workspaceRoot = workspaceRoot
+  constructor(store: Store, operations: Operations, root: string, workspaceRoot: string, dataRoot = path.join(root, '.redx')) { this.store = store; this.operations = operations; this.dataRoot = dataRoot; this.workspaceRoot = workspaceRoot
     store.db.prepare("UPDATE project_deletions SET state='failed',updated_at=?,last_error=? WHERE state='pending'").run(now(),'Project deletion was interrupted; confirm again to retry')
   }
   confirmation(id: string) {

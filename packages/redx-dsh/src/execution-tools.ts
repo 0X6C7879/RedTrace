@@ -10,9 +10,8 @@
 import { accessSync, constants, existsSync } from 'node:fs'
 import path from 'node:path'
 import type { CordisFiber, RuntimeTask, ScopedContext } from './types.js'
-import { load, mount } from './loader.js'
+import { load, mount, repoRoot } from './loader.js'
 import { TOOL_DOMAINS } from './tool-domains.js'
-import { TASK_PLUGINS } from './task-plugins.js'
 import { executorRole } from './roles.js'
 
 /** Both mode executor identities ('soldier' in benchmark, 'worker' in standard) receive the heavy execution tools. */
@@ -177,6 +176,9 @@ export async function mountExecutionTools(scoped: ScopedContext, config: Executi
   const { scopeOf } = config.onSchemas ? await load('vendor/deepseek-harness/packages/core/scope/lib/index.js') : { scopeOf: undefined }
   const definitions = () => (scoped as any).get('redxToolRegistry').catalog(scopeOf!(scoped))
   if (!EXECUTOR_TASKS.includes(config.task.type)) return scoped
+  // Skills call the lockfile-pinned CLIs (asar, prettier) by bare name.
+  const bin = path.join(repoRoot, 'node_modules/.bin')
+  if (!(process.env.PATH ?? '').split(path.delimiter).includes(bin)) process.env.PATH = bin + path.delimiter + (process.env.PATH ?? '')
   const available = config.available ?? (() => false)
   const active = new Map<string, CordisFiber[]>()
   const jobs = available('redx-jobs')
@@ -242,7 +244,6 @@ export async function mountExecutionTools(scoped: ScopedContext, config: Executi
   let webScope: ScopedContext | undefined, webSearch: CordisFiber | undefined, webTool: CordisFiber | undefined, webSearchKeys = '', webSearchEnabled = false
   const stacks: Array<[string, (use: Use) => Promise<unknown>]> = [
     ['redx-spill', use => use(scoped, 'packages/redx-dsh/lib/spill.js', { sessionRoot: config.sessionRoot })],
-    ...TASK_PLUGINS.map(entry => [entry.id, (use: Use) => use(scoped, entry.modulePath, { cwd: config.cwd, toolEnabled: config.toolEnabled })] as [string, (use: Use) => Promise<unknown>]),
     ...(EXECUTOR_TASKS.includes(config.task.type) ? ['webshell', 'c2'].map(family => [
       `redx-${family}`, (use: Use) => use(scoped, `packages/redx-dsh/lib/${family}.js`, { toolEnabled: config.toolEnabled }),
     ] as [string, (use: Use) => Promise<unknown>]) : []),

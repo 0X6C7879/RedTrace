@@ -4,12 +4,9 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 import { Store } from '../src/store.ts'
-import { Scheduler } from '../src/scheduler.ts'
 import { projectFgs, liveSteps } from '../src/fgs.ts'
-import type { EngineConfig } from '../src/types.ts'
 
 const worker = { name: 'test', backend: 'mock' as const, provider: 'mock', model: '', enabled: true, reason: true, explore: true, bootstrap: true, maxRunning: 4, priority: 0 }
-const turn = () => new Promise<void>(resolve => setImmediate(resolve))
 const create = (s: Store) => s.createProject({ title: 'FGS', origin: 'Scope', goal: 'Verified result' }).project.id
 
 test('FGS keeps every output, typed relationship and cancelled-step provenance', () => {

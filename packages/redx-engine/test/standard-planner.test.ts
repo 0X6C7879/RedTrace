@@ -41,7 +41,7 @@ test('Planner TodoList survives Store reopen without FGS writes; Worker cannot r
  try{
   const p=store.createProject({title:'plan',origin:'fixture',goal:'verify'}).project,g=store.projectGraphs(p.id)[0],s2=store.forGraph(p.id,g.id)
   const planRun=s2.claim(p.id,'plan',worker)
-  const tools=legionTools(store,planRun.id,p.id,null,()=>{}),write=tools.find(t=>t.name==='TodoWrite')!
+  const tools=legionTools(store,planRun.id,p.id,()=>{}),write=tools.find(t=>t.name==='TodoWrite')!
   const todos=[{content:'1 verify entry; Goal goal',status:'in_progress'},{content:'2 use credentials after 1',status:'pending'}]
   const before=JSON.stringify(store.graph(p.id))
   await write.execute('save',{todos})
@@ -114,7 +114,7 @@ test('Standard stops exhausted work without accepting Goal; negative Facts survi
  try{
   const p=store.createProject({title:'negative',origin:'local fixture',goal:'verify'}).project,l=new LegionStore(store,p.id)
   l.claimCommand();let finished=false
-  const tools=legionTools(store,'commander',p.id,null,()=>{finished=true}),stop=tools.find(t=>t.name==='legion_stop')!
+  const tools=legionTools(store,'commander',p.id,()=>{finished=true}),stop=tools.find(t=>t.name==='legion_stop')!
   assert(!tools.some(t=>t.name==='legion_board'))
   const step=store.addStep(p.id,{description:'test one payload on /fixture',sourceIds:['origin']}),run=store.claim(p.id,'execute',worker,step.id)
   await assert.rejects(stop.execute('',{reason:'exhausted',state:'keep state'}),/Unsettled/)

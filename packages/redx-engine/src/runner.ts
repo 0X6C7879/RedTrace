@@ -9,7 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { Store } from './store.ts'
 import type { TaskContext } from './scheduler.ts'
-import type { EngineConfig, Fact, Json, Step, Run, Goal, Input, TaskAssignment, GraphNode, GraphPlanner, SurfaceStatus } from './types.ts'
+import type { EngineConfig, Fact, Json, Step, Run, Goal, Input, TaskAssignment, GraphNode, SurfaceStatus } from './types.ts'
 import { SURFACE_STATUSES } from './types.ts'
 import { ProjectEvidence, queryOffset, hasVerifiedFileHash, readFileRange, rememberVerifiedFileHash, verifiedFileHashes } from './project-evidence.ts'
 import { legionTools } from './legion-tools.ts'
@@ -71,7 +71,7 @@ export function graphTools(context: TaskContext, finish: (error?: string) => voi
   }, false, () => true)
   const refs = Type.Array(Type.String())
   const reporting = isReportStep(step)
-  const roleTools = !reporting && step?.role ? legionTools(store, run.id, run.projectId, maxSteps(), finish, config, undefined, () => ({...config,maxSteps:maxSteps()})) : []
+  const roleTools = !reporting && step?.role ? legionTools(store, run.id, run.projectId, finish, config, undefined, () => ({...config,maxSteps:maxSteps()})) : []
   const tools: AgentTool[] = [readGraph, ...roleTools]
   const surfaceStatusSchema = Type.Union(SURFACE_STATUSES.map(v => Type.Literal(v)))
   if (!reporting) {
@@ -335,7 +335,6 @@ export function graphUpdate(store: Store, projectId: string, cursor: number, ste
 export async function runMock({ store, run, signal }: TaskContext) {
   if (signal.aborted) return
   if (run.stepId && isReportStep(store.node<Step>(run.projectId, run.stepId, 'step'))) throw new HttpError(409, 'Reporter requires a DSH Session; mock mode does not fabricate vulnerability reports')
-  const graph = store.graph(run.projectId)
   if (run.activity !== 'execute') throw new HttpError(410,'Independent Reason execution was removed')
   {
     const fact = store.addFact(run.projectId, 'Mock verification completed', { runId: run.id, creator: 'mock', evidence: [{ description: 'Deterministic test runner; no external operation' }] })

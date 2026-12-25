@@ -4,15 +4,15 @@ import { Capabilities } from '../src/capabilities.ts'
 import { test } from 'node:test'
 import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { Store } from '../src/store.ts'
-import { graphTools, graphUpdate } from '../src/runner.ts'
+import { graphTools } from '../src/runner.ts'
 import { discoverBenchmarkTasks } from '../src/benchmark.ts'
-import type { EngineConfig, Worker, Step, Input } from '../src/types.ts'
+import type { EngineConfig, Worker } from '../src/types.ts'
 
-test('Commander only reads task list; platform lifecycle, hints and raw evidence are unavailable',async()=>{const root=mkdtempSync(path.join(os.tmpdir(),'legion-platform-')),skill=path.join(root,'skills/tsecbench-api');mkdirSync(skill+'/scripts',{recursive:true});writeFileSync(skill+'/scripts/tsecbench.py','import json,sys\nprint(json.dumps({"challenges":[]}))\n');const store=new Store(':memory:');try{const p=store.createProject({mode:'benchmark',title:'Benchmark',origin:'TSecBench authorized fixture',goal:'verify'}).project;new LegionStore(store).claimCommand();const tools=legionTools(store,'commander',store.projects()[0].id,null,()=>{},{workspaceRoot:root+'/workspaces'} as EngineConfig);assert((await tools.find(t=>t.name==='legion_platform_list')!.execute('list',{})).details);for(const name of ['legion_instance','legion_platform_hint','legion_evidence_read','tsecbench_submit'])assert(!tools.some(t=>t.name===name));assert.equal(store.nodeCount(p.id,'fact'),1)}finally{store.close();rmSync(root,{recursive:true,force:true})}})
+test('Commander only reads task list; platform lifecycle, hints and raw evidence are unavailable',async()=>{const root=mkdtempSync(path.join(os.tmpdir(),'legion-platform-')),skill=path.join(root,'skills/tsecbench-api');mkdirSync(skill+'/scripts',{recursive:true});writeFileSync(skill+'/scripts/tsecbench.py','import json,sys\nprint(json.dumps({"challenges":[]}))\n');const store=new Store(':memory:');try{const p=store.createProject({mode:'benchmark',title:'Benchmark',origin:'TSecBench authorized fixture',goal:'verify'}).project;new LegionStore(store).claimCommand();const tools=legionTools(store,'commander',store.projects()[0].id,()=>{},{workspaceRoot:root+'/workspaces'} as EngineConfig);assert((await tools.find(t=>t.name==='legion_platform_list')!.execute('list',{})).details);for(const name of ['legion_instance','legion_platform_hint','legion_evidence_read','tsecbench_submit'])assert(!tools.some(t=>t.name===name));assert.equal(store.nodeCount(p.id,'fact'),1)}finally{store.close();rmSync(root,{recursive:true,force:true})}})
 
 test('TSecBench CLI adapter preserves SDK business errors without registering Worker platform tools', async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'tsecbench-errors-')), skill = path.join(root, 'skills', 'tsecbench-api')
@@ -37,7 +37,6 @@ test('TSecBench CLI adapter preserves SDK business errors without registering Wo
 
 
 test('TSecBench CLI preserves inherited proxy settings', () => {
-  const root = path.resolve(import.meta.dirname, '../../..')
   for (const relative of [new Capabilities(path.resolve(import.meta.dirname,'../../../.redx'),path.resolve(import.meta.dirname,'../../..')).directory('tsecbench-api')+'/scripts/tsecbench.py']) {
     const script = relative
     execFileSync('python3', ['-c', `

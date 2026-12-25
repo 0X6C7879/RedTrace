@@ -204,7 +204,7 @@ test('explicit tool result and referenced spill bytes survive promotion independ
 })
 
 test('Campaign cursor, STATE and pending messages survive Store reopen', t => {
-  const { store, legion, project, root } = fixture(t)
+  const { legion, project, root } = fixture(t)
   legion.claimCommand()
   const page = legion.readChanges(project.id)
   legion.finishCommand({ [project.id]: page.cursor }, 'durable state')

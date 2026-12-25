@@ -27,19 +27,14 @@ const skillNamesIn = (root: string) => existsSync(root)
   ? readdirSync(root, { withFileTypes: true }).filter(d => d.isDirectory() && !d.name.startsWith('.') && existsSync(path.join(root, d.name, 'SKILL.md'))).map(d => d.name)
   : []
 const revisionOf = (content: string, state: any) => createHash('sha256').update(`trust=${state.trust}\nsuccessful_reuses=${state.successfulReuses}\nfailure_count=${state.failureCount}\n${content}`).digest('hex')
-export interface PluginSkillRoot { plugin: string; skillsDir: string }
 
 export class Capabilities {
   readonly root: string
   readonly skillsDir: string
   readonly disabledDir: string
   readonly mcpDir: string
-  readonly pluginSkills: PluginSkillRoot[]
-  private readonly pluginEnabled: (plugin: string) => boolean
-  constructor(root: string, catalogRoot = root, pluginSkills: PluginSkillRoot[] = [], pluginEnabled: (plugin: string) => boolean = () => true) {
+  constructor(root: string, catalogRoot = root) {
     this.root = path.resolve(root); this.skillsDir = path.join(catalogRoot, 'skills'); this.disabledDir = path.join(this.skillsDir, '.disabled'); this.mcpDir = path.join(this.root, 'mcp')
-    this.pluginSkills = pluginSkills.map(item => ({ plugin: item.plugin, skillsDir: path.resolve(item.skillsDir) }))
-    this.pluginEnabled = pluginEnabled
     for (const dir of [this.skillsDir, this.disabledDir, this.mcpDir]) mkdirSync(dir, { recursive: true })
   }
   initialize(source: string) {
@@ -49,51 +44,28 @@ export class Capabilities {
     if (path.resolve(from) !== this.mcpDir && existsSync(from) && !readdirSync(this.mcpDir).length) cpSync(from, this.mcpDir, { recursive: true, dereference: true })
     atomicWrite(marker, JSON.stringify({ source, skillsDir: this.skillsDir, importedAt: new Date().toISOString() }))
   }
-  private writableDirectory(name: string) {
+  directory(name: string) {
     validName(name)
     const root = existsSync(path.join(this.skillsDir, name, 'SKILL.md')) ? this.skillsDir : this.disabledDir, directory = path.join(root, name)
-    if (!existsSync(path.join(directory, 'SKILL.md'))) return undefined
+    if (!existsSync(path.join(directory, 'SKILL.md'))) throw new HttpError(404, `skill not found: ${name}`)
     const relative = path.relative(realpathSync(root), realpathSync(directory)); if (relative.startsWith('..') || path.isAbsolute(relative)) throw new HttpError(400, 'Skill path escapes catalog')
     return directory
   }
-  private pluginMatch(name: string) {
-    for (const source of this.pluginSkills) {
-      const directory = path.join(source.skillsDir, name)
-      if (!existsSync(path.join(directory, 'SKILL.md'))) continue
-      const relative = path.relative(realpathSync(source.skillsDir), realpathSync(directory)); if (relative.startsWith('..') || path.isAbsolute(relative)) throw new HttpError(400, 'Skill path escapes catalog')
-      return { plugin: source.plugin, directory }
-    }
-    return undefined
-  }
-  directory(name: string) {
-    const directory = this.writableDirectory(name) ?? this.pluginMatch(name)?.directory
-    if (!directory) throw new HttpError(404, `skill not found: ${name}`)
-    return directory
-  }
   skill(name: string, includeFiles = true) {
-    const writable = this.writableDirectory(name)
-    const match = writable ? undefined : this.pluginMatch(name)
-    const directory = writable ?? match?.directory
-    if (!directory) throw new HttpError(404, `skill not found: ${name}`)
+    const directory = this.directory(name)
     const content = readFileSync(path.join(directory, 'SKILL.md'), 'utf8'), metadata = frontmatter(content)
-    const plugin = match?.plugin ?? null
-    const state = { version: 1, updatedAt: null, trust: 'trusted', successfulReuses: 0, failureCount: 0, ...(plugin ? {} : readJSON(path.join(directory, '.redx.json'), {})) }
-    if (!plugin && state.revision && state.revision !== revisionOf(content, state)) { state.trust = 'provisional'; state.successfulReuses = 0; state.provisionalTask = 'out-of-band' }
-    return { name, description: metadata.description ?? '', enabled: plugin ? this.pluginEnabled(plugin) : path.dirname(directory) === this.skillsDir, content,
+    const state = { version: 1, updatedAt: null, trust: 'trusted', successfulReuses: 0, failureCount: 0, ...readJSON(path.join(directory, '.redx.json'), {}) }
+    if (state.revision && state.revision !== revisionOf(content, state)) { state.trust = 'provisional'; state.successfulReuses = 0; state.provisionalTask = 'out-of-band' }
+    return { name, description: metadata.description ?? '', enabled: path.dirname(directory) === this.skillsDir, content,
       files: includeFiles ? files(directory) : [], version: state.version, revision: revisionOf(content, state), updatedAt: state.updatedAt, trust: state.trust,
-      successfulReuses: state.successfulReuses, failureCount: state.failureCount, readonly: plugin !== null, plugin }
+      successfulReuses: state.successfulReuses, failureCount: state.failureCount }
   }
   skills() {
     const names = new Set([this.skillsDir, this.disabledDir].flatMap(skillNamesIn))
-    for (const source of this.pluginSkills) for (const name of skillNamesIn(source.skillsDir)) names.add(name)
     return [...names].sort().map(name => this.skill(name, false))
   }
   write(name: string, content: string, enabled: boolean, expected?: string | null, restore?: any) {
     validName(name)
-    if (!this.writableDirectory(name)) {
-      const plugin = this.pluginMatch(name)
-      if (plugin) throw new HttpError(403, `Skill ${name} is managed by plugin ${plugin.plugin}`)
-    }
     content = content.trimEnd() + '\n'
     if (!content.trim() || content.length > Number(process.env.REDX_MAX_SKILL_CHARS ?? 65536)) throw new HttpError(400, 'Invalid Skill content length')
     frontmatter(content)
@@ -116,30 +88,13 @@ export class Capabilities {
     appendFileSync(audit, JSON.stringify({ skill: name, action: previous ? 'update' : 'create', version: current.version, revision: current.revision, at: state.updatedAt }) + '\n')
     return current
   }
-  /** Move-only enable toggle for plugin-owned skills: relocates the directory
-   * between the enabled and disabled roots without content changes, version
-   * bumps, or history entries. Idempotent; a skill present in both roots or in
-   * neither stays untouched. */
-  setEnabled(name: string, enabled: boolean) {
-    validName(name)
-    const source = path.join(enabled ? this.disabledDir : this.skillsDir, name), target = path.join(enabled ? this.skillsDir : this.disabledDir, name)
-    if (existsSync(target) || !existsSync(path.join(source, 'SKILL.md'))) return
-    renameSync(source, target)
-    const audit = path.join(this.skillsDir, '.redx/audit.jsonl'); mkdirSync(path.dirname(audit), { recursive: true })
-    appendFileSync(audit, JSON.stringify({ skill: name, action: enabled ? 'enable' : 'disable', at: new Date().toISOString() }) + '\n')
-  }
   private history(record: ReturnType<Capabilities['skill']>) {
     const file = path.join(this.skillsDir, '.redx/history', record.name, `v${String(record.version).padStart(6, '0')}.json`)
     if (!existsSync(file)) atomicWrite(file, JSON.stringify({ ...record, actor: 'api', reason: 'manual update', at: record.updatedAt ?? new Date().toISOString() }))
   }
   versions(name: string) { this.skill(name, false); const dir = path.join(this.skillsDir, '.redx/history', name); return existsSync(dir) ? readdirSync(dir).filter(n => /^v\d+\.json$/.test(n)).sort().reverse().map(n => readJSON(path.join(dir, n))) : [] }
   delete(name: string) {
-    const directory = this.writableDirectory(name)
-    if (!directory) {
-      const plugin = this.pluginMatch(name)
-      if (plugin) throw new HttpError(403, `Skill ${name} is managed by plugin ${plugin.plugin}`)
-      throw new HttpError(404, `skill not found: ${name}`)
-    }
+    const directory = this.directory(name)
     this.history(this.skill(name)); rmSync(directory, { recursive: true })
   }
   entries(name?: string) {

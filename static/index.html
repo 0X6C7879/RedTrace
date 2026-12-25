@@ -10,7 +10,7 @@
 <script src="/static/vendor/tailwindcss.js"></script>
 <link rel="stylesheet" href="/static/fgs-overview.css?v=20261225-redx-1">
 <script defer src="/static/audit.js?v=20261225-redx-1"></script>
-<script defer src="/static/capabilities.js?v=20261225-redx-1"></script>
+<script defer src="/static/capabilities.js?v=20261225-redx-2"></script>
 <script defer src="/static/plugins.js?v=20261225-redx-1"></script>
 <script defer src="/static/operations.js?v=20261225-redx-1"></script>
 <script defer src="/static/console.js?v=20261225-redx-1"></script>
@@ -1566,7 +1566,7 @@
           <template x-for="skill in filteredItems" :key="skill.key">
             <button type="button" @click="select(skill)" class="capability-press mb-1 flex w-full items-start gap-2.5 rounded-xl py-2.5 pr-3 text-left" :class="[selectedName === skill.key ? 'bg-brand-50 text-brand-700' : 'text-slate-600 hover:bg-slate-50', skill.nested ? 'pl-7' : 'pl-3']">
               <span class="mt-1 h-2 w-2 shrink-0 rounded-full" :class="skill.nested ? 'bg-sky-400' : (skill.enabled ? 'bg-teal-500 shadow-[0_0_0_3px_rgba(20,184,166,.10)]' : 'bg-slate-300')"></span>
-              <span class="min-w-0 flex-1"><span class="flex items-center gap-1.5"><span class="min-w-0 flex-1 truncate text-[13px] font-semibold" x-text="skill.name"></span><span x-show="skill.nested" class="rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-600">包内文档</span><span x-show="!skill.nested && skill.readonly" class="rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-600">插件</span><span x-show="!skill.nested" class="skill-count" :data-zero="!usageOf(skill.name).calls" :title="`累计调用 ${usageOf(skill.name).calls} 次`" x-text="usageOf(skill.name).calls"></span></span><span class="mt-1 block line-clamp-2 text-[11px] leading-relaxed text-slate-400" x-text="skill.description || skill.path || '暂无描述'"></span><span x-show="!skill.nested" class="skill-bar" aria-hidden="true"><i :style="`width:${usageOf(skill.name).calls/maxCalls*100}%`"></i></span></span>
+              <span class="min-w-0 flex-1"><span class="flex items-center gap-1.5"><span class="min-w-0 flex-1 truncate text-[13px] font-semibold" x-text="skill.name"></span><span x-show="skill.nested" class="rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-600">包内文档</span><span x-show="!skill.nested" class="skill-count" :data-zero="!usageOf(skill.name).calls" :title="`累计调用 ${usageOf(skill.name).calls} 次`" x-text="usageOf(skill.name).calls"></span></span><span class="mt-1 block line-clamp-2 text-[11px] leading-relaxed text-slate-400" x-text="skill.description || skill.path || '暂无描述'"></span><span x-show="!skill.nested" class="skill-bar" aria-hidden="true"><i :style="`width:${usageOf(skill.name).calls/maxCalls*100}%`"></i></span></span>
             </button>
           </template>
           <div x-show="!loading && filteredItems.length === 0" class="px-4 py-12 text-center text-xs leading-relaxed text-slate-400">没有匹配的 Skill。<br>根目录 Skills 由 DSH 原生加载。</div>
@@ -1578,15 +1578,15 @@
           <div class="flex h-14 shrink-0 items-center gap-3 border-b border-slate-200 px-5">
             <div class="min-w-0 flex-1">
               <input x-model="draft.name" :disabled="!isNew" placeholder="skill-name" class="h-7 w-full bg-transparent text-sm font-semibold text-slate-700 outline-none placeholder:text-slate-300 disabled:cursor-default">
-              <p class="text-[10px] text-slate-400" x-text="draft.nested ? `${draft.parent} / ${draft.path}` : (draft.readonly ? `插件 ${draft.plugin || ''} · ${draft.enabled ? '已启用' : '已停用'} · ${draft.files?.length || 0} 个文件 · 只读` : (isNew ? '使用小写字母、数字、连字符或下划线' : `v${draft.version} · ${draft.files?.length || 0} 个文件 · revision ${draft.revision?.slice(0, 10)}`))"></p>
+              <p class="text-[10px] text-slate-400" x-text="draft.nested ? `${draft.parent} / ${draft.path}` : (isNew ? '使用小写字母、数字、连字符或下划线' : `v${draft.version} · ${draft.files?.length || 0} 个文件 · revision ${draft.revision?.slice(0, 10)}`)"></p>
             </div>
-            <label x-show="!draft.nested && !draft.readonly" class="capability-press inline-flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-slate-500 hover:bg-slate-50"><input type="checkbox" x-model="draft.enabled" class="h-4 w-4 rounded border-slate-300 text-teal-500 focus:ring-teal-200"><span>启用</span></label>
-            <span x-show="draft.nested || draft.readonly" class="rounded-lg bg-sky-50 px-2 py-1.5 text-xs text-sky-600" x-text="draft.nested ? '只读包内容' : '只读 · 插件页启停'"></span>
-            <button x-show="!draft.nested && !draft.readonly && !isNew && deleteArmed" @click="remove()" class="capability-press h-8 rounded-lg bg-red-500 px-3 text-xs font-medium text-white hover:bg-red-600">确认删除</button>
-            <button x-show="!draft.nested && !draft.readonly && !isNew && !deleteArmed" @click="armDelete()" class="capability-press h-8 rounded-lg px-3 text-xs text-red-500 hover:bg-red-50">删除</button>
-            <button x-show="!draft.nested && !draft.readonly" @click="save()" :disabled="saving || !draft.name || !draft.content" class="capability-press h-8 rounded-lg bg-brand-500 px-4 text-xs font-medium text-white shadow-sm shadow-brand-100 hover:bg-brand-600 disabled:opacity-40" x-text="saving ? '保存中…' : '保存'"></button>
+            <label x-show="!draft.nested" class="capability-press inline-flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-slate-500 hover:bg-slate-50"><input type="checkbox" x-model="draft.enabled" class="h-4 w-4 rounded border-slate-300 text-teal-500 focus:ring-teal-200"><span>启用</span></label>
+            <span x-show="draft.nested" class="rounded-lg bg-sky-50 px-2 py-1.5 text-xs text-sky-600">只读包内容</span>
+            <button x-show="!draft.nested && !isNew && deleteArmed" @click="remove()" class="capability-press h-8 rounded-lg bg-red-500 px-3 text-xs font-medium text-white hover:bg-red-600">确认删除</button>
+            <button x-show="!draft.nested && !isNew && !deleteArmed" @click="armDelete()" class="capability-press h-8 rounded-lg px-3 text-xs text-red-500 hover:bg-red-50">删除</button>
+            <button x-show="!draft.nested" @click="save()" :disabled="saving || !draft.name || !draft.content" class="capability-press h-8 rounded-lg bg-brand-500 px-4 text-xs font-medium text-white shadow-sm shadow-brand-100 hover:bg-brand-600 disabled:opacity-40" x-text="saving ? '保存中…' : '保存'"></button>
           </div>
-          <div x-show="!isNew && !draft.nested && !draft.readonly" class="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-100 bg-slate-50/70 px-5 py-2 text-[10px] text-slate-500">
+          <div x-show="!isNew && !draft.nested" class="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-100 bg-slate-50/70 px-5 py-2 text-[10px] text-slate-500">
             <span class="rounded-md px-2 py-1 font-semibold" :class="draft.trust === 'trusted' ? 'bg-teal-50 text-teal-700' : (draft.trust === 'retired' ? 'bg-slate-200 text-slate-500' : 'bg-amber-50 text-amber-700')" x-text="draft.trust || 'trusted'"></span>
             <span x-show="draft.provisionalTask" class="max-w-56 truncate font-mono text-amber-600" :title="draft.provisionalTask" x-text="`来源 ${draft.provisionalTask}`"></span>
             <div class="ml-auto flex items-center gap-1.5">
@@ -1605,7 +1605,7 @@
             <div class="skill-usage-last"><b x-text="lastCallText(usageOf(draft.name))"></b><span>最近调用</span></div>
           </div>
           <div class="min-h-0 flex-1 flex"><aside x-show="!isNew &amp;&amp; !draft.nested" class="skill-files" aria-label="Skill 文件树"><template x-for="entry in fileTree" :key="entry.path"><button @click="entry.directory ? (folders[entry.path]=folders[entry.path]===false) : selectFile(entry.path)" :aria-pressed="filePath===entry.path" :aria-expanded="entry.directory ? folders[entry.path]!==false : null" :style="'padding-left:'+(10+entry.depth*14)+'px'" :title="entry.path"><i class="skill-glyph" :data-kind="entry.directory?'dir':'file'" :data-open="entry.directory && folders[entry.path]!==false" aria-hidden="true"></i><span x-text="entry.name"></span></button></template></aside><div class="min-h-0 min-w-0 flex-1 p-4"><textarea x-show="filePath!=='SKILL.md'" :value="fileContent" readonly spellcheck="false" class="capability-editor h-full w-full resize-none rounded-xl border p-4 font-mono text-[12px] leading-6" aria-label="Skill 文件内容"></textarea>
-            <textarea x-show="filePath==='SKILL.md'" x-model="draft.content" :readonly="draft.nested || draft.readonly" spellcheck="false" class="capability-editor h-full w-full resize-none rounded-xl border border-slate-200 bg-slate-950 p-4 font-mono text-[12px] leading-6 text-slate-200 outline-none transition focus:border-brand-400 focus:ring-2 focus:ring-brand-50" aria-label="SKILL.md"></textarea>
+            <textarea x-show="filePath==='SKILL.md'" x-model="draft.content" :readonly="!!draft.nested" spellcheck="false" class="capability-editor h-full w-full resize-none rounded-xl border border-slate-200 bg-slate-950 p-4 font-mono text-[12px] leading-6 text-slate-200 outline-none transition focus:border-brand-400 focus:ring-2 focus:ring-brand-50" aria-label="SKILL.md"></textarea>
           </div></div>
           <div class="flex h-9 shrink-0 items-center border-t border-slate-100 px-5 text-[10px] text-slate-400"><span :class="{ 'text-red-500': messageType === 'error', 'text-teal-600': messageType === 'success' }" x-text="message"></span></div>
         </div></template>

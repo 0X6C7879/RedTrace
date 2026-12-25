@@ -12,7 +12,7 @@ test('idle tool page lists real role/native Schemas, including disabled tools, w
   const root = mkdtempSync(path.join(os.tmpdir(), 'schema-catalog-test-'))
   const { Context } = await load('vendor/deepseek-harness/vendor/cordis/lib/index.js'), ctx = new Context()
   const stopped = new Set(['redx-c2', 'redx-web', 'redx-knowledge'])
-  const manager = { availableForTask: (id: string) => !stopped.has(id), running: (id: string) => !stopped.has(id) }
+  const manager = { running: (id: string) => !stopped.has(id) }
   const engine = await serveEngine({ root, autoStart: false, port: 0, runtimeCatalog: async () => runtimeCatalog(ctx, engine,
     await inspectToolCatalog(ctx, engine, manager, { skillsDir: root + '/skills' })) })
   try {

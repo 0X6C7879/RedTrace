@@ -41,17 +41,17 @@ for(const mode of ['benchmark','standard'] as const)test(mode+(mode==='benchmark
 
 test('Benchmark General alone keeps the TodoList and takes ownership from the Soldier; Standard Planner alone plans',async t=>{
  const store=new Store(':memory:');t.after(()=>store.close());const p=store.createProject({mode:'benchmark',title:'fixture',origin:'local',goal:'verify'}).project,legion=new LegionStore(store,p.id),g=store.createGraph(p.id,{taskKey:'a',title:'a',origin:'local',goal:'verify'})
- const spawn=(role:'soldier'|'general',description:string)=>{const step=spawnTask(legion,p.id,{role,taskKey:'a',graphId:g.id,description,sourceIds:[g.originId]});const r=role==='general'?store.forGraph(p.id,g.id).claim(p.id,'plan',worker):store.claim(p.id,'execute',worker,step.id);return legionTools(store.forGraph(p.id,g.id),r.id,p.id,null,()=>{})}
+ const spawn=(role:'soldier'|'general',description:string)=>{const step=spawnTask(legion,p.id,{role,taskKey:'a',graphId:g.id,description,sourceIds:[g.originId]});const r=role==='general'?store.forGraph(p.id,g.id).claim(p.id,'plan',worker):store.claim(p.id,'execute',worker,step.id);return legionTools(store.forGraph(p.id,g.id),r.id,p.id,()=>{})}
  const first=spawn('soldier','first explorer');assert(!first.some(t=>t.name==='TodoWrite'))
  assert(!spawn('soldier','different angle').some(t=>t.name==='TodoWrite'))
  const general=spawn('general','complex multi-stage escalation');assert(general.some(t=>t.name==='TodoWrite'));await assert.rejects(async()=>first.find(t=>t.name==='legion_task_stop')!.execute('stale',{reason:'stale',state:'stale'}),/ownership transferred/)
  assert.equal(legion.planningTodos(p.id).list(g.id).length,1)
  const q=store.createProject({mode:'standard',title:'standard',origin:'local',goal:'verify'}).project,qg=store.projectGraphs(q.id)[0],l=new LegionStore(store,q.id)
- assert(!legionTools(store,'commander',q.id,null,()=>{}).some(t=>t.name==='TodoWrite'))
+ assert(!legionTools(store,'commander',q.id,()=>{}).some(t=>t.name==='TodoWrite'))
  const qplan=store.forGraph(q.id,qg.id).claim(q.id,'plan',worker)
- assert(legionTools(store,qplan.id,q.id,null,()=>{}).some(t=>t.name==='TodoWrite'))
+ assert(legionTools(store,qplan.id,q.id,()=>{}).some(t=>t.name==='TodoWrite'))
  const s=l.spawn(q.id,{role:'worker',taskKey:'a',description:'execute only',sourceIds:['origin']}),r=store.claim(q.id,'execute',worker,s.id)
- assert(!legionTools(store,r.id,q.id,null,()=>{}).some(t=>['TodoWrite','legion_goal','legion_accept'].includes(t.name)))
+ assert(!legionTools(store,r.id,q.id,()=>{}).some(t=>['TodoWrite','legion_goal','legion_accept'].includes(t.name)))
 })
 
 test('Legacy Standard Scout identity and mission are left intact on reopen',()=>{

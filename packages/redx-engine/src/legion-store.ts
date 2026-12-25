@@ -1,4 +1,4 @@
-import { executorRole, coordinatorRole, plannerRole, isGraphPlannerRole } from '../../redx-dsh/src/roles.ts'
+import { executorRole, coordinatorRole, isGraphPlannerRole } from '../../redx-dsh/src/roles.ts'
 import { randomUUID } from 'node:crypto'
 import type { SQLInputValue } from 'node:sqlite'
 import { CommanderTodos, taskTodoOwner, taskTodoPlanner } from './legion-todos.ts'
@@ -379,7 +379,7 @@ export class LegionStore {
       return { ...result, acknowledgementBoundary: { ...cursor } }
     })
   }
-  finishCommand(processed: Record<string, number>, state: string | undefined, release = true, projectId?:string) {
+  finishCommand(processed: Record<string, number>, state: string | undefined, release = true) {
     return this.store.transaction(() => {
       const campaign = this.campaign()
       if (campaign.status !== 'running') throw new HttpError(409, 'Commander is not running')

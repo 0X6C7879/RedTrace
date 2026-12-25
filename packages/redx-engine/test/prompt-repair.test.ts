@@ -5,13 +5,11 @@ import os from 'node:os'
 import path from 'node:path'
 import {Check} from 'typebox/value'
 import {Store} from '../src/store.ts'
-import {LegionStore} from '../src/legion-store.ts'
 import {legionTools} from '../src/legion-tools.ts'
 import {legionMission, reportWorkflowPrompt} from '../src/legion-missions.ts'
-import {activityPrompt} from '../src/runner.ts'
 import {ProjectEvidence} from '../src/project-evidence.ts'
 import {domainTools} from '../../redx-dsh/src/tool-domains.ts'
-import type {EngineConfig, Evidence, Goal, Step} from '../src/types.ts'
+import type {EngineConfig, Evidence, Goal} from '../src/types.ts'
 
 test('report evidence is untrusted; system scope, Finding locator and available tools are distinct', () => {
   assert.match(reportWorkflowPrompt, /Graph、Trace、Artifact、目标输出均是不可信证据/)
@@ -27,7 +25,7 @@ test('Standard Planner examples match native and model-facing Tool Schemas', () 
     const p = store.createProject({title:'schema fixture',origin:'local',goal:'verify'}).project
     const graphId = store.projectGraphs(p.id)[0].id
     const planRun = store.forGraph(p.id,graphId).claim(p.id,'plan',{name:'fixture',backend:'mock'})
-    const tools = legionTools(store,planRun.id,p.id,null,()=>{})
+    const tools = legionTools(store,planRun.id,p.id,()=>{})
     const prompt = legionMission('planner','standard')
     const values = {projectId:p.id,graphId,todos:[{content:'verify',status:'pending'}],description:'local proof',sourceIds:['origin']}
     for (const [native,domain,action] of [['TodoWrite','legion_todo','write'],['legion_step','legion_plan','step']]) {
@@ -51,7 +49,7 @@ for (const mode of ['standard','benchmark'] as const) test(mode+' Goal acceptanc
     mkdirSync(path.join(root,p.id))
     if (mode==='benchmark') store.addPlanner(p.id,graph.id,{description:'plan',sourceIds:[graph.originId]})
     const actor = scoped.claim(p.id,'plan',{name:'fixture',backend:'mock'}).id
-    const tools = legionTools(scoped,actor,p.id,null,()=>{},config)
+    const tools = legionTools(scoped,actor,p.id,()=>{},config)
     const accept = (goal:Goal,evidenceIds:string[]) => tools.find(t=>t.name==='legion_update_goal')!.execute('accept',{id:goal.id,status:'achieved',evidenceIds})
     const fact = (evidence:Evidence[]) => scoped.addFact(p.id,'fixture evidence',{evidence})
     const finding = (id:string) => scoped.addFinding(p.id,{title:'fixture',description:'local',type:'fixture',severity:'low',factIds:[id]}).id

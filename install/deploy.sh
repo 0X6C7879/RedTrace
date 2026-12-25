@@ -366,7 +366,7 @@ ensure_playwright_skill() {
   else
     "$PROJECT_DIR/node_modules/.bin/playwright" install chromium
   fi
-  [[ -f "$PROJECT_DIR/plugins/reverse/skills/leanrea/SKILL.md" ]] || die "vendored LeanREA Skill is missing"
+  [[ -f "$PROJECT_DIR/skills/leanrea/SKILL.md" ]] || die "vendored LeanREA Skill is missing"
   "$PROJECT_DIR/node_modules/.bin/asar" --version >/dev/null
   "$PROJECT_DIR/node_modules/.bin/electron-fuses" --help >/dev/null
   "$PROJECT_DIR/node_modules/.bin/prettier" --version >/dev/null

@@ -61,7 +61,7 @@ test('observed TSecBench transposition discovers tasks instead of silently selec
  mkdirSync(path.dirname(script),{recursive:true});writeFileSync(script,'import json,sys\nassert sys.argv[1:] == ["list"]\nprint(json.dumps({"ok":True,"challenges":[{"unique_code":"T1","is_completed":False},{"unique_code":"T2","is_completed":True}]}))\n')
  const store=new Store(':memory:'),p=store.createProject({mode:'benchmark',title:'tsec',origin:'在tscebench上完成测评',goal:'解决所有题目'}).project
  new LegionStore(store,p.id).claimCommand();t.after(()=>{store.close();rmSync(root,{recursive:true,force:true})})
- const {legionTools}=await import('../src/legion-tools.ts'),tool=legionTools(store,'commander',p.id,null,()=>{},{workspaceRoot:root+'/workspaces'} as any).find(t=>t.name==='legion_platform_list')!
+ const {legionTools}=await import('../src/legion-tools.ts'),tool=legionTools(store,'commander',p.id,()=>{},{workspaceRoot:root+'/workspaces'} as any).find(t=>t.name==='legion_platform_list')!
  const result=await tool.execute('list',{}),board=result.details as any
  assert.equal(benchmarkAdapter(store,p.id).kind,'tsecbench');assert.equal(board.adapter.kind,'tsecbench')
  assert.equal(store.projectGraphs(p.id).length,1);assert.equal(store.projectGraphs(p.id)[0].taskKey,'T1')
@@ -112,7 +112,7 @@ test('escalation uses progress age, gives a General mid-chain time, and never du
   for(const [minutes,recommendation] of [[6,'working'],[10,'second-angle'],[19,'second-angle'],[20,'general'],[29,'general']] as const){age(minutes);assert.equal(legion.tactics(p.id,at)[0].recommendation,recommendation)}
   age(15);spawnTask(legion,p.id,{...mission,description:'second angle'})
   assert.equal(spawnTask(legion,p.id,{...mission,description:'third angle'}).role,'soldier','distinct specialist angles are bounded by configured capacity, not a new hard cap')
-  age(30);const general=spawnTask(legion,p.id,{...mission,role:'general',description:'upgrade'}),g=store.forGraph(p.id,graph.id).claim(p.id,'plan',{name:'fixture',backend:'mock'})
+  age(30);spawnTask(legion,p.id,{...mission,role:'general',description:'upgrade'});const g=store.forGraph(p.id,graph.id).claim(p.id,'plan',{name:'fixture',backend:'mock'})
   g.startedAt=new Date(at-10*60000).toISOString();store.saveRun(g);store.db.prepare("UPDATE events SET created_at=? WHERE type='execute.started' AND json_extract(data,'$.runId')=?").run(g.startedAt,g.id)
   assert.equal(legion.tactics(p.id,at)[0].recommendation,'working','a newly upgraded General is not parked at minute 30')
   age(45);assert.equal(legion.tactics(p.id,at)[0].recommendation,'working','parking the only open task would just idle the slot')
@@ -141,8 +141,8 @@ test('historical classification stays readable but neither sibling hints nor Sco
 test('context nearing native compaction and major decisions checkpoint full STATE without recursive growth', async t => {
   const store=new Store(':memory:'),p=store.createProject({mode:'benchmark',title:'STATE',origin:'local',goal:'verify'}).project,legion=new LegionStore(store,p.id)
   t.after(()=>store.close());legion.claimCommand();legion.saveState(p.id,'commander','allocation; parked blocker; intel; queue; exact next move')
-  const graph=store.createGraph(p.id,{taskKey:'T',title:'fixture',origin:'local',goal:'verify'}),{legionTools}=await import('../src/legion-tools.ts')
-  const tool=legionTools(store,'commander',p.id,null,()=>{}).find(t=>t.name==='legion_spawn')!
+  store.createGraph(p.id,{taskKey:'T',title:'fixture',origin:'local',goal:'verify'});const {legionTools}=await import('../src/legion-tools.ts')
+  const tool=legionTools(store,'commander',p.id,()=>{}).find(t=>t.name==='legion_spawn')!
   await tool.execute('spawn',{role:'soldier',taskKey:'T',mission:'solve'})
   assert.equal(JSON.parse(legion.campaign().state).reason,'legion_spawn')
   const {mountLegionContext}=await import(new URL('../compat/legion-context.mjs',import.meta.url).href),listeners=new Map<string,any[]>(),messages:string[]=[]
@@ -156,7 +156,7 @@ test('context nearing native compaction and major decisions checkpoint full STAT
   used=200_000;await header();await header()
   const state=JSON.parse(legion.campaign().state);assert.equal(state.reason,'context-pressure');assert.match(state.notes,/exact next move/);assert.equal(state.board,'legion_inspect(action=board)');assert(!('tasks' in state));assert.equal(messages.length,1)
   legion.checkpointState(p.id,'repeat');assert.equal(JSON.parse(legion.campaign().state).notes,state.notes)
-  const waiting=await legionTools(store,'commander',p.id,null,()=>{}).find(t=>t.name==='legion_wait')!.execute('wait',{through:0})
+  const waiting=await legionTools(store,'commander',p.id,()=>{}).find(t=>t.name==='legion_wait')!.execute('wait',{through:0})
   assert.equal((waiting.details as any).waiting,true)
 })
 
@@ -455,7 +455,7 @@ test('model failover clears pinned reasoning, retries transient errors once befo
 
   const store = new Store(':memory:')
   t.after(() => store.close())
-  const legion = new LegionStore(store)
+  new LegionStore(store)
   const p = store.createProject({ mode: 'benchmark', title: 'poison-handoff', origin: 'local', goal: 'verify' }).project
   const g = store.createGraph(p.id, { taskKey: 'A', title: 'A', origin: 'local', goal: 'solve A' })
   const step = store.forGraph(p.id, g.id).addStep(p.id, { role: 'soldier', taskKey: 'A', description: 'solve', sourceIds: [g.originId], goalId: g.goalId })

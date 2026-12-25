@@ -34,7 +34,7 @@ const CONCURRENCY_SAFE_LEGION_TOOLS: Record<string, (args: any) => boolean> = {
   legion_state: args => !args?.summary,
 }
 
-export function legionTools(store: Store, actor: string, projectId: string | undefined, maxSteps: number | null, finish: () => void, config?: EngineConfig, _todos?: CommanderTodos, currentConfig?: () => EngineConfig): AgentTool[] {
+export function legionTools(store: Store, actor: string, projectId: string | undefined, finish: () => void, config?: EngineConfig, _todos?: CommanderTodos, currentConfig?: () => EngineConfig): AgentTool[] {
   if (projectId) store = store.forProject(projectId)
   const legion = new LegionStore(store, projectId)
   const isCoordinator = actor === 'commander'
@@ -350,7 +350,6 @@ export function legionTools(store: Store, actor: string, projectId: string | und
     const ownsPlanning = taskTodoOwner(step, store)
     const acceptStandard = (args: { evidenceIds: string[] }) => {
       verifyGoalEvidence(scoped, args.evidenceIds)
-      const current = scoped.node<Goal>(projectId!, step.goalId, 'goal')
       return store.transaction(() => {
         const owner = store.assignment(store.run(actor))!; owner.status = 'done'
         store.savePlanner(owner as GraphPlanner)
