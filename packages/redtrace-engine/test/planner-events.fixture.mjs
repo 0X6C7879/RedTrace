@@ -40,7 +40,7 @@ try{
   raw.workers=[{name:'main',roles:['main'],provider:'fixture',model:'fixture',max_running:2}]
  })
  const {Context}=await load('vendor/deepseek-harness/vendor/cordis/lib/index.js');ctx=new Context()
- for(const file of ['vendor/deepseek-harness/packages/session/session-projection/lib/index.js','packages/redtrace-dsh/lib/core.js']){const m=await load(file);await ctx.plugin(m.default??m).await()}
+ for(const file of ['vendor/deepseek-harness/packages/session/session-data-persisted/lib/index.js','vendor/deepseek-harness/packages/session/session-projection/lib/index.js','packages/redtrace-dsh/lib/core.js']){const m=await load(file);await ctx.plugin(m.default??m).await()}
  const persistence=await load('vendor/deepseek-harness/packages/session/session-persistence-jsonl/lib/index.js');await ctx.plugin(persistence,{root:root+'/sessions'}).await()
  const llm=await import('../compat/llm.mjs');await ctx.plugin(llm,{providers:providerProfiles(configuration.resolvedSnapshot().config).providers,credentialSource:{root,filename:configuration.filename,revision:configuration.read().revision}}).await()
  controller=createCommanderController(ctx,{store,legion,configuration,scheduler:{maintenance:false,wake(){},watchdog(){}}});controller.start()

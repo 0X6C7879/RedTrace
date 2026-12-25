@@ -30,9 +30,10 @@ import type {
 import { freezeMessage } from './message.ts'
 import { resolveRetryPolicy } from './retry-policy.ts'
 import type { ResolvedRetryPolicy } from './retry-policy.ts'
-import type { ProviderRequestId } from './brand.ts'
+import type { ProviderRequestId, ProviderTraceId } from './brand.ts'
 import { callConfigEquals } from './call-config.ts'
 import type { ConfigureCall, LlmCallConfig, LlmCallConfigAdapterDefaults } from './call-config.ts'
+import { fitOutputCap } from './output-cap.ts'
 import { HarnessError } from './error.ts'
 import type { BuiltinLlmFailureCode } from './error.ts'
 import { normalizeLlmFailure } from './adapter-failure.ts'
@@ -88,6 +89,8 @@ export interface LlmErrorOptions extends ErrorOptions {
   providerRetryAfterMs?: number
   /** Non-empty opaque provider request id. */
   requestId?: ProviderRequestId
+  /** Non-empty opaque provider trace id. */
+  traceId?: ProviderTraceId
   /** Positive count of additional oldest retained image occurrences to offload; only with `IMAGE_OFFLOAD_REQUIRED`. */
   offloadImages?: number
 }
@@ -123,6 +126,10 @@ export class LlmError extends HarnessError {
       && (typeof options.requestId !== 'string' || options.requestId.length === 0)) {
       throw new Error('LlmError requestId must be a non-empty string')
     }
+    if (options?.traceId !== undefined
+      && (typeof options.traceId !== 'string' || options.traceId.length === 0)) {
+      throw /* plain-error: LlmError construction invariant check. */ new Error('LlmError traceId must be a non-empty string')
+    }
     super(message, code, options)
     this.name = 'LlmError'
     this.failure = Object.freeze({
@@ -131,6 +138,7 @@ export class LlmError extends HarnessError {
       ...options?.status === undefined ? {} : { status: options.status },
       ...options?.providerRetryAfterMs === undefined ? {} : { providerRetryAfterMs: options.providerRetryAfterMs },
       ...options?.requestId === undefined ? {} : { requestId: options.requestId },
+      ...options?.traceId === undefined ? {} : { traceId: options.traceId },
       ...options?.offloadImages === undefined ? {} : { offloadImages: options.offloadImages },
     })
   }
@@ -347,9 +355,9 @@ export class LlmRuntime extends TypertRemoteService {
 
   /** Notify topology observers without letting one broken listener veto the commit. */
   private emitAdaptersUpdated(): void {
-    // Cordis emit uses Array.map: one synchronous throw starves later
-    // listeners. Registry notifications are non-vetoing, so contain each
-    // callback independently.
+    // `emit()` runs every listener but throws an AggregateError for any that
+    // fails. Registry notifications are non-vetoing: enumerate the callbacks so
+    // each failure stays contained and reported as this service's warning.
     for (const listener of this.ctx.events.dispatch('emit', ['llm/adapters-updated']) as Array<() => unknown>) {
       try {
         const returned = listener()
@@ -1069,6 +1077,8 @@ export class LlmRuntime extends TypertRemoteService {
     prepared?: PreparedDispatch,
   ): AsyncGenerator<StreamChunk> {
     let iterator: AsyncIterator<StreamChunk>
+    // The output cap sent to the adapter when it is below the request's.
+    let lowered: number | undefined
     try {
       const registration = prepared?.registration ?? this.registration(options.provider)
       const adapter = registration.adapter
@@ -1118,6 +1128,12 @@ export class LlmRuntime extends TypertRemoteService {
         }
         if (Object.isFrozen(resolvedOptions)) deepFreeze(projectedOptions)
       }
+      const maxTokens = fitOutputCap(projectedOptions, modelInfo.context?.contextWindow)
+      if (maxTokens !== undefined && projectedOptions.maxTokens !== undefined && maxTokens < projectedOptions.maxTokens) {
+        projectedOptions = { ...projectedOptions, maxTokens }
+        if (Object.isFrozen(resolvedOptions)) Object.freeze(projectedOptions)
+        lowered = maxTokens
+      }
       const stream = dispatch(this.forAdapter(projectedOptions, adapter))
       iterator = stream[Symbol.asyncIterator]()
     } catch (error: unknown) {
@@ -1145,7 +1161,10 @@ export class LlmRuntime extends TypertRemoteService {
         }
         // End the adapter-owned try before yielding: consumer/middleware
         // failures resumed into this generator must remain thrown.
-        yield item.value
+        const chunk = item.value
+        yield lowered !== undefined && chunk.type === 'finish' && chunk.reason.kind === 'max-tokens'
+          ? { ...chunk, reason: { ...chunk.reason, maxTokens: lowered } }
+          : chunk
       }
     } finally {
       if (!completed) {

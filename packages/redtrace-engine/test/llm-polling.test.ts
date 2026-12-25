@@ -101,7 +101,7 @@ test('concurrent requests rotate without serializing model calls', async () => {
 
 test('native adapter rotates endpoints, fails over on 401, probes only the selected endpoint and reloads cleanly', async () => {
   const { Context } = await import(new URL('../../../vendor/deepseek-harness/vendor/cordis/lib/index.js', import.meta.url).href)
-  const { mount } = await import('../../redtrace-dsh/lib/loader.js')
+  const { load, mount } = await import('../../redtrace-dsh/lib/loader.js')
   const root = mkdtempSync(path.join(os.tmpdir(), 'redtrace-polling-')), calls: string[] = []
   let offline = false
   const server = createServer(async (req, res) => {
@@ -126,11 +126,15 @@ test('native adapter rotates endpoints, fails over on 401, probes only the selec
   }
   try {
     await mount(ctx, 'vendor/deepseek-harness/packages/llm/llm/lib/index.js')
-    await mount(ctx, 'vendor/deepseek-harness/packages/core/session/lib/index.js')
+    await mount(ctx, 'vendor/deepseek-harness/packages/session/session-data-persisted/lib/index.js')
+    await mount(ctx, 'vendor/deepseek-harness/packages/core/session-store/lib/index.js')
+    const { buildSessionHeader, SessionId } = await load('vendor/deepseek-harness/packages/core/session/lib/index.js')
     const nativeEvents: any[] = []
     ctx.on('session/event', (_session: any, event: any) => nativeEvents.push(event))
-    ctx.get('sessions').create('polling-fixture', { meta: { cwd: root } })
-    ctx.get('sessions').create('polling-fixture-2', { meta: { cwd: root } })
+    for (const id of ['polling-fixture', 'polling-fixture-2']) {
+      const session = ctx.get('sessions').prepare(await ctx.get('sessionData').create(buildSessionHeader(SessionId(id), { cwd: root })), { mode: 'create' })
+      ctx.get('sessions').enter(session); ctx.get('sessions').announce(session)
+    }
     let adapter = await mountAdapter()
     assert.equal((await invoke('polling-fixture')).at(-1).reason.kind, 'stop')
     assert.equal((await invoke('polling-fixture')).at(-1).reason.kind, 'stop')

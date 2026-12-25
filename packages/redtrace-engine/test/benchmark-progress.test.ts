@@ -68,12 +68,17 @@ else:
   assert.equal(finished, false); assert.equal(f.scoped.node<Goal>(f.p.id, f.graph.goalId, 'goal').status, 'open')
   assert.equal(f.store.run(exec.id).status, 'running')
 
-  await assert.rejects(submit.execute('lost', { flag: '-b' }), /connection lost/)
-  assert.match(progress(), /^1\/2/)
-  await submit.execute('retry', { flag: '-b' })
-  assert.match(progress(), /^2\/2/, 'a duplicate reply reconciles the lost verdict from the task list')
-  await accept.execute('done', args)
-  assert.equal(finished, true); assert.equal(f.scoped.node<Goal>(f.p.id, f.graph.goalId, 'goal').status, 'achieved')
+  // The reply is lost: the listing settles it in the same call, with no blind resubmit.
+  const last = await submit.execute('lost', { flag: '-b' })
+  assert.equal((last.details as any).completed, true); assert.equal(last.terminate, true)
+  assert.match(progress(), /^2\/2/)
+  assert.equal(f.scoped.node<Step>(f.p.id, f.store.run(exec.id).stepId!, 'step').status, 'done', 'the submitting Step is settled, never aborted')
+  const { finishBenchmarkTask } = await import('../src/benchmark.ts'), settings = { workspaceRoot: path.join(f.root, 'workspaces') } as any
+  f.store.finishRun(exec.id, 'succeeded'); f.store.finishRun(round.id, 'cancelled')
+  await finishBenchmarkTask(f.store, settings, f.p.id, 'T')
+  const goal = f.scoped.node<Goal>(f.p.id, f.graph.goalId, 'goal')
+  assert.equal(f.store.run(exec.id).status, 'succeeded'); assert.equal(goal.status, 'achieved')
+  assert.equal(f.scoped.node<Fact>(f.p.id, goal.evidenceIds[0], 'fact').creator, 'platform')
 })
 
 test('superseding a Fact stops queued dependents, reopens proven stages and leaves audit and running work intact', async t => {

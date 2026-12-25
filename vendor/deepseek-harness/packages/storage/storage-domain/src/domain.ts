@@ -1,12 +1,7 @@
 /**
- * Runtime of one open domain: authoritative in-memory state, the single
- * per-domain write chain, and change-event emission. Reads are synchronous
- * from memory; every write queues on the chain, awaits backend durability
- * FIRST, then mutates memory, then emits `domain/changed` — a rejected
- * backend write leaves memory untouched (no divergence between reads and the
- * medium) unless the backend reports `unknown-state`, which quarantines the
- * domain: reads and later writes reject until close. Events carry values that
- * equal the in-memory state at emission, in write order.
+ * Serialize writes per domain. Commit to storage before changing memory or notifying observers. An unknown
+ * storage outcome blocks reads and writes until close.
+ * @see [Observable behavior and failures](../README.md#observable-behavior-and-failures)
  * @module @deepseek-ai/dsh-storage-domain/src/domain
  */
 
@@ -276,7 +271,11 @@ export class DomainImpl {
       // listeners inline and nothing else runs in the try. The event is a
       // notification, not a transaction participant — the commit point has
       // passed, so containment (with a log) is the only correct outcome.
-      this.ctx.logger.warn(`domain '${this.name}': domain/changed listener failed: ${String(error)}`)
+      // emit aggregates every listener failure, so its members are the only
+      // record of which listeners failed.
+      /* v8 ignore next -- the dispatch contract throws AggregateError */
+      const members = error instanceof AggregateError ? ` [${error.errors.map(String).join('; ')}]` : ''
+      this.ctx.logger.warn(`domain '${this.name}': domain/changed listener failed: ${String(error)}${members}`)
     }
   }
 

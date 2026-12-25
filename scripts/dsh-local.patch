@@ -1,10 +1,9 @@
 --- a/packages/shell/bash-local/src/index.ts
 +++ b/packages/shell/bash-local/src/index.ts
-@@ -30,7 +30,47 @@
-   PAGER: 'cat',
+@@ -31,6 +31,50 @@ export const ENV_OVERRIDES = {
    GIT_PAGER: 'cat',
  } as const
-+
+ 
 +/**
 + * Resolve the shell executable and its "run a command" flag.
 + *
@@ -39,27 +38,40 @@
 +
 +/** Cached per-process shell resolution (the parent shell does not change). */
 +let _cachedShell: { exe: string; flag: string } | undefined
- 
++
++function resolvedShell(): { exe: string; flag: string } {
++  return (_cachedShell ??= resolveShell())
++}
++
 +export function shellArgv(command: string): readonly string[] {
-+  _cachedShell ??= resolveShell()
-+  return [_cachedShell.exe, _cachedShell.flag, command]
++  const shell = resolvedShell()
++  return [shell.exe, shell.flag, command]
 +}
 +
  /** Default SIGTERM→SIGKILL grace period (the `graceMs` config; matches OpenCode's 3s). */
  const DEFAULT_GRACE_MS = 3_000
  
-@@ -185,7 +225,7 @@
+@@ -112,7 +156,7 @@ export class LocalBashExecutor extends ShellExecutor {
+ 
+   /** Commands run through the declared PATH-resolved `bash` executable. */
+   override get program(): ShellProgram {
+-    return { dialect: 'bash', executable: 'bash' }
++    return { dialect: 'bash', executable: resolvedShell().exe }
+   }
+ 
+   /**
+@@ -190,7 +234,7 @@ export class LocalBashExecutor extends ShellExecutor {
    }
  
    async execute(spec: ShellExecSpec): Promise<ShellExecution> {
--    return this.executeArgv(spec, ['bash', '-c', spec.command])
+-    return this.executeArgv(spec, [this.program.executable, '-c', spec.command])
 +    return this.executeArgv(spec, shellArgv(spec.command))
    }
  
    /**
 --- a/packages/shell/bash-sandbox/src/index.ts
 +++ b/packages/shell/bash-sandbox/src/index.ts
-@@ -22,7 +22,7 @@
+@@ -22,7 +22,7 @@ import type {
    SandboxPolicy,
  } from '@deepseek-ai/dsh-sandbox'
  import type {} from '@deepseek-ai/dsh-sandbox-policy'
@@ -68,7 +80,7 @@
  import type { Config as LocalConfig } from '@deepseek-ai/dsh-bash-local'
  import { classifyDenial, classifyRunnerFailure, isRunnerSpawnFailure, matchesSignature } from './helpers.ts'
  
-@@ -185,7 +185,7 @@
+@@ -185,7 +185,7 @@ export class SandboxBashExecutor extends LocalBashExecutor {
     * @returns the provider's exact argv and settlement-classification facts.
     */
    private confine(command: string, policy: SandboxPolicy, signal?: AbortSignal): Promise<ConfinedArgv> {
@@ -79,10 +91,11 @@
  
 --- a/packages/subprocess/subprocess/src/index.ts
 +++ b/packages/subprocess/subprocess/src/index.ts
-@@ -47,15 +47,36 @@
+@@ -53,16 +53,37 @@ export type {
+  */
  export const SENSITIVE_ENV_PATTERN = /KEY|PASSWORD|SECRET|TOKEN/i
  
- /**
++/**
 + * Comma-separated ambient names the embedding runtime declares as deliberately
 + * forwarded to children (`BENCHMARK_TOKEN`-style business credentials that
 + * agent shells are meant to see). Validated per name so a stray value can
@@ -101,7 +114,7 @@
 +  return names
 +}
 +
-+/**
+ /**
   * The ambient parent environment minus credential-shaped names and minus all
   * `DSH_*` names — the canonical base every harness child starts from. `PATH`,
   * `HOME`, locale, and proxy variables survive, so child CLIs run normally;
@@ -120,7 +133,7 @@
   * that cannot route through the service (node-pty backends, SDK-managed
   * transports) share the one scrub definition.
   *
-@@ -64,9 +85,15 @@
+@@ -71,9 +92,15 @@ export const SENSITIVE_ENV_PATTERN = /KEY|PASSWORD|SECRET|TOKEN/i
   * @returns a fresh environment object safe to hand to a child spawn.
   */
  export function scrubbedParentEnv(): Record<string, string> {
@@ -137,3 +150,123 @@
    }
    // A child Node ignores the inherited proxy variables unless the flag this adds is set, so an MCP
    // stdio server or subagent CLI would connect directly while its parent proxies. The same overlay
+--- a/packages/llm/llm-pi-ai/src/discovery.ts
++++ b/packages/llm/llm-pi-ai/src/discovery.ts
+@@ -10,7 +10,7 @@
+ import { INVALID_CREDENTIAL_CODE, LlmError } from '@deepseek-ai/dsh-llm'
+ import type { LlmDiscoveredModel, LlmModelDiscoveryOperation } from '@deepseek-ai/dsh-llm'
+ import { attributionHeaders } from '@deepseek-ai/dsh-llm'
+-import { catalogModels } from './catalog.ts'
++import { catalogModels, THINKING_LEVELS } from './catalog.ts'
+ 
+ /**
+  * Only list models for protocols with known authentication and reply formats. A route can support
+@@ -70,8 +70,62 @@
+   maxTokens?: unknown
+   limit?: ListingLimit | null
+   top_provider?: ListingTopProvider | null
++  /** Gateway reasoning disclosure: a capability flag and its levels as `{ effort }` rows or bare strings. */
++  reasoning?: unknown
++  supported_reasoning_levels?: unknown
++  /** Gateway paths serving the model natively, such as `/v1/messages`. */
++  native_endpoints?: unknown
++  /** OpenRouter-style request parameters the model accepts. */
++  supported_parameters?: unknown
++}
++
++/** Listing path suffixes that name a pi-ai protocol. */
++const ENDPOINT_PROTOCOLS: readonly (readonly [string, string])[] = [
++  ['/chat/completions', 'openai-completions'],
++  ['/responses', 'openai-responses'],
++  ['/messages', 'anthropic-messages'],
++]
++
++/**
++ * Reasoning levels a listing entry discloses, as level → wire value. Levels
++ * pi-ai does not name are dropped; a gateway's `none` is the wire value of
++ * `off`. A `reasoning: false` flag, or an OpenRouter-style parameter list
++ * without `reasoning`/`include_reasoning`, says the model does not reason.
++ * A model that reasons without naming levels discloses nothing usable.
++ */
++function listedEfforts(entry: ListingEntry | null): Record<string, string | null> | false | undefined {
++  if (entry?.reasoning === false) return false
++  const levels = entry?.supported_reasoning_levels
++  if (Array.isArray(levels) && levels.length > 0) {
++    const efforts: Record<string, string | null> = {}
++    for (const level of levels as readonly unknown[]) {
++      const wire = label(level !== null && typeof level === 'object' ? (level as { effort?: unknown }).effort : level)
++      if (wire === undefined) continue
++      const thinking = wire === 'none' ? 'off' : wire
++      if ((THINKING_LEVELS as readonly string[]).includes(thinking)) efforts[thinking] = wire
++    }
++    return Object.keys(efforts).length > 0 ? efforts : undefined
++  }
++  const parameters = entry?.supported_parameters
++  if (entry?.reasoning === undefined && Array.isArray(parameters)) {
++    return parameters.includes('reasoning') || parameters.includes('include_reasoning') ? undefined : false
++  }
++  return undefined
+ }
+ 
++/** Protocols named by a listing entry's native endpoint paths, in listing order. */
++function listedProtocols(entry: ListingEntry | null): string[] | undefined {
++  const endpoints = entry?.native_endpoints
++  if (!Array.isArray(endpoints)) return undefined
++  const protocols = new Set<string>()
++  for (const endpoint of endpoints as readonly unknown[]) {
++    if (typeof endpoint !== 'string') continue
++    const match = ENDPOINT_PROTOCOLS.find(([suffix]) => endpoint.endsWith(suffix))
++    if (match !== undefined) protocols.add(match[1])
++  }
++  return protocols.size > 0 ? [...protocols] : undefined
++}
++
+ /** A positive integer field of a listing entry, or `undefined` when absent or unusable. */
+ function capacity(...candidates: readonly unknown[]): number | undefined {
+   for (const candidate of candidates) {
+@@ -188,11 +242,15 @@
+       entry?.limit?.output,
+       entry?.top_provider?.max_completion_tokens,
+     )
++    const reasoningEfforts = listedEfforts(entry)
++    const protocols = listedProtocols(entry)
+     models.push({
+       id,
+       name,
+       ...contextWindow === undefined ? {} : { contextWindow },
+       ...maxTokens === undefined ? {} : { maxTokens },
++      ...reasoningEfforts === undefined ? {} : { reasoningEfforts },
++      ...protocols === undefined ? {} : { protocols },
+     })
+   }
+   return models
+--- a/packages/llm/llm/src/index.ts
++++ b/packages/llm/llm/src/index.ts
+@@ -616,6 +616,10 @@
+         ...model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow },
+         ...model.maxTokens === undefined ? {} : { maxTokens: model.maxTokens },
+         ...model.inputModalities === undefined ? {} : { inputModalities: [...model.inputModalities] },
++        ...model.reasoningEfforts === undefined ? {} : {
++          reasoningEfforts: model.reasoningEfforts === false ? false : { ...model.reasoningEfforts },
++        },
++        ...model.protocols === undefined ? {} : { protocols: [...model.protocols] },
+       })
+     }
+     return models
+--- a/packages/llm/llm/src/types.ts
++++ b/packages/llm/llm/src/types.ts
+@@ -355,6 +355,14 @@
+   maxTokens?: number
+   /** Accepted input types when disclosed by the catalog or endpoint; absent means unknown. */
+   inputModalities?: readonly ModelModality[]
++  /**
++   * Reasoning levels the listing discloses, as level → wire value in the
++   * adapter's level vocabulary, or `false` when it says the model does not
++   * reason; absent means the listing does not say.
++   */
++  reasoningEfforts?: Readonly<Record<string, string | null>> | false
++  /** Wire protocols the endpoint reports serving this model natively; absent means undisclosed. */
++  protocols?: readonly string[]
+ }
+ 
+ /**

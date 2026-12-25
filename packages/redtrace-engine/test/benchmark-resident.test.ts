@@ -23,11 +23,11 @@ test('legacy tactical STATE is retained in storage but excluded from Benchmark C
 
 test('Benchmark registers compact global tools directly, with no FGS or redundant Project parameters',async t=>{
  const{store,p,legion}=fixture(t);legion.claimCommand();const tools=legionTools(store,'commander',p.id,null,()=>{},config)
- const forbidden=['legion_graph','legion_hint','legion_read_node','legion_goal','legion_update_goal','legion_update_step','legion_manage_evidence','legion_accept','legion_classify','legion_confirm_transfer','legion_experience_capture','legion_finish','TodoWrite','legion_todos','submit_fact','submit_finding','legion_instance','legion_platform_hint','legion_read_run','legion_evidence_read']
+ const forbidden=['legion_graph','legion_goal','legion_update_goal','legion_update_step','legion_manage_evidence','legion_accept','legion_classify','legion_confirm_transfer','legion_experience_capture','legion_finish','TodoWrite','legion_todos','submit_fact','submit_finding','legion_instance','legion_platform_hint','legion_evidence_read']
  for(const name of forbidden)assert(!tools.some(t=>t.name===name),name)
- assert.equal(tools.length,16)
+ assert.equal(tools.length,21)
  for(const tool of tools){const schema=JSON.parse(JSON.stringify(tool.parameters));assert.equal(schema.additionalProperties,false);assert(!schema.properties.projectId);assert(!schema.properties.graphId)}
- assert(Buffer.byteLength(JSON.stringify(tools.map(t=>({name:t.name,description:t.description,parameters:t.parameters}))))<10500)
+ assert(Buffer.byteLength(JSON.stringify(tools.map(t=>({name:t.name,description:t.description,parameters:t.parameters}))))<12500)
  assert(Buffer.byteLength(legionMission('commander','benchmark'))<5000)
  await assert.rejects(tools.find(t=>t.name==='legion_spawn')!.execute('',{projectId:p.id,role:'scout' as never,taskKey:'T',mission:'classify'}),/Invalid tool arguments/)
  const spawn=await tools.find(t=>t.name==='legion_spawn')!.execute('',{role:'soldier',taskKey:'T',mission:'solve'})
@@ -130,27 +130,25 @@ test('root Goal update uses acceptance and ends its owner normally without cance
  assert.equal(result.terminate,true);assert.equal(finished,true);assert.equal(s.node<Step>(p.id,step.id,'step').status,'done');assert.equal(s.node<Goal>(p.id,g.goalId,'goal').status,'achieved')
 })
 
-test('root acceptance closes its completed managed instance; General still requires Worker cleanup',async t=>{
+test('confirmed completion closes its managed instance and accepts the root Goal by code',async t=>{
  const{mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync}=await import('node:fs'),{tmpdir}=await import('node:os'),{join}=await import('node:path')
  const root=mkdtempSync(join(tmpdir(),'root-accept-cleanup-')),script=join(root,'skills/tsecbench-api/scripts/tsecbench.py')
  t.after(()=>rmSync(root,{recursive:true,force:true}));mkdirSync(join(root,'skills/tsecbench-api/scripts'),{recursive:true})
  writeFileSync(script,'import json,sys\nfrom pathlib import Path\nif sys.argv[1]=="list": print(json.dumps({"challenges":[{"unique_code":"T","is_completed":True,"container_status":"available","container_addr":["fixture.invalid:9000"]}]}))\nelif sys.argv[1:]==["close","T"]:\n Path("closed").write_text("T")\n print(json.dumps({"closed":True}))\nelse: raise ValueError(sys.argv)\n')
+ const{discoverBenchmarkTasks,finishBenchmarkTask,pendingFinishes}=await import('../src/benchmark.ts')
  for(const role of ['general','soldier'] as const){
   const store=new Store(':memory:');try{
-   const p=store.createProject({mode:'benchmark',title:'fixture',origin:'TSecBench local test',goal:'verify'}).project,l=new LegionStore(store,p.id),g=store.createGraph(p.id,{taskKey:'T',title:'T',origin:'local',goal:'verify'}),s=store.forGraph(p.id,g.id)
+   const p=store.createProject({mode:'benchmark',title:'fixture',origin:'TSecBench local test',goal:'verify'}).project,g=store.createGraph(p.id,{taskKey:'T',title:'T',origin:'local',goal:'verify'}),s=store.forGraph(p.id,g.id),settings={...config,workspaceRoot:join(root,'workspaces')}
    const owner=role==='general'?store.addPlanner(p.id,g.id,{description:'verify',sourceIds:[g.originId]}):s.addStep(p.id,{role,taskKey:'T',description:'verify',sourceIds:[g.originId]}),run=s.claim(p.id,role==='general'?'plan':'execute',worker,role==='soldier'?owner.id:undefined)
-   const producer=role==='general'?s.claim(p.id,'execute',worker,s.addStep(p.id,{role:'soldier',taskKey:'T',description:'collect evidence',sourceIds:[g.originId]}).id):run
-   store.audit({id:producer.id,project_id:p.id,graph_id:g.id},[{kind:'tool.completed',call_id:'proof',content:'local evidence'}])
-   const fact=s.addFact(p.id,'confirmed',{runId:producer.id,evidence:[{description:'local evidence',runId:producer.id,toolCallId:'proof'}]})
-   if(role==='general')store.finishRun(producer.id,'succeeded')
-   let finished=false
-   const update=legionTools(s,run.id,p.id,null,()=>{finished=true},{...config,workspaceRoot:join(root,'workspaces')}).find(t=>t.name==='legion_update_goal')!,args={id:g.goalId,status:'achieved',expectedVersion:1,evidenceIds:[fact.id]}
-   if(role==='general'){
-    await assert.rejects(update.execute('accept',args),/General cannot operate/);assert.equal(s.node<Goal>(p.id,g.goalId,'goal').status,'open');assert.equal(finished,false)
-   }else{
-    assert.equal((await update.execute('accept',args)).terminate,true);assert.equal(finished,true);assert.equal(s.node<Step>(p.id,owner.id,'step').status,'done');assert.equal(readFileSync(join(root,'skills/tsecbench-api/scripts/closed'),'utf8'),'T')
-    assert.equal(JSON.parse(String(store.db.prepare('SELECT data FROM legion_tasks WHERE project_id=? AND task_key=?').get(p.id,'T')!.data)).platformInstance.status,'stopped')
-   }
+   await discoverBenchmarkTasks(store,settings,p.id);assert.deepEqual(pendingFinishes(store,p.id),['T'])
+   await finishBenchmarkTask(store,settings,p.id,'T')
+   assert.equal(s.node<Goal>(p.id,g.goalId,'goal').status,'open','a running owner is stopped before anything is accepted')
+   store.finishRun(run.id,'cancelled')
+   await finishBenchmarkTask(store,settings,p.id,'T');await finishBenchmarkTask(store,settings,p.id,'T')
+   const goal=s.node<Goal>(p.id,g.goalId,'goal');assert.equal(goal.status,'achieved');assert.equal(s.node(p.id,goal.evidenceIds[0],'fact').kind,'fact')
+   assert.equal(s.nodes(p.id,['fact']).filter(n=>'creator' in n&&n.creator==='platform').length,1,'idempotent')
+   assert.equal(readFileSync(join(root,'skills/tsecbench-api/scripts/closed'),'utf8'),'T');assert.deepEqual(pendingFinishes(store,p.id),[])
+   assert.equal(JSON.parse(String(store.db.prepare('SELECT data FROM legion_tasks WHERE project_id=? AND task_key=?').get(p.id,'T')!.data)).platformInstance.status,'stopped')
   }finally{store.close()}
  }
 })

@@ -7,6 +7,8 @@
 - id: llm-pi-ai
   name: '../../packages/redtrace-engine/compat/llm.mjs'
   config: { providers: {} }
+- id: session-data-persisted
+  name: '../../vendor/deepseek-harness/packages/session/session-data-persisted/lib/index.js'
 - id: session-projection
   name: '../../vendor/deepseek-harness/packages/session/session-projection/lib/index.js'
 - id: token-meter
@@ -14,7 +16,7 @@
 - id: compaction-basic
   name: '../../vendor/deepseek-harness/packages/compaction/compaction-basic/lib/index.js'
   config:
-    thresholdRatio: 0.90
+    thresholdRatio: 0.80
     headroomTokens: 4096
     maxTokens: 4096
 - id: compaction-tool-result-pruner

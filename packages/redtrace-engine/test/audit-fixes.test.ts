@@ -99,7 +99,7 @@ test('Skill entrypoints keep unattended continuation and headless defaults',()=>
   assert.doesNotMatch(skill,/submit_sub_agent_output|record_finding|spawn_subagent|cookies_export|browser navigate|~\/\.claude\/skills\/(?:bin|shared)|等操作者选/)
  }
  const benchmark=readFileSync(new Capabilities(path.resolve(import.meta.dirname,'../../../.redtrace'),path.resolve(import.meta.dirname,'../../..')).directory('tsecbench-api')+'/SKILL.md','utf8')
- assert.doesNotMatch(benchmark,/活跃实例最多|取提示使用 CLI/);assert.match(benchmark,/Commander 只读平台状态并调度/)
+ assert.doesNotMatch(benchmark,/活跃实例最多|取提示使用 CLI/);assert.match(benchmark,/Commander 不启停实例/)
  const playwright=readFileSync(new URL('playwright-skill/SKILL.md',root),'utf8')
  assert.doesNotMatch(playwright,/headless: false|visible browser by default/)
 })

@@ -13,7 +13,7 @@ import type { Volatile } from '@deepseek-ai/cordis'
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { ShellExecutor } from '@deepseek-ai/dsh-shell'
-import type { ShellExecRequest, ShellExecSpec, ShellExecution, ShellProcess, ShellProcessRead, ShellRunResult, CollectedOutput } from '@deepseek-ai/dsh-shell'
+import type { ShellExecRequest, ShellExecSpec, ShellExecution, ShellProcess, ShellProcessRead, ShellRunResult, CollectedOutput, ShellProgram } from '@deepseek-ai/dsh-shell'
 import type { SubprocessCollect, SubprocessHandle, SubprocessOutputReader, SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 import { clampTimeout, deadline, MAX_TIMER_DELAY_MS, timeoutOf } from '@deepseek-ai/dsh-timeout'
 
@@ -66,9 +66,13 @@ function resolveShell(): { exe: string; flag: string } {
 /** Cached per-process shell resolution (the parent shell does not change). */
 let _cachedShell: { exe: string; flag: string } | undefined
 
+function resolvedShell(): { exe: string; flag: string } {
+  return (_cachedShell ??= resolveShell())
+}
+
 export function shellArgv(command: string): readonly string[] {
-  _cachedShell ??= resolveShell()
-  return [_cachedShell.exe, _cachedShell.flag, command]
+  const shell = resolvedShell()
+  return [shell.exe, shell.flag, command]
 }
 
 /** Default SIGTERM→SIGKILL grace period (the `graceMs` config; matches OpenCode's 3s). */
@@ -148,6 +152,11 @@ export class LocalBashExecutor extends ShellExecutor {
 
   constructor(ctx: Context, readonly config: Config) {
     super(ctx)
+  }
+
+  /** Commands run through the declared PATH-resolved `bash` executable. */
+  override get program(): ShellProgram {
+    return { dialect: 'bash', executable: resolvedShell().exe }
   }
 
   /**

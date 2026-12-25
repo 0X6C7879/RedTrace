@@ -800,7 +800,9 @@ export class Store {
       this.saveNode(goal); this.event(id, 'goal.updated', goal, goal)
       if(this.project(id).mode==='benchmark'){const task=this.projectGraphs(id).find(g=>g.goalId===goal.id);if(task){
         const completed=previousStatus!==goal.status&&goal.status!=='open'
+        if(goal.status==='cancelled'&&task.planner&&!['done','cancelled'].includes(task.planner.status))task.planner.status='cancelled'
         task.status=goal.status==='achieved'?'completed':'active';this.db.prepare('UPDATE project_graphs SET data=? WHERE project_id=? AND id=?').run(JSON.stringify(task),id,task.id)
+        if(goal.status==='cancelled'&&task.taskKey)this.db.prepare("UPDATE legion_tasks SET data=json_remove(data,'$.park','$.startPending','$.startFailures','$.startError') WHERE project_id=? AND task_key=?").run(id,task.taskKey)
         if(completed)this.event(id,'task.completed',null,{projectId:id,graphId:task.id,taskKey:task.taskKey,accepted:null,observedAt:now()})
       }}
       if (goal.status !== 'open') {
@@ -1576,14 +1578,15 @@ export class Store {
       if(status==='cancelled'||cancelReason!==null){
         const assignment=this.assignment(run),goal=assignment?this.node<Goal>(run.projectId,assignment.goalId,'goal'):undefined
         const stoppedStep=run.stepId&&assignment?.status==='cancelled'?this.db.prepare("SELECT json_extract(data,'$.cancelReason') AS reason FROM events WHERE project_id=? AND node_id=? AND type='step.completed' ORDER BY id DESC LIMIT 1").get(run.projectId,run.stepId)?.reason:null
-        run.cancelReason=typeof stoppedStep==='string'?stoppedStep:assignment&&('handoffPending'in assignment&&assignment.handoffPending||isGraphPlannerRole(assignment.role)&&assignment.status==='parked')?'handoff':goal&&goal.status!=='open'?'goal_'+goal.status:cancelReason
+        run.cancelReason=typeof stoppedStep==='string'?stoppedStep:assignment?.handoffPending?'handoff':goal&&goal.status!=='open'?'goal_'+goal.status:cancelReason
       }
       if (run.activity === 'plan') {
         const planner = this.assignment(run) as GraphPlanner
         if(status==='succeeded'&&run.processedGraphCursor!==undefined)planner.cursor.acknowledged=Math.max(planner.cursor.acknowledged,run.processedGraphCursor)
         delete run.processedGraphCursor
         planner.failureCount=status==='failed'?(planner.failureCount??0)+1:status==='succeeded'?0:planner.failureCount
-        const relaying=planner.status==='parked'&&planner.nextWorker!==undefined
+        const relaying=status==='cancelled'&&planner.status==='parked'&&!!planner.handoffPending
+        if(relaying)delete planner.handoffPending
         planner.status = planner.status==='done'?'done':planner.status==='cancelled'?'cancelled':status==='failed'&&!recoverableModelFailure(run.failureCode)&&(planner.failureCount??0)>=3?'blocked':relaying?'pending':planner.status==='parked'?'parked':status === 'succeeded' ? 'pending' : status === 'paused' ? 'paused' : status === 'unknown' ? 'blocked' : 'pending'
         planner.retryAfter = status === 'failed' ? Date.now() + (recoverableModelFailure(run.failureCode) ? modelRecoveryDelay(planner.failureCount??1) : 5000) : status === 'paused' ? planner.retryAfter : 0
         this.savePlanner(planner)

@@ -16,7 +16,7 @@ q.method==='tools/call'?{content:[{type:'text',text:q.params.arguments.text}]}:{
 console.log(JSON.stringify({jsonrpc:'2.0',id:q.id,result}));});`)
   const { Context } = await load('vendor/deepseek-harness/vendor/cordis/lib/index.js'), ctx = new Context()
   try {
-    for (const module of ['vendor/deepseek-harness/packages/session/session-projection/lib/index.js', 'vendor/deepseek-harness/packages/subprocess/subprocess-local/lib/index.js', 'packages/redtrace-dsh/lib/core.js']) await mount(ctx, module)
+    for (const module of ['vendor/deepseek-harness/packages/session/session-data-persisted/lib/index.js', 'vendor/deepseek-harness/packages/session/session-projection/lib/index.js', 'vendor/deepseek-harness/packages/subprocess/subprocess-local/lib/index.js', 'packages/redtrace-dsh/lib/core.js']) await mount(ctx, module)
     await ctx.fiber.await()
     const fiber = await mount(ctx, 'vendor/deepseek-harness/packages/mcp/mcp-client/lib/index.js', { serverName: 'echo', transport: 'stdio', command: process.execPath, args: [file], cwd: root, failOnStartupError: true })
     const tool = ctx.get('tools').get('mcp__echo__echo'); assert.ok(tool)
@@ -35,7 +35,7 @@ test('console MCP status observes native Fiber state and a real disable unregist
   writeFileSync(file, "import {createInterface} from 'node:readline';createInterface({input:process.stdin}).on('line',line=>{const q=JSON.parse(line);if(q.id===undefined)return;const result=q.method==='initialize'?{protocolVersion:q.params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1'}}:q.method==='tools/list'?{tools:[{name:'echo',inputSchema:{type:'object',properties:{}}}]}:{};console.log(JSON.stringify({jsonrpc:'2.0',id:q.id,result}))});")
   const {Context}=await load('vendor/deepseek-harness/vendor/cordis/lib/index.js'),ctx=new Context()
   try{
-    for(const module of ['vendor/deepseek-harness/packages/session/session-projection/lib/index.js','vendor/deepseek-harness/packages/subprocess/subprocess-local/lib/index.js','packages/redtrace-dsh/lib/core.js'])await mount(ctx,module)
+    for(const module of ['vendor/deepseek-harness/packages/session/session-data-persisted/lib/index.js','vendor/deepseek-harness/packages/session/session-projection/lib/index.js','vendor/deepseek-harness/packages/subprocess/subprocess-local/lib/index.js','packages/redtrace-dsh/lib/core.js'])await mount(ctx,module)
     const domain=await mount(ctx,'packages/redtrace-dsh/lib/domain.js',{mcpConfigs:[{serverName:'console',transport:'stdio',command:process.execPath,args:[file],failOnStartupError:true}]})
     const {state}=await load('packages/redtrace-dsh/lib/state.js')
     assert.equal(state().mcpStatuses()[0].state,'connected');assert.equal(state().mcpStatuses()[0].toolCount,1)

@@ -38,17 +38,18 @@ test('native dispatch honors global and scoped Worker switches for Commander, Wo
  const root=mkdtempSync(path.join(os.tmpdir(),'tool-native-switch-')),engine=await serveEngine({root,autoStart:false,port:0})
  const {Context}=await load('vendor/deepseek-harness/vendor/cordis/lib/index.js'),ctx=new Context()
  try{
-  for(const module of ['vendor/deepseek-harness/packages/session/session-projection/lib/index.js','vendor/deepseek-harness/packages/subprocess/subprocess-local/lib/index.js','packages/redtrace-dsh/lib/core.js'])await mount(ctx,module)
+  for(const module of ['vendor/deepseek-harness/packages/session/session-data-persisted/lib/index.js','vendor/deepseek-harness/packages/session/session-projection/lib/index.js','vendor/deepseek-harness/packages/subprocess/subprocess-local/lib/index.js','packages/redtrace-dsh/lib/core.js'])await mount(ctx,module)
   await ctx.fiber.await();await mountToolSettings(ctx,engine)
   const p=engine.store.createProject({title:'Switch fixture',origin:'local',goal:'verify'}).project
   const step=engine.store.addStep(p.id,{description:'fixture',sourceIds:['origin']}),run=engine.store.claim(p.id,'execute',{name:'soldier',backend:'mock'},step.id)
   const campaign=engine.legion.campaign(p.id);engine.legion.saveCampaign({...campaign,workerName:'commander'})
   const {createScope}=await load('vendor/deepseek-harness/packages/core/scope/lib/index.js')
-  const {SessionId}=await load('vendor/deepseek-harness/packages/core/session/lib/index.js')
+  const {buildSessionHeader,SessionId}=await load('vendor/deepseek-harness/packages/core/session/lib/index.js')
+  const createSession=async(id:string,meta:any)=>{const session=ctx.sessions.prepare(await ctx.sessionData.create(buildSessionHeader(SessionId(id),meta)),{mode:'create'});ctx.sessions.enter(session);ctx.sessions.announce(session);return session}
   const agents:any[]=[];let bodies=0,callId=0
   for(const id of [campaign.sessionId,run.id]){
    const carrier=ctx.plugin({inject:['tools','systemPrompt'],apply(){}});await carrier.await()
-   const agent:any={options:{},session:ctx.sessions.create(SessionId(id),{meta:{cwd:root}})}
+   const agent:any={options:{},session:await createSession(id,{cwd:root})}
    const scope=createScope(carrier.ctx,agent);agent.ctx=scope.ctx
    agent.ctx.tools.register({redtrace:true,name:'fixture',description:'Real native dispatch',parameters:{type:'object',properties:{}},output:{schema:{type:'object',additionalProperties:true},render:()=>[{type:'text',text:'ran'}]},execute:()=>{bodies++;return{ran:true}}})
    agents.push(agent)
@@ -73,7 +74,7 @@ test('native dispatch honors global and scoped Worker switches for Commander, Wo
   // Standard mode plan Run resolves to 'planner', never hardcoded 'general'.
   const planRun=engine.store.forGraph(p.id,engine.store.projectGraphs(p.id)[0].id).claim(p.id,'plan',{name:'planner',backend:'mock'})
   const planCarrier=ctx.plugin({inject:['tools','systemPrompt'],apply(){}});await planCarrier.await()
-  const planAgent:any={options:{},session:ctx.sessions.create(SessionId(planRun.id),{meta:{cwd:root}})}
+  const planAgent:any={options:{},session:await createSession(planRun.id,{cwd:root})}
   const planScope=createScope(planCarrier.ctx,planAgent);planAgent.ctx=planScope.ctx
   planAgent.ctx.tools.register({redtrace:true,name:'fixture',description:'Standard planner switch',parameters:{type:'object',properties:{}},output:{schema:{type:'object',additionalProperties:true},render:()=>[{type:'text',text:'ran'}]},execute:()=>{bodies++;return{ran:true}}})
   set(true,['general']);assert(!(await visible(planAgent)).includes('fixture'));assert.equal((await invoke(planAgent)).isError,true)
@@ -138,14 +139,15 @@ test('external MCP keeps native generation ownership while scoped role condition
  const root=mkdtempSync(path.join(os.tmpdir(),'mcp-role-generation-')),engine=await serveEngine({root,autoStart:false,port:0})
  const {Context}=await load('vendor/deepseek-harness/vendor/cordis/lib/index.js'),ctx=new Context()
  try{
-  for(const file of ['vendor/deepseek-harness/packages/session/session-projection/lib/index.js','packages/redtrace-dsh/lib/core.js'])await mount(ctx,file)
+  for(const file of ['vendor/deepseek-harness/packages/session/session-data-persisted/lib/index.js','vendor/deepseek-harness/packages/session/session-projection/lib/index.js','packages/redtrace-dsh/lib/core.js'])await mount(ctx,file)
   await mountToolSettings(ctx,engine)
   const project=engine.store.createProject({title:'MCP role fixture',origin:'local',goal:'verify'}).project
   const step=engine.store.addStep(project.id,{description:'MCP role fixture',sourceIds:['origin']})
   const run=engine.store.claim(project.id,'execute',{name:'soldier',backend:'mock'},step.id)
-  const {createScope}=await load('vendor/deepseek-harness/packages/core/scope/lib/index.js'),{SessionId}=await load('vendor/deepseek-harness/packages/core/session/lib/index.js')
+  const {createScope}=await load('vendor/deepseek-harness/packages/core/scope/lib/index.js'),{buildSessionHeader,SessionId}=await load('vendor/deepseek-harness/packages/core/session/lib/index.js')
   const carrier=ctx.plugin({inject:['tools','systemPrompt'],apply(){}});await carrier.await()
-  const agent:any={model:{current:()=>({provider:'mock',model:'mock'})},session:ctx.sessions.create(SessionId(run.id),{meta:{cwd:root}})},scope=createScope(carrier.ctx,agent);agent.ctx=scope.ctx
+  const mcpSession=ctx.sessions.prepare(await ctx.sessionData.create(buildSessionHeader(SessionId(run.id),{cwd:root})),{mode:'create'});ctx.sessions.enter(mcpSession);ctx.sessions.announce(mcpSession)
+  const agent:any={model:{current:()=>({provider:'mock',model:'mock'})},session:mcpSession},scope=createScope(carrier.ctx,agent);agent.ctx=scope.ctx
   const {mountMcpRoleTools}=await import(new URL('../compat/console.mjs',import.meta.url).href)
   const definition=(generation:number)=>({name:'mcp__fixture__echo',description:'Native MCP fixture',parameters:{type:'object',properties:{}},output:{schema:{type:'object',additionalProperties:true},render:()=>[{type:'text',text:String(generation)}]},execute:async()=>({generation})})
   const first=definition(1);let remove=ctx.get('tools').register(first)

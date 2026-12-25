@@ -153,7 +153,7 @@ export function graphTools(context: TaskContext, finish: (error?: string) => voi
 
     tools.push(tool('sync_step', "先读 planVersion，再在安全边界同步最新 Step；返回 Goal/活动依赖，旧调用树仍禁用，按新契约生成下一动作。", Type.Object({ planVersion: Type.Integer({ minimum: 1 }) }), args => store.syncStep(run.id, args.planVersion)))
     tools.push(
-      tool('submit_fact', "发布增量确证 Fact（含实测否定，不含模型/API/工具故障）。title 简明，description 写增量结论（含精确范围/条件/排除依据），doc 留命令/输出/约束；evidence.path 须为已有文件（非节点 ID），保留 Artifact/Run/Tool Call 来源。可选传 surfaces 将本 Fact 同事务锚定到对应攻击面节点并更新状态（discovered/in_progress/done/hit）。", Type.Object({ title: Type.String({ minLength: 1 }), description: Type.String(), doc: Type.Optional(Type.String()), evidence: Type.Array(Type.Object({ description: Type.String(), path: Type.Optional(Type.String()), artifactId: Type.Optional(Type.String()), runId: Type.Optional(Type.String()), toolCallId: Type.Optional(Type.String()) }), {minItems:1}), surfaces: Type.Optional(Type.Array(Type.Object({ handle: Type.String({ minLength: 1 }), status: Type.Optional(surfaceStatusSchema) }, { additionalProperties: false }))) }, { additionalProperties: false }), args => {
+      tool('submit_fact', "发布增量确证 Fact（含实测否定，不含模型/API/工具故障）。title 简明且带关键条件（规划者总览只看 title），description 写增量结论（含精确范围/条件/排除依据，未测身份/路径写明），结论不超出实测（写“身份 A 访问 /admin 返回 403”，不写“/admin 不可访问”），doc 留命令/输出/约束；evidence.path 须为已有文件（非节点 ID），保留 Artifact/Run/Tool Call 来源。可选传 surfaces 将本 Fact 同事务锚定到对应攻击面节点并更新状态（discovered/in_progress/done/hit）。", Type.Object({ title: Type.String({ minLength: 1 }), description: Type.String(), doc: Type.Optional(Type.String()), evidence: Type.Array(Type.Object({ description: Type.String(), path: Type.Optional(Type.String()), artifactId: Type.Optional(Type.String()), runId: Type.Optional(Type.String()), toolCallId: Type.Optional(Type.String()) }), {minItems:1}), surfaces: Type.Optional(Type.Array(Type.Object({ handle: Type.String({ minLength: 1 }), status: Type.Optional(surfaceStatusSchema) }, { additionalProperties: false }))) }, { additionalProperties: false }), args => {
         const storage = new ProjectEvidence(store, config.workspaceRoot)
         const evidence = args.evidence.map(source => {
           if (source.artifactId && !(source.path && source.artifactId.startsWith('ev-'))) storage.read(run.projectId, source.artifactId)
@@ -167,7 +167,7 @@ export function graphTools(context: TaskContext, finish: (error?: string) => voi
       tool('ingest_scan', "摄取工作目录内扫描器输出（nmap-xml / bbot-jsonl）：仅解析 typed 字段并按 Project scope 过滤；in-scope 资产与层级边直接写入攻击面结构图（status='discovered'）并在 FGS 写一条汇总 Fact 锚定，out-of-scope 与非资产/banner/PTR 仅作惰性引用情报不进攻击面；拒收 ..、绝对路径及符号/硬链接。", Type.Object({ format: Type.Union([Type.Literal('nmap-xml'), Type.Literal('bbot-jsonl')]), path: Type.String({ minLength: 1 }) }, { additionalProperties: false }), args => {
         const workspaceRoot = run.workspaceRoot ?? path.join(config.workspaceRoot ?? path.join(os.tmpdir(), 'redtrace-workspaces'), run.projectId)
         const originId = run.graphId ? store.projectGraph(run.projectId, run.graphId).originId : 'origin'
-        const scopeText = store.node<Fact>(run.projectId, originId, 'fact').description
+        const scopeText = store.scopeFact(run.projectId).description + '\n' + store.node<Fact>(run.projectId, originId, 'fact').description
         const benchmarkHosts = store.project(run.projectId).benchmarkHosts
         return ingestScanFile(store, run.projectId, { workspaceRoot, format: args.format, filePath: args.path, scopeText, benchmarkHosts, runId: run.id, creator: worker.name })
       }),
@@ -254,10 +254,22 @@ export function livePlan(store: Store, runId: string) {
     goals.push({ id: goal.id, description: goal.description, status: goal.status, version: goal.version ?? 1 })
     goalId = goal.parentId
   }
+  const scoped = store.forGraph(run.projectId, run.graphId!)
+  const parallelSteps = scoped.nodes<Step>(run.projectId, ['step'], { statuses: ['pending', 'running', 'paused'] })
+    .filter(peer => peer.id !== step.id)
+    .sort((a, b) => a.id.localeCompare(b.id))
+    .map(peer => ({ id: peer.id, scope: peer.specialist?.scope ?? peer.description.split('\n')[0] }))
+  const ownFacts = new Set(step.factIds), originId = store.projectGraph(run.projectId, run.graphId!).originId
+  const peerFacts = parallelSteps.length
+    ? scoped.nodes<Fact>(run.projectId, ['fact'], { limit: 12, order: 'newest' })
+        .filter(f => f.id !== originId && !ownFacts.has(f.id) && !f.superseded && f.creator !== INERT_SCAN_CREATOR)
+        .slice(0, 8)
+        .map(f => ({ id: f.id, title: f.title }))
+    : []
   const text = `当前执行契约（以本快照为准）：${JSON.stringify({ id: step.id, description: step.description, executionProfile: step.executionProfile,
     sourceIds: step.sourceIds, goals,
     status: step.status, planVersion: step.planVersion ?? 1, boundStepVersion: run.boundStepVersion ?? 1,
-    parallelSteps: store.forGraph(run.projectId,run.graphId!).nodes<Step>(run.projectId,['step'],{statuses:['pending','running','paused']}).filter(peer=>peer.id!==step.id).sort((a,b)=>a.id.localeCompare(b.id)).map(peer=>({id:peer.id,scope:peer.specialist?.scope??peer.description.split('\n')[0]})) })}`
+    parallelSteps, ...(peerFacts.length ? { peerFacts } : {}) })}`
   cache.set(runId, { revision, bound, text }); if (cache.size > 128) cache.delete(cache.keys().next().value!)
   return text
 }
@@ -271,6 +283,9 @@ export function reportContext(store: Store, run: Run, findingId: string) {
   if (run.graphId) store = store.forGraph(run.projectId, run.graphId)
   return { reportTrigger: { tool: 'submit_finding', finding_id: findingId, finding: store.readNode(run.projectId, findingId) } }
 }
+/** A Benchmark task Graph's origin only names the question; the evaluation and how to reach it come from the Project. */
+const benchmarkContext=(store:Store,projectId:string):{benchmark?:string}=>store.project(projectId).mode==='benchmark'?{benchmark:store.scopeFact(projectId).description}:{}
+
 function executionContext(store:Store,run:Run,maxSteps:number|null) {
   const origin = store.node<Fact>(run.projectId, 'origin', 'fact')
   const step = store.assignment(run)
@@ -285,7 +300,7 @@ function executionContext(store:Store,run:Run,maxSteps:number|null) {
   const staticPlanning = planningCtx ? { coordinator: planningCtx.coordinator, taskPlanner: planningCtx.taskPlanner } : {}
   const volatileTodos = planningCtx?.planningTodos ? { planningTodos: planningCtx.planningTodos } : {}
   // Keep static task identity/scope/dependencies/routing ahead of volatile per-round state for prompt-cache alignment.
-  return { projectId: run.projectId, graphId: run.graphId, scope: { id: origin.id, description: origin.description },
+  return { projectId: run.projectId, graphId: run.graphId, ...benchmarkContext(store,run.projectId), scope: { id: origin.id, description: origin.description },
     ...(step ? { dependencies: step.sourceIds.filter(id=>id!==origin.id).map(id=>store.readNode(run.projectId,id)) } : {}),
     ...staticPlanning,
     ...(run.handoff ? { handoff: { confirmedState: run.handoff, predecessorRunId: run.predecessorRunId } } : {}),
@@ -366,7 +381,7 @@ export function plannerContext(store: Store, run: Run, maxSteps: number | null, 
   }
   // Keep static task identity/scope/goal/routing ahead of volatile per-round state (platformProgress, capacity, todos, plannerRound).
   return { projectId:run.projectId, graphId:graph.id,
-    ...(!incremental ? { scope:{id:graph.originId,description:scoped.node<Fact>(run.projectId,graph.originId,'fact').description}, goal:{id:goal.id,description:goal.description,status:goal.status,version:goal.version} } : {}),
+    ...(!incremental ? { ...benchmarkContext(store,run.projectId), scope:{id:graph.originId,description:scoped.node<Fact>(run.projectId,graph.originId,'fact').description}, goal:{id:goal.id,description:goal.description,status:goal.status,version:goal.version} } : {}),
     step:undefined, dependencies:undefined, hints:undefined, taskPlanner:undefined,
     ...(initialPlanning ? { coordinator: initialPlanning.coordinator, taskPlanner: initialPlanning.taskPlanner } : {}),
     ...(progress ? { platformProgress:`${progress.correct_flag_count??'?'}/${progress.flag_count??'?'} (platform, not local submissions)` } : {}),

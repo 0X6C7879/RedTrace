@@ -147,7 +147,7 @@ test('same native Run pause/resume also excludes the offline interval from sched
  f.store.event(f.p.id,'execute.paused',f.step,{runId:run.id});f.store.db.prepare('UPDATE events SET created_at=? WHERE id=(SELECT MAX(id) FROM events)').run(iso(-185))
  f.store.event(f.p.id,'execute.started',f.step,{runId:run.id});f.store.db.prepare('UPDATE events SET created_at=? WHERE id=(SELECT MAX(id) FROM events)').run(iso(-5))
  const task=new LegionStore(f.store,f.p.id).tactics(f.p.id,at)[0]
- assert.equal(task.elapsedMs,6*minute);assert.equal(task.stalledMinutes,6);assert.equal(task.recommendation,'tactical')
+ assert.equal(task.elapsedMs,6*minute);assert.equal(task.stalledMinutes,6);assert.equal(task.recommendation,'working')
  f.store.audit({id:run.id,project_id:f.p.id,graph_id:f.g.id,task_type:'soldier'},[{kind:'tool.completed',timestamp:iso(-1),content:'last confirmed resumed activity'}])
  f.store.finishRun(run.id,'unknown','Process stopped before run completion')
  assert.equal(new LegionStore(f.store,f.p.id).tactics(f.p.id,at)[0].elapsedMs,5*minute)

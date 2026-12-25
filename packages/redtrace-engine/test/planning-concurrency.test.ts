@@ -135,8 +135,8 @@ test('settings and planner contracts retain one Max Step setting for both modes'
   const standardPlanner = legionMission('planner','standard')
   const benchmark = readFileSync(root + '/packages/redtrace-engine/prompts/benchmark-commander.md', 'utf8')
   assert(standardPlanner.includes('非终身尝试/创建预算/队列目标'))
-  assert(benchmark.includes('先填满 targetTasks 内不同合格任务，再增援'))
-  assert(benchmark.includes('Max Step 是每 Graph 并发执行上限'))
+  assert(benchmark.includes('空槽按序派题、超时升级 General、Park 轮转'))
+  assert(legionMission('general').includes('非终身尝试/创建预算/队列目标'))
 })
 
 test('native planners fill distinct ready slots and read hot-loaded targets in the same Benchmark Session', { timeout: 30000 }, async () => {
@@ -171,7 +171,7 @@ test('native planners fill distinct ready slots and read hot-loaded targets in t
   const engine: any = { store, legion, configuration, commanderSessions: new Map(), sessionRefresh: new Map() }
   let changedDuringStep=false;const nativeToolErrors:any[]=[]
   try {
-    for (const file of ['vendor/deepseek-harness/packages/session/session-projection/lib/index.js','packages/redtrace-dsh/lib/core.js']) { const m = await load(file); await ctx.plugin(m.default ?? m).await() }
+    for (const file of ['vendor/deepseek-harness/packages/session/session-data-persisted/lib/index.js','vendor/deepseek-harness/packages/session/session-projection/lib/index.js','packages/redtrace-dsh/lib/core.js']) { const m = await load(file); await ctx.plugin(m.default ?? m).await() }
     const persistence = await load('vendor/deepseek-harness/packages/session/session-persistence-jsonl/lib/index.js'); await ctx.plugin(persistence, { root: root + '/sessions' }).await()
     const llm = await import(new URL('../compat/llm.mjs', import.meta.url).href)
     await ctx.plugin(llm, { providers: providerProfiles(configuration.resolvedSnapshot().config).providers, credentialSource: { root, filename: configuration.filename, revision: configuration.read().revision } }).await()
@@ -229,7 +229,7 @@ test('runCommander resolves model-level api/base_url override via modelRouteName
   const { Context } = await load('vendor/deepseek-harness/vendor/cordis/lib/index.js'), ctx = new Context()
   const engine: any = { store, legion, configuration, commanderSessions: new Map(), sessionRefresh: new Map() }
   try {
-    for (const file of ['vendor/deepseek-harness/packages/session/session-projection/lib/index.js', 'packages/redtrace-dsh/lib/core.js']) { const m = await load(file); await ctx.plugin(m.default ?? m).await() }
+    for (const file of ['vendor/deepseek-harness/packages/session/session-data-persisted/lib/index.js', 'vendor/deepseek-harness/packages/session/session-projection/lib/index.js', 'packages/redtrace-dsh/lib/core.js']) { const m = await load(file); await ctx.plugin(m.default ?? m).await() }
     const persistence = await load('vendor/deepseek-harness/packages/session/session-persistence-jsonl/lib/index.js'); await ctx.plugin(persistence, { root: root + '/sessions' }).await()
     const llm = await import(new URL('../compat/llm.mjs', import.meta.url).href)
     await ctx.plugin(llm, { providers: providerProfiles(configuration.resolvedSnapshot().config).providers, credentialSource: { root, filename: configuration.filename, revision: configuration.read().revision } }).await()

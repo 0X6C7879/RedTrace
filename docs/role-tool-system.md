@@ -1,6 +1,6 @@
 # 模式角色、工具绑定与调用统计
 
-> 当前契约：Scout 已退出固定角色与工具绑定。Benchmark 缺少已有的证据分类时保持未分配，不自动转给其他角色；Commander 仅管理全局状态/资源、只读平台清单，不启停实例、不提交 flag、不读取原始攻击证据。LeanREA 使用按需 Skill 与原生 Shell（0 新增 Schema）。工具目录每工具一行，保留角色 Schema 变体。集成细节见[部署说明](leanrea-integration.md)。
+> 当前契约：Scout 已退出固定角色与工具绑定。Benchmark 缺少已有的证据分类时保持未分配，不自动转给其他角色；派题与收尾由引擎代码完成；Commander 仅处理开局录题、用户消息和异常通知，不启停实例、不提交 flag、不读取原始攻击证据。LeanREA 使用按需 Skill 与原生 Shell（0 新增 Schema）。工具目录每工具一行，保留角色 Schema 变体。集成细节见[部署说明](leanrea-integration.md)。
 
 
 ## 身份与执行
@@ -14,7 +14,7 @@
 
 角色名以 [MODE_ROLES](../packages/redtrace-dsh/src/roles.ts) 为准。`general` 是 Benchmark 的角色键。`mode` 只接受 `benchmark` / `standard`，`role=general` 表示 Benchmark 角色。独立全局助手不属于任何一个项目。它的[提示词、工具 Schema 与实测结果](global-chat-audit.md)单独记录。
 
-Standard 的 Planner 是唯一规划者，独占主 FGS、Goal 验收、Step 创建和任务级 TodoList。Worker 仅领取执行 Step、调用执行工具并写回 Fact / Finding；没有 TodoList、建 Step、Goal 管理或验收工具。不创建动态 Agent、专业小队或 Sapper 式升级角色。Benchmark 专业 Agent 仍继承 Soldier；原有报告、单题规划、首派、巡检和交接保持。
+Standard 的 Planner 是唯一规划者，独占主 FGS、Goal 验收、Step 创建和任务级 TodoList。Worker 仅领取执行 Step、调用执行工具并写回 Fact / Finding；没有 TodoList、建 Step、Goal 管理或验收工具。不创建动态 Agent、专业小队或 Sapper 式升级角色。Benchmark 专业 Agent 仍继承 Soldier；原有报告、单题规划、首派和交接保持（Benchmark 派题现由引擎执行，Commander 按消息唤醒）。
 
 Benchmark 和 Standard 的新 Finding 均不自动创建报告 Step 或 Agent Session。报告不是固定角色。Standard 的 Planner 用 `legion_plan({action:"report",projectId,findingId})` 按需请求报告：执行中的原 Worker 在当前 Session 保存报告后继续任务；已完成且保留 checkpoint 的原 Worker 复用同一 Run/Session。仅上下文不可用，或 Planner 明确指定 `independent:true` 进行独立整理时，才创建普通 Worker 报告 Step。报告仍保存为 Finding 关联的 Markdown Artifact，保留原始证据和历史报告。
 
@@ -30,6 +30,16 @@ Standard 的图状态变化、Worker 完成/失败和 Finding 写入通过现有
 
 内部 `commander` 收件地址、campaign 字段和 API 路径保持稳定。Standard 的项目协调者为 `main`（Main），用户会话为 `chief`（参谋长）。两者在消息来源和角色标签中分开显示。参谋长会话顶部的 Main 用量取项目协调者累计值，不能解释为该次会话的独立账单。
 
+## Benchmark 平台脚本契约
+
+每个平台是一个脚本，由 `legion_set_platform` 登记（TSecBench 自动适配，无需登记）；路径须在 Project 工作目录或仓库 `skills/` 内，`.py` 用 `python3`，其他须可直接执行。参数经 `execFile` 传递，输出 JSON；失败用非零退出码或 `{ok:false,message}`。
+
+- `list`（必需）→ `{challenges:[{unique_code,title,description,flag_count,correct_flag_count,is_completed,difficulty,total_score,container_status,container_addr}]}`
+- `submit CODE --flag=值`（必需）→ `{correct,correct_flag_count?,total_flag_count?,duplicate?}`
+- `start CODE` / `close CODE`（`instances=true` 时）；`close` 返回 `{closed:true}`
+
+无脚本的题目用 `legion_set_tasks` 录入，清单完整时传 `final=true`。
+
 ## 配置迁移
 
 打开旧库时将项目和工具调用索引中的模式名从 `general` 改为 `standard`。工具索引与 Token 统计对 Standard 的 `general/decide`、`soldier/execute` 分别归入 `main`、`worker`，不凭名字猜测其他阶段。保留原始审计内容、会话 ID 和 Benchmark 身份。见[迁移回归](../packages/redtrace-engine/test/project-mode.test.ts)和[测量口径](prompt-schema-audit.md)。
@@ -42,7 +52,7 @@ Standard 的图状态变化、Worker 完成/失败和 Finding 写入通过现有
 
 - 工具目录按来源与名称分行。`schemas[]` 按名称、说明和参数的序列化内容分版本。规划者与执行者即便参数相同，只要说明不同就分别保留。完全相同的定义共用一份文本，`roles` 列出所有声明角色。每个版本的 `assistants` 单列项目参谋长 `chief` 和全局助手 `global`，二者均不加入任务角色绑定。
 - 目录顶层显示参数文本最长的代表版本。逐角色审计时请查 `schemas[]` 及其来源。目录不记录每个角色使用工具的具体目的，判断语义重复还要核对该角色的职责、可读范围和是否有写入权。示例与计量见[角色与会话审计](prompt-schema-audit.md)。
-- 角色绑定是原有工厂权限的交集，不能授予该角色未注册的能力。Commander 挂载文件和本地检索工具，不挂载模型可调用的 Shell、逆向分析、C2 或 WebShell。Planner 对齐 ARTEX 的基础文件、Bash、Skill、可用 Web 工具；任务派发与验收仍走 Planner 的既有 FGS 工具。
+- 角色绑定是原有工厂权限的交集，不能授予该角色未注册的能力。Commander 仅在题目清单尚未读取/定稿或平台 list 异常时挂载与默认 Worker 相同的 Shell、文件和 Skill 工具，不挂载逆向分析、C2 或 WebShell。Planner 对齐 ARTEX 的基础文件、Bash、Skill、可用 Web 工具；任务派发与验收仍走 Planner 的既有 FGS 工具。
 - RedTrace 和 MCP 的启用/角色条件同时进入 DSH `when` 与原生 dispatch guard，覆盖普通调用和程序子调用；下一模型步骤及新调用生效，不中断已经进行的调用。
 - 外部 MCP 使用原生定义与执行函数，仅在执行 scope 增加同一角色条件，不增加代理或发现路由。LeanREA 仅由执行 Worker 按需读取 Skill，不建立分析服务连接。
 - DSH 原生 Schema、执行函数、原生激活条件和生命周期未改；角色绑定和全局启停现在同样适用于 DSH 工具。RedTrace 在原生 resolve 结果上做单层过滤并保留原始 dispose，调用入口使用同一份最新配置；不代理执行工具。CLI、Skill 文件、历史调用不计入 Schema。原生 `skill` 工具本身仍是 DSH Schema。

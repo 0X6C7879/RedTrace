@@ -12,7 +12,7 @@ import type {EngineConfig, Worker} from '../src/types.ts'
 
 for (const role of ['general','soldier'] as const) test(`${role}: localized Benchmark evidence and recovery contract`, () => {
   const text = legionMission(role, 'benchmark')
-  for (const rule of [/FGS 独占/, /只增不减/, /不删除\/合并 Fact\/Finding/, /旧错不作前提/, /nextOffset=null/, /不重读已知历史/, /80%/, /不手动压缩/, /不重放未知动作/, /不可信/, /Project cwd\/隔离/, /平台\/评分设施/]) assert.match(text, rule)
+  for (const rule of [/FGS 独占/, /只增不减/, /不删除\/合并 Fact\/Finding/, /旧错不作前提/, /nextOffset=null/, /不重读已知历史/, /70%/, /不手动压缩/, /不重放未知动作/, /不可信/, /Project cwd\/隔离/, /平台\/评分设施/]) assert.match(text, rule)
   if (role === 'general') {
     assert.match(text, /平台操作交 Soldier 的既有 Skill/)
     assert.match(text, /Soldier 单项执行/)
@@ -21,7 +21,8 @@ for (const role of ['general','soldier'] as const) test(`${role}: localized Benc
     assert.match(text, /不为同一方向另派新 Step/)
     assert.match(text, /Worker 新 Fact、Finding、外部输入（benchmark 另含停滞）防抖唤醒/)
   } else assert.match(text, /确证即交，不攒着/)
-  for (const rule of [/仅任务 Planner 维护完整持久 TodoList/, /planningTodos/, /每真实阶段一项/, /acceptance\/stepIds\/factIds/, /留存 Fact 实际满足验收/, /并发执行，非终身尝试/, /Running\/预留 Paused\/Unknown/, /完成释槽/, /dependsOn=已有前置 Step ID/, /独立方向并发/]) assert.match(text, rule)
+  for (const rule of [/仅任务 Planner 维护完整持久 TodoList/, /planningTodos/, /每真实阶段一项/, /acceptance\/stepIds\/factIds/, /留存 Fact 实际满足验收/]) assert.match(text, rule)
+  for (const rule of [/并发执行，非终身尝试/, /Running\/预留 Paused\/Unknown/, /完成释槽/, /dependsOn=已有前置 Step ID/, /独立方向并发/]) (role === 'general' ? assert.match : assert.doesNotMatch)(text, rule)
 })
 
 test('Standard-mode planning, pure Executors and report-only delivery stay distinct', () => {
@@ -32,7 +33,7 @@ test('Standard-mode planning, pure Executors and report-only delivery stay disti
   assert.match(standardPlanner, /不重读 `overview`/)
   assert.match(standardPlanner, /Worker 结束、Worker 新 Fact、Finding、外部输入（benchmark 另含停滞）防抖唤醒/)
   assert.doesNotMatch(standardPlanner, /首轮预取|其后每轮预取|已预取 `overview`/)
-  assert.match(standardPlanner, /Step 运行中出现部分结果时.*不为同一方向另派新 Step/)
+  assert.match(standardPlanner, /Step 运行中有新信息或部分结果时.*不为同一方向另派新 Step/)
   assert.match(legionMission(executorRole('standard'),'standard',false), /确证即交，不攒着/)
   const standardMain = legionMission('main','standard')
   assert.match(standardMain, /仅用户\/外部消息唤醒你一轮/)

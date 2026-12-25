@@ -28,6 +28,9 @@
       "path": "../../core/session"
     },
     {
+      "path": "../../core/session-store"
+    },
+    {
       "path": "../../session/session-projection"
     },
     {
@@ -37,7 +40,7 @@
       "path": "../../interaction/commands"
     },
     {
-      "path": "../compaction"
+      "path": "../compaction/tsconfig.host.json"
     },
     {
       "path": "../compaction-tool-result-pruner"

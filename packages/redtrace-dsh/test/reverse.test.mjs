@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { load, repoRoot } from '../lib/loader.js'
 import { mountExecutionTools } from '../lib/execution-tools.js'
 
@@ -15,7 +15,7 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 async function host() {
   const { Context } = await load('vendor/deepseek-harness/vendor/cordis/lib/index.js')
   const ctx = new Context()
-  for (const module of [`${VENDOR}/session/session-projection/lib/index.js`, `${VENDOR}/subprocess/subprocess-local/lib/index.js`, 'packages/redtrace-dsh/lib/core.js']) {
+  for (const module of [`${VENDOR}/session/session-data-persisted/lib/index.js`, `${VENDOR}/session/session-projection/lib/index.js`, `${VENDOR}/subprocess/subprocess-local/lib/index.js`, 'packages/redtrace-dsh/lib/core.js']) {
     const p = await load(module)
     await ctx.plugin(p.default ?? p).await()
   }
@@ -31,7 +31,11 @@ async function session(ctx, available, type = 'soldier') {
   const agent = { options: {} }
   const scope = createScope(carrier.ctx, agent)
   agent.ctx = scope.ctx
-  agent.session = ctx.get('sessions').create(undefined, { meta: { cwd } })
+  const { buildSessionHeader, SessionId } = await load(`${VENDOR}/core/session/lib/index.js`)
+  const data = await ctx.get('sessionData').create(buildSessionHeader(SessionId(randomUUID()), { cwd }))
+  agent.session = ctx.get('sessions').prepare(data, { mode: 'create' })
+  ctx.get('sessions').enter(agent.session)
+  ctx.get('sessions').announce(agent.session)
   let refresh
   const scoped = await mountExecutionTools(scope.ctx, { cwd, sessionRoot: cwd, skillsDir: path.join(cwd, 'skills'),
     task: { type, executionProfile: 'direct' }, available,

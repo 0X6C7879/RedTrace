@@ -306,7 +306,7 @@ test('FGS Todo stays read-only in a compact anchored popover, not a full detail 
   assert.doesNotMatch(popover,/x-model="todo|contenteditable|TodoWrite/);assert.doesNotMatch(layout,/sideTab === 'todos'/);
 })
 
-test('task overview has exactly four statuses; internal achievement alone is unfinished',()=>{
+test('task overview has exactly five statuses; internal achievement alone is unfinished',()=>{
  const steps:{graphId:string;status:string}[]=[],app=page(),p={graphs:[{id:'g',type:'benchmark_task',taskKey:'T',title:'Task',goalId:'goal',status:'completed'}],goals:[{id:'goal',status:'achieved'}],steps,runs:[],platform:{T:{is_completed:false},U:{title:'Untracked',is_completed:false}}}
  assert.equal(app.taskGraphStatus(p,p.graphs[0]),'pending')
  assert.equal(app.taskGraphStatus(p,undefined,'U'),'pending')
@@ -316,7 +316,7 @@ test('task overview has exactly four statuses; internal achievement alone is unf
  p.steps.pop();assert.equal(app.taskGraphStatus(p,p.graphs[0]),'parked')
  p.platform.T.is_completed=true;assert.equal(app.taskGraphStatus(p,p.graphs[0]),'completed')
  const select=html.match(/<select x-model="graphStatusFilter"[^>]*>(.*?)<\/select>/s)![1]
- assert.deepEqual([...select.matchAll(/<option value="[^"]*">(.*?)<\/option>/g)].map(v=>v[1]),['全部状态','已完成','执行中','未完成','已搁置'])
+ assert.deepEqual([...select.matchAll(/<option value="[^"]*">(.*?)<\/option>/g)].map(v=>v[1]),['全部状态','已完成','执行中','未完成','已搁置','已取消'])
  app.graphStatusFilter='pending';assert.deepEqual(Array.from(app.filteredBenchmarkTasks(p),(t:any)=>t.taskKey),['U'])
 })
 

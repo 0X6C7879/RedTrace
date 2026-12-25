@@ -7,7 +7,7 @@ import {Store} from '../src/store.ts'
 import {LegionStore} from '../src/legion-store.ts'
 import {legionTools} from '../src/legion-tools.ts'
 import {graphTools} from '../src/runner.ts'
-import {benchmarkInstance} from '../src/benchmark.ts'
+import {benchmarkInstance,discoverBenchmarkTasks,finishBenchmarkTask} from '../src/benchmark.ts'
 import {domainTools} from '../../redtrace-dsh/src/tool-domains.ts'
 import type {EngineConfig,Step,Goal} from '../src/types.ts'
 const worker={name:'fixture',backend:'mock' as const,provider:'mock',model:'mock',enabled:true,priority:0,maxRunning:10}
@@ -23,44 +23,17 @@ test('completed-task recovery wakes only its existing Planner and never requeues
  }finally{store.close()}
 })
 
-test('General acceptance waits for internal instance cleanup, while Commander cannot redispatch solved work',async()=>{
- const root=mkdtempSync(path.join(os.tmpdir(),'completed-instance-cleanup-')),store=new Store(':memory:')
- try{
-  const dir=path.join(root,'skills/tsecbench-api');mkdirSync(dir+'/scripts',{recursive:true});writeFileSync(dir+'/SKILL.md','fixture');writeFileSync(dir+'/scripts/tsecbench.py',`import json,sys,pathlib
-marker=pathlib.Path(__file__).with_suffix('.closed')
-if sys.argv[1:] == ['list']:
- print(json.dumps({'challenges':[{'unique_code':'T','is_completed':True,'container_status':'stopped' if marker.exists() else 'available','container_addr':[]}]}))
-else:
- assert sys.argv[1:] == ['close','T']
- marker.touch()
- print(json.dumps({'closed':True,'unique_code':'T'}))
-`)
-  const p=store.createProject({mode:'benchmark',title:'cleanup',origin:'TSecBench authorized fixture',goal:'verify'}).project,g=store.createGraph(p.id,{taskKey:'T',title:'T',origin:'local',goal:'verify'}),scoped=store.forGraph(p.id,g.id),l=new LegionStore(store,p.id),config={workspaceRoot:root+'/workspaces',maxSteps:3} as EngineConfig
-  const planner=store.addPlanner(p.id,g.id,{description:'plan',sourceIds:[g.originId]}),prun=scoped.claim(p.id,'plan',worker),proofStep=scoped.addStep(p.id,{description:'proof',role:'soldier',taskKey:'T',sourceIds:[g.originId]}),proofRun=store.claim(p.id,'execute',worker,proofStep.id)
-  store.audit({id:proofRun.id,project_id:p.id,graph_id:g.id},[{kind:'tool.completed',call_id:'proof',content:'local verified proof'}]);const fact=scoped.addFact(p.id,'verified proof',{runId:proofRun.id,evidence:[{description:'tool stdout',runId:proofRun.id,toolCallId:'proof'}]});store.finishRun(proofRun.id,'succeeded')
-  store.db.prepare('INSERT INTO legion_tasks VALUES (?,?,?)').run(p.id,'T',JSON.stringify({platformCompleted:true}));store.setBenchmarkHosts(p.id,'T',['127.0.0.1:9001'])
-  const tools=legionTools(scoped,prun.id,p.id,3,()=>{},config),updateGoal=tools.find(t=>t.name==='legion_update_goal')!
-  await assert.rejects(updateGoal.execute('',{id:g.goalId,status:'achieved',expectedVersion:1,evidenceIds:[fact.id]}),/Confirm managed instance cleanup/)
-  assert.throws(()=>l.spawn(p.id,{role:'soldier',taskKey:'T',description:'redo solved task',sourceIds:[g.originId]}),/platform-completed/)
-  const cleanup=(await tools.find(t=>t.name==='legion_step')!.execute('',{description:'close only this completed instance and retain confirmation',sourceIds:[fact.id]})).details as Step
-  assert.equal(cleanup.plannerId,planner.id)
-  store.completePlanning(prun.id,0,'cleanup delegated');store.finishRun(prun.id,'succeeded')
-  const run=store.claim(p.id,'execute',worker,cleanup.id)
-  assert(!graphTools({store:scoped,run,worker,config,signal:new AbortController().signal},()=>{}).some(tool=>tool.name.startsWith('tsecbench_')))
-  await benchmarkInstance(store,config,p.id,'T','close',undefined,run.id)
-  assert.equal(store.project(p.id).benchmarkHosts?.T,undefined);store.finishRun(run.id,'succeeded')
-  await new Promise(resolve=>setTimeout(resolve,820));scoped.claim(p.id,'plan',worker)
-  await updateGoal.execute('',{id:g.goalId,status:'achieved',expectedVersion:1,evidenceIds:[fact.id]});assert.equal(scoped.node<Goal>(p.id,g.goalId,'goal').status,'achieved')
- }finally{store.close();rmSync(root,{recursive:true,force:true})}
-})
-
 test('Commander dispatches without classification but cannot manipulate task platforms',async()=>{
  const store=new Store(':memory:');try{
  const p=store.createProject({mode:'benchmark',title:'boundary',origin:'local fixture',goal:'verify'}).project,l=new LegionStore(store,p.id),g=store.createGraph(p.id,{taskKey:'T',title:'T',origin:'local',goal:'verify'})
  l.claimCommand();const tools=domainTools(legionTools(store,'commander',p.id,1,()=>{}))
  assert(!tools.some(t=>['legion_instance','legion_evidence_read','tsecbench_task','tsecbench_submit','legion_experience','legion_platform'].includes(t.name)))
- assert(JSON.parse(JSON.stringify(tools.find(t=>t.name==='legion_inspect')!.parameters)).properties.action.enum.includes('platform'))
- assert(!JSON.parse(JSON.stringify(tools.find(t=>t.name==='legion_inspect')!.parameters)).properties.action.enum.includes('run'))
+ const inspectActions=JSON.parse(JSON.stringify(tools.find(t=>t.name==='legion_inspect')!.parameters)).properties.action.enum
+ for(const action of ['platform','run','node'])assert(inspectActions.includes(action),action)
+ // The model only sees the merged text: contracts written on the member tools must survive the merge.
+ const task=tools.find(t=>t.name==='legion_task')!
+ for(const rule of [/换角度增援/,/unique_code/,/submit CODE --flag=/,/start CODE \/ close CODE/,/省略=no_unstarted_tasks/])assert.match(task.description,rule)
+ assert.doesNotMatch(JSON.stringify(task.parameters),/specialist|escalationReason/)
  assert.equal(l.spawn(p.id,{role:'soldier',taskKey:'T',description:'direct dispatch',sourceIds:[g.originId]}).role,'soldier')
  assert.throws(()=>l.spawn(p.id,{role:'scout' as never,taskKey:'T',description:'retired role',sourceIds:[g.originId]}),/Scout is retired/)
  }finally{store.close()}
@@ -84,7 +57,7 @@ test('internal TSecBench cleanup still blocks on unsettled peers', async () => {
  } finally {store.close();rmSync(root,{recursive:true,force:true})}
 })
 
-for(const closed of [true,false])test('CLI-started completed instance is settled before Soldier acceptance; closed='+closed,async t=>{
+for(const closed of [true,false])test('CLI-started completed instance is closed before code accepts the task; closed='+closed,async t=>{
  const root=mkdtempSync(path.join(os.tmpdir(),'cli-instance-accept-')),store=new Store(':memory:'),dir=path.join(root,'skills/tsecbench-api/scripts')
  t.after(()=>{store.close();rmSync(root,{recursive:true,force:true})});mkdirSync(dir,{recursive:true})
  writeFileSync(dir+'/tsecbench.py',`import json,sys,pathlib
@@ -98,14 +71,18 @@ else:
 `)
  const p=store.createProject({mode:'benchmark',title:'CLI lifecycle',origin:'TSecBench fixture',goal:'verify'}).project,g=store.createGraph(p.id,{taskKey:'T',title:'T',origin:'local',goal:'verify'}),scoped=store.forGraph(p.id,g.id)
  new LegionStore(store);const step=scoped.addStep(p.id,{role:'soldier',taskKey:'T',description:'own task',sourceIds:[g.originId]}),run=scoped.claim(p.id,'execute',worker,step.id)
- store.audit({id:run.id,project_id:p.id,graph_id:g.id},[{kind:'tool.completed',call_id:'proof',content:'platform submission accepted'}])
- const fact=scoped.addFact(p.id,'confirmed proof',{runId:run.id,evidence:[{description:'retained result',runId:run.id,toolCallId:'proof'}]})
  assert.equal(store.project(p.id).benchmarkHosts,undefined,'CLI start is not tracked by legacy managed hosts')
- let finished=false;const updateGoal=legionTools(scoped,run.id,p.id,null,()=>{finished=true},{workspaceRoot:root+'/workspaces'} as EngineConfig).find(t=>t.name==='legion_update_goal')!
- const action=()=>updateGoal.execute('accept',{id:g.goalId,status:'achieved',expectedVersion:1,evidenceIds:[fact.id]})
- if(closed)await action();else await assert.rejects(action(),/close is unconfirmed/)
- assert.equal(finished,closed);assert.equal(scoped.node<Goal>(p.id,g.goalId,'goal').status,closed?'achieved':'open')
- const observed=JSON.parse(String(store.db.prepare('SELECT data FROM legion_tasks WHERE project_id=? AND task_key=?').get(p.id,'T')!.data)).platformInstance
- assert.equal(observed.status,closed?'stopped':'available','confirmed close must update Board immediately, not wait for Commander polling')
- assert.equal(readFileSync(dir+'/tsecbench.calls','utf8'),'list\nclose T\n')
+ const config={workspaceRoot:root+'/workspaces'} as EngineConfig,record=()=>JSON.parse(String(store.db.prepare('SELECT data FROM legion_tasks WHERE project_id=? AND task_key=?').get(p.id,'T')!.data)),legion=new LegionStore(store,p.id)
+ await discoverBenchmarkTasks(store,config,p.id);store.finishRun(run.id,'succeeded')
+ if(closed)await finishBenchmarkTask(store,config,p.id,'T')
+ else{
+  await assert.rejects(finishBenchmarkTask(store,config,p.id,'T'),/close is unconfirmed/)
+  await finishBenchmarkTask(store,config,p.id,'T')
+  assert.equal(record().closeFailures,1,'only the watchdog retries a failed close')
+  for(let i=0;i<3;i++)await assert.rejects(finishBenchmarkTask(store,config,p.id,'T',{retry:true}),/close is unconfirmed/)
+  assert.equal(legion.messages(p.id,'commander').length,1,'reported once');assert.match(legion.boardSummary().lines.join('\n'),/close-failed/)
+ }
+ assert.equal(scoped.node<Goal>(p.id,g.goalId,'goal').status,closed?'achieved':'open')
+ assert.equal(record().platformInstance.status,closed?'stopped':'available','confirmed close must update Board immediately')
+ assert.equal(readFileSync(dir+'/tsecbench.calls','utf8'),'list\n'+'list\nclose T\n'.repeat(closed?1:4))
 })

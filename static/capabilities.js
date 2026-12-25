@@ -119,6 +119,11 @@ window.skillsPage = function skillsPage() {
           return;
         }
         const name = item.parent || item.name;
+        if (item.readonly) {
+          this.draft = await capabilityRequest('GET', `/capabilities/skills/${encodeURIComponent(name)}`);
+          this.versions = [];
+          return;
+        }
         const [draft, versions] = await Promise.all([
           capabilityRequest('GET', `/capabilities/skills/${encodeURIComponent(name)}`),
           capabilityRequest('GET', `/capabilities/skills/${encodeURIComponent(name)}/versions`),
@@ -147,7 +152,7 @@ window.skillsPage = function skillsPage() {
     },
 
     async save() {
-      if (!this.draft || this.draft.nested || this.saving) return;
+      if (!this.draft || this.draft.nested || this.draft.readonly || this.saving) return;
       this.saving = true;
       this.setMessage('');
       try {
@@ -207,7 +212,7 @@ window.skillsPage = function skillsPage() {
     },
 
     async remove() {
-      if (!this.draft || this.draft.nested || this.isNew) return;
+      if (!this.draft || this.draft.nested || this.draft.readonly || this.isNew) return;
       const name = this.draft.name;
       try {
         await capabilityRequest('DELETE', `/capabilities/skills/${encodeURIComponent(name)}`);

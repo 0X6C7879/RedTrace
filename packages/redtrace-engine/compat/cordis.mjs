@@ -1,6 +1,6 @@
 import { domainTools, originalTool, rewriteToolNames } from '../../redtrace-dsh/lib/tool-domains.js'
 import { toolAllowed } from '../src/console-api.ts'
-import { executionRole, coordinatorRole, isReportStep } from '../../redtrace-dsh/lib/roles.js'
+import { executorRole, executionRole, coordinatorRole, isReportStep } from '../../redtrace-dsh/lib/roles.js'
 import { runtimeCatalog, mountToolSettings, mountMcpRoleTools, platformToolEnabled, mountSystemLogs } from './console.mjs'
 import { inspectToolCatalog } from './tool-catalog.mjs'
 import { mountLegionContext } from './legion-context.mjs'
@@ -25,17 +25,19 @@ import { state } from '../../redtrace-dsh/lib/state.js'
 import { apply as applyDomain, applyCommonEnv, mcpSignature } from '../../redtrace-dsh/lib/domain.js'
 import { recordRunEvent } from './run-audit.mjs'
 import { providerProfiles, modelRouteName } from '../src/models.ts'
+import { normalizeFailureCode } from '../src/model-recovery.ts'
 import { probeModel, discoverModels, admitToolImages } from './llm.mjs'
 
 export const name = 'redtrace-node'
 export const inject = ['webServer']
 
-export function executionEvidenceReadGuard(directory, cwd) {
+export function executionEvidenceReadGuard(directory, cwd, ...extraRoots) {
   return exec => {
     if (exec.name !== 'read') return undefined
     try {
       const file = realpathSync(path.resolve(cwd, exec.arguments.file_path))
-      for (const candidate of [directory, cwd]) {
+      for (const candidate of [directory, cwd, ...extraRoots]) {
+        if (!candidate) continue
         let root
         try { root = realpathSync(candidate) } catch { continue }
         const relative = path.relative(root, file)
@@ -167,7 +169,7 @@ export async function apply(ctx, options) {
     const { providers } = providerProfiles(config)
     // File-watch delivery can lag; the model snapshot and scheduler must use the same revision.
     engine.scheduler.update(config)
-    commanderController?.rescheduleInspections()
+    commanderController?.reconfigure()
     applyCommonEnv(config.commonEnv)
     const adapter = [...ctx.get('loader').entries()].find(entry => entry.options.id === 'llm-pi-ai')
     if (!adapter) throw new Error('DSH llm-pi-ai profile entry is missing')
@@ -200,6 +202,8 @@ export async function apply(ctx, options) {
     await mountSystemLogs(ctx, engine)
     await mountToolSettings(ctx, engine)
     closeGlobalChat = mountGlobalChat(ctx,engine,refresh)
+    // The Commander reads task files with the same execution toolchain and boundaries a default Soldier has.
+    engine.mountCommanderShell = (scoped, cwd) => mountExecutionTools(scoped, { task: { type: executorRole('benchmark'), executionProfile: 'direct' }, cwd, sessionRoot: runtime.sessionRoot, skillsDir: runtime.skillsDir, toolsDir: path.join(repoRoot, 'tools') })
     commanderController = createCommanderController(ctx, engine,mode=>!!state()?.presets.has(coordinatorRole(mode??'benchmark')))
     engine.commanderController=commanderController
     engine.deletion.stopRuntime=async id=>{await engine.chats.stopProject?.(id);await commanderController.stop(id);await engine.scheduler.stopProject(id)}
@@ -262,8 +266,15 @@ export async function apply(ctx, options) {
     const checkpoint = store.run(run.id).checkpoint, resume = !!checkpoint?.sessionId
     if (resume && !await ctx.get('sessionPersistence').stat(SessionId(run.id))) throw new Error('Execute checkpoint session is missing; refusing a new session')
     const { sessionDir } = await load('vendor/deepseek-harness/packages/spill/spill-local/lib/index.js')
-    const ownSpillRead = executionEvidenceReadGuard(sessionDir(path.join(runtime.sessionRoot, 'spill'), run.id), cwd)
-    const setup = async scoped => {
+    const spillDirectory = sessionDir(path.join(runtime.sessionRoot, 'spill'), run.id)
+    const ownSpillRead = executionEvidenceReadGuard(spillDirectory, cwd)
+    const agentsBase = path.resolve(config.workspaceRoot, run.projectId, 'agents')
+    const taskAgentsDir = planning && run.workspaceRoot && path.dirname(path.dirname(path.resolve(cwd))) === agentsBase ? path.dirname(path.resolve(cwd)) : undefined
+    const planningRead = taskAgentsDir ? executionEvidenceReadGuard(spillDirectory, cwd, taskAgentsDir) : ownSpillRead
+    const setup = async (scoped, agent) => {
+      if (resume && agent?.model && (agent.model.current()?.provider !== route || agent.model.current()?.model !== worker.model)) {
+        agent.model.select({ provider: route, model: worker.model, ...(effort ? { reasoningEffort: effort } : {}) })
+      }
       let refreshMcp=()=>{}, refreshExecutionTools=async()=>{}
       const c2ListenerReady = () => projectRemotePrerequisites(verbRuntime, run.projectId).hasC2Listener
       let lastHasC2Listener = !reporting && !planning ? c2ListenerReady() : false
@@ -276,10 +287,10 @@ export async function apply(ctx, options) {
       }
       if (!reporting && !planning) refreshMcp=mountMcpRoleTools(scoped,ctx)
       if (reporting || planning) scoped.tools.restrict({ allow: planning ? ['read'] : [] })
-      if (planning) scoped.tools.guard(ownSpillRead)
+      if (planning) scoped.tools.guard(planningRead)
       if (!reporting) {
         mountLegionContext(scoped,ctx,{store,legion:engine.legion,run,message})
-        scoped.on('agent/error',({error})=>{task.failure=error;store.transaction(()=>{const current=store.run(run.id);current.failureCode=error?.code??'PROCESS_EXIT';store.saveRun(current)})})
+        scoped.on('agent/error',({error})=>{task.failure=error;store.transaction(()=>{const current=store.run(run.id);current.failureCode=normalizeFailureCode(error);store.saveRun(current)})})
       }
       mountActivityPrompt(scoped, store, run, step)
       const planGuard = run.activity === 'execute' ? createPlanGuard(store, run.id) : undefined
@@ -425,7 +436,9 @@ export async function apply(ctx, options) {
         const concludeLead = timedOut ? '已进入超时收尾' : '尚未调用收尾工具结束本轮'
         prompt(rewriteToolNames(planning ? '结束本轮规划：检查新 Fact、Worker Trace 和 Output，保持未获证据的 Todo 未完成，保存 STATE 并调用 legion_plan_done；不要等待 Worker，不要伪造 Fact。' : reporting ? `${concludeLead}。只根据已读取的真实证据完成本漏洞报告，缺失内容明确标注未提供或未验证，调用 update_finding_report 保存；不得重新探测或伪造证据。` : run.activity === 'execute'
           ? taskTodoOwner(step,store)
-            ? `${concludeLead}：保存已有确证和 STATE；任务根 Goal 已获证明时调用 legion_update_goal({id,status:"achieved",expectedVersion,evidenceIds})，否则用 legion_task_stop 如实记录未完成原因。题目未解决时保留容器，不伪造 Fact 或宣称成功。`
+            ? store.forGraph(run.projectId,run.graphId).nodes(run.projectId,['step'],{statuses:['pending','running','paused']}).some(s=>s.id!==step.id&&!s.deleted)
+              ? `${concludeLead}：仍有同伴 Soldier 在推进本题，不要取消整题 Goal；保存已有确证与完整 STATE，必要时调用 legion_handoff 交接当前进展，不伪造 Fact。题目未解决时保留容器。`
+              : `${concludeLead}：保存已有确证和 STATE；无提交接口且根 Goal 已获证明时调用 legion_update_goal({id,status:"achieved",expectedVersion,evidenceIds})，Flag 题用 submit_flag，否则用 legion_task_stop 如实记录未完成原因。题目未解决时保留容器，不伪造 Fact 或宣称成功。`
             : `${concludeLead}：成功完成 Step 时提交已有真实证据支持的 Fact，再调用 finish_step；API、工具或执行故障且没有目标证据时，用 finish_step({status:"failed",summary:真实故障原因}) 结束，不伪造 Fact。题目未解决时保留容器。`
           : '仅处理已交付证据、保存 STATE 并结束本轮，不再执行外部操作。'))
         await wait(limits.concludeTimeout)

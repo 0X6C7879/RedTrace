@@ -6,35 +6,41 @@
  * @module
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { isDeepStrictEqual } from 'node:util'
 import type { PtcDispatchLog } from './runtime-types.ts'
 import { symbols, type Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { extractTextContent } from '@deepseek-ai/dsh-llm/message'
 import { createUserMessage, HarnessError, resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm'
+import { errorMessage } from '@deepseek-ai/dsh-error'
 
-import type { ContentBlock, ToolCallId, ToolSchema } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock, MessageId, ToolCallId, ToolSchema } from '@deepseek-ai/dsh-llm'
 import { PtcImage, PtcInspectableValue } from '@deepseek-ai/dsh-ptc-runtime'
 import type { PtcJsonValue, PtcOutput } from '@deepseek-ai/dsh-ptc-runtime'
 import type { PtcBindingFunction, PtcRunResult, PtcRunSandbox, PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime'
-import { approveEscalation, ESCALATION_TARGETS, validateEscalationArgs } from '@deepseek-ai/dsh-sandbox'
-import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
+import type {} from '@deepseek-ai/dsh-exec-host'
+import { approveEscalation, ESCALATION_SCHEMA_FIELDS, validateEscalationArgs, WIDER_MODES } from '@deepseek-ai/dsh-sandbox'
+import type { EscalationHost, EscalationRequest, SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
 import type {} from '@deepseek-ai/dsh-user-approval'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { deepFreeze, snapshotJsonValue, type JsonValue } from '@deepseek-ai/dsh-util-values'
 import {
-  defineTool, parameterSchemaSpecToJsonSchema, projectToolSchema, RUN_CODE_NAME, TOOL_ABORTED, ToolArgsError,
-  ToolContextUnavailableError,
+  defineTool, HostUnavailableError, parameterSchemaSpecToJsonSchema, RUN_CODE_NAME,
+  TOOL_ABORTED, ToolArgsError, ToolContextUnavailableError, type ToolExecutionToken, type ToolHostTarget,
 } from '@deepseek-ai/dsh-tools'
 import type { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
-import { toolErrorMessage } from '@deepseek-ai/dsh-tools/pipeline'
 import { scopeTarget } from '@deepseek-ai/dsh-scope'
-import type { PtcCalls } from './ptc-calls.ts'
+import { WorkspaceRootChanged, type PtcCalls } from './ptc-calls.ts'
 import { CodeRunFailedError, ToolCallLimitExceededError } from './errors.ts'
 import { substituteProgramImages } from './program-images.ts'
 import type { Config } from './config.ts'
-import type { ToolDefinition, ToolExecution, ToolExecutionFailure, ToolExecutionResult, ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { projectBindingSchema } from './ts-types.ts'
+import type {
+  ToolDefinition, ToolHostMode, ToolExecution, ToolExecutionFailure, ToolExecutionResult, ToolRunContext,
+} from '@deepseek-ai/dsh-tools'
 import type {} from './types.ts'
 
 /** The model-facing name of the PTC mode tool. */
@@ -72,11 +78,12 @@ const TYPESCRIPT_FUNCTION_FLAVOR = runCodeFlavor('TypeScript', TYPESCRIPT_OUTPUT
  * Read the active runtime, rejecting missing providers and unsupported languages.
  * @param ctx - registry context containing the runtime provider.
  * @returns the mounted TypeScript provider.
+ * @throws ToolContextUnavailableError if the provider is missing or uses another language.
  */
 export function requirePtcRuntime(ctx: Context): PtcRuntime {
   const runtime = ctx.get('ptcRuntime')
   if (runtime === undefined) {
-    throw new ToolContextUnavailableError('dsh-tools: mode "ptc" requires a PTC runtime — load a ctx.ptcRuntime implementation (e.g. @deepseek-ai/dsh-ptc-runtime-node) or load @deepseek-ai/dsh-tool-registry-native')
+    throw new ToolContextUnavailableError('This program requires a PTC runtime. Mount a TypeScript provider for ctx.ptcRuntime on the host.')
   }
   return requireRuntimeLanguage(runtime)
 }
@@ -103,8 +110,7 @@ const RUN_CODE_DESCRIPTION_PARAM_DESCRIPTION
 
 const RUN_CODE_CONTROLS = {
   timeoutMs: { type: 'number', description: 'Positive elapsed-time budget in milliseconds, capped by the deployment maximum.' },
-  sandbox_permissions: { type: 'string', enum: [...ESCALATION_TARGETS], description: 'Wider sandbox mode for this complete program execution; requires justification and approval.' },
-  justification: { type: 'string', description: 'Reason this complete program needs wider access, shown to the user for approval. Use the language of the user’s current request.' },
+  ...ESCALATION_SCHEMA_FIELDS.program,
 } as const
 
 function controlParameters(runtime: PtcRuntime) {
@@ -122,7 +128,16 @@ function controlParameters(runtime: PtcRuntime) {
 
 function escalationGuidance(mode: PtcRuntime['sandboxMode']): string {
   return mode === undefined ? ''
-    : ' A sandbox escalation approves this complete program for one execution only. Nested tools retain their own policies and approvals. Request wider access only after evidence of a denial. Earlier effects may already have completed: inspect them before explicitly retrying. Programs are never replayed automatically.'
+    : ' A sandbox escalation approves this complete program and its nested tool calls for one execution only. Request wider access only after evidence of a denial. Earlier effects may already have completed: inspect them before explicitly retrying. Programs are never replayed automatically.'
+}
+
+function remoteDenialGuidance(): string {
+  return ' Remote-host escalation approves only bound tools on that host; this program stays in its local standing sandbox mode, so re-escalating run_code will not widen local access. Use bound remote tools or ask the user to switch the session permission mode instead. Earlier effects may already have completed: inspect them before explicitly retrying. Programs are never replayed automatically.'
+}
+
+function denialGuidanceFor(host: ToolHostTarget | undefined, mode: PtcRuntime['sandboxMode']): string {
+  if (host === undefined) return escalationGuidance(mode)
+  return remoteDenialGuidance()
 }
 
 /** Match schema text to the runtime program syntax. */
@@ -162,12 +177,19 @@ function isCancellation(error: unknown, signal: AbortSignal): boolean {
 /** Canonical value returned by the outer PTC mode transport. */
 type RunCodeOutput = { logs: string[]; outputTruncated?: boolean; sandbox?: PtcRunSandbox }
 
+function isRunCodeOutput(value: unknown): value is RunCodeOutput {
+  /* v8 ignore next -- ToolExecutionPipeline validates result.value against output.schema before projectContent runs. */
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  return Array.isArray((value as { logs?: unknown }).logs)
+}
+
 /** Render captured text, selected images, and the applied file policy in emission order. */
 function renderRunOutput(
   value: RunCodeOutput,
   guidance: string,
   output: PtcOutput[] = value.logs.map(text => ({ type: 'text', text })),
   toolName: string,
+  ephemeralNotice?: string,
 ): ContentBlock[] {
   const content: ContentBlock[] = []
   const appendText = (text: string): void => { if (text.length > 0) content.push({ type: 'text', text }) }
@@ -182,6 +204,7 @@ function renderRunOutput(
   }
   appendText(remaining.join(''))
   const details: string[] = []
+  if (ephemeralNotice !== undefined) details.push(ephemeralNotice)
   if (value.outputTruncated) details.push('Program completed. Output was truncated; read current state for missing information without repeating completed actions.')
   if (value.sandbox?.enforcement === 'partial') details.push('File sandbox enforcement is partial on this host.')
   if (value.sandbox?.denied) details.push(`The ${value.sandbox.mode} file sandbox denied an operation.${guidance}`)
@@ -197,25 +220,90 @@ async function resolveWorkingDirectory(ctx: Context, exec: ToolRunContext): Prom
   return directories.ensure(exec.agent, exec.signal)
 }
 
+interface RetainedProgram {
+  readonly runtimes: WeakSet<PtcRuntime>
+  pending: boolean
+  proposed?: MessageId
+  releasing?: Promise<void>
+}
+
+// A program can be unregistered and replaced while its Agent is still alive.
+const retainedPrograms = Symbol('PTC retained programs')
+const activePtcRuntimes = Symbol('PTC active retained runtimes')
+type ProgramOwner = Agent & {
+  [retainedPrograms]?: Map<string, RetainedProgram>
+  [activePtcRuntimes]?: Map<PtcRuntime, Set<ToolExecutionToken>>
+}
+
+function retainedProgram(agent: ProgramOwner, name: string, initiallyPending: boolean): RetainedProgram {
+  let programs = agent[retainedPrograms]
+  if (programs === undefined) {
+    programs = new Map()
+    agent[retainedPrograms] = programs
+  }
+  const existing = programs.get(name)
+  if (existing !== undefined) return existing
+  const state: RetainedProgram = { runtimes: new WeakSet(), pending: initiallyPending }
+  programs.set(name, state)
+  agent.ctx.on('ptc-runtime/state-lost', ({ runtime, owner }) => {
+    if (owner === agent && state.runtimes.has(runtime)) state.pending = true
+  })
+  agent.ctx.on('session/event', (session, event) => {
+    if (session !== agent.session || event.type !== 'user/message' || event.data.id !== state.proposed) return
+    state.pending = false
+    delete state.proposed
+  })
+  return state
+}
+
+/**
+ * Recovery instructions shared by startup, host reset, and runtime invalidation.
+ * @param agent - Agent whose environment is empty.
+ * @param name - Model-facing program entry.
+ * @returns A model-visible message for the owning Agent.
+ */
+function stateResetMessage(agent: Agent, name: string): ReturnType<typeof createUserMessage> {
+  const text = `This session has a fresh persistent PTC environment for \`${name}\`. Recreate variables and object handles before using them. Check files and completed external actions before repeating work.`
+    + (agent.session.header.isSeeded ? ' The parent session has its own environment.' : '')
+  return createUserMessage({
+    content: [{ type: 'text', text: `<system-reminder>\n${text}\n</system-reminder>` }],
+    source: { kind: 'ptc-mode' },
+  })
+}
+
 /** The program entry a PTC registry exposes and the bindings its programs call. */
 export interface ProgramEntrySpec {
   /** Model-facing entry name. */
   readonly name: string
   /** Capability instructions replacing the runtime's default entry description. */
   readonly description?: string
+  /** The entry's `host`; omitted declares none. */
+  readonly host?: ToolHostMode
   /** Runtime for the next program; throws when no supported runtime is available. */
   readonly runtime: () => PtcRuntime
   /** Sandbox mode of the current runtime for model-facing guidance, without failing when none is loaded. */
   readonly sandboxMode: () => PtcRuntime['sandboxMode']
+  /** Whether the Agent can currently call this program directly or through an SDK binding. */
+  readonly visible: (agent: Agent) => boolean
   /** Bindings one program call receives, pinned to the call's model step when it has one. */
   readonly bindings: (exec: ToolRunContext) => readonly ToolDefinition[]
 }
 
-/** Resolve standing authority for a runtime that enforces file policy. */
-function resolveSandboxPolicy(ctx: Context, exec: ToolRunContext): SandboxExecutionPolicy {
+/**
+ * Resolve the sandbox policy for a runtime or nested-call token check.
+ * @param ctx - registry context supplying `sandboxPolicy`.
+ * @param exec - current tool execution context.
+ * @param includeParent - when `true`, forwards `exec.parent.token` so nested entries inherit enclosing escalations;
+ * when `false`, resolves the Session's standing policy.
+ * @returns resolved sandbox execution policy.
+ */
+function resolveSandboxPolicy(ctx: Context, exec: ToolRunContext, includeParent: boolean): SandboxExecutionPolicy {
   const policy = ctx.get('sandboxPolicy')
   if (policy === undefined) throw new ToolContextUnavailableError('dsh-tools: confined PTC runtime requires sandboxPolicy')
-  return policy.resolve(exec.agent === undefined ? {} : { session: exec.agent.session })
+  const request: { session?: Agent['session']; parent?: ToolExecutionToken } = {}
+  if (exec.agent !== undefined) request.session = exec.agent.session
+  if (includeParent && exec.parent !== undefined) request.parent = exec.parent.token
+  return policy.resolve(request)
 }
 
 /**
@@ -240,6 +328,7 @@ export function createRunCodeTransport(
   // Retain services for log settlement after the registry context becomes inactive.
   const tools = ctx.tools
   const logger = ctx.logger
+  const dispatchScope = new AsyncLocalStorage<AbortController>()
 
   /** A failed log-content listener preserves the settled content and cannot fail the dispatch. */
   async function shapeDispatchLog(dispatch: PtcDispatchLog): Promise<ContentBlock[]> {
@@ -249,7 +338,7 @@ export function createRunCodeTransport(
         () => Promise.resolve(dispatch.content),
       )
     } catch (error: unknown) {
-      logger.warn(`tools: ptc-dispatch-log listener failed for ${dispatch.name}: ${toolErrorMessage(error)}; logging the original settled content`)
+      logger.warn(`tools: ptc-dispatch-log listener failed for ${dispatch.name}: ${errorMessage(error)}; logging the original settled content`)
       return dispatch.content
     }
   }
@@ -259,6 +348,7 @@ export function createRunCodeTransport(
     value?: RunCodeOutput
     failure?: Pick<ToolExecutionFailure, 'error' | 'content'>
     output: PtcOutput[]
+    ephemeralNotice?: string
   }>()
   const readableImage = (ref: ImageRef): PtcImage | undefined => {
     const attachments = ctx.get('attachments')
@@ -272,9 +362,20 @@ export function createRunCodeTransport(
     if (image === undefined) throw new Error('Image storage must expose a readable path in the program filesystem')
     return image
   }
-  const stateOwners = new WeakMap<object, WeakSet<PtcRuntime>>()
+  ctx.on('agent/pre-step', async ({ agent }, next) => {
+    const decision = await next()
+    if (decision.kind !== 'enter') return decision
+    const state = (agent as ProgramOwner)[retainedPrograms]?.get(toolName)
+    await state?.releasing
+    const pending = state?.pending ?? agent.session.firstLiveSeq > 0
+    if (!pending || !entry.visible(agent) || !getRuntime().retainsState) return decision
+    const message = stateResetMessage(agent, toolName)
+    retainedProgram(agent, toolName, true).proposed = message.id
+    return { ...decision, messages: [...decision.messages, message] }
+  })
   const definition = defineTool({
     name: toolName,
+    ...entry.host === undefined ? {} : { host: entry.host },
     // Getters below project the current program format; argument validation uses this static spec.
     description: TYPESCRIPT_FLAVOR.description,
     parameters: {
@@ -304,15 +405,16 @@ export function createRunCodeTransport(
           },
         },
       },
-      render: (_args, value) => renderRunOutput(value,
-        escalationGuidance(entry.sandboxMode()), undefined, toolName),
+      render: (_args, value) => renderRunOutput(value, '', undefined, toolName),
     },
     async execute(args, exec): Promise<RunCodeOutput> {
       if (args.description.trim().length === 0) {
         throw new ToolArgsError(['invalid description: expected a non-empty string'])
       }
       const runtime = getRuntime()
-      const run = async (callSignal: AbortSignal): Promise<RunCodeOutput> => {
+      const run = async (
+        callSignal: AbortSignal, standingPolicy: SandboxExecutionPolicy | undefined, toolSignal: AbortSignal,
+      ): Promise<RunCodeOutput> => {
         // The schema omits both fields without runtime confinement; reject them before pairing checks.
         if (runtime.sandboxMode === undefined && (args.sandbox_permissions !== undefined || args.justification !== undefined)) {
           throw new ToolArgsError(['sandbox_permissions and justification are not available for this PTC runtime'])
@@ -324,49 +426,45 @@ export function createRunCodeTransport(
         if (args.timeoutMs !== undefined && (!Number.isFinite(args.timeoutMs) || args.timeoutMs <= 0)) {
           throw new ToolArgsError(['invalid timeoutMs: expected a positive finite number'])
         }
-        const standingPolicy = runtime.sandboxMode === undefined ? undefined : resolveSandboxPolicy(ctx, exec)
-        let policy = standingPolicy
+        // Resolve the effective policy (including parent escalation) separately from `standingPolicy`
+        // so PtcCalls cancellation checks compare against Session mode changes rather than inherited grants.
+        let callPolicy = standingPolicy === undefined ? undefined : resolveSandboxPolicy(ctx, exec, true)
         if (args.sandbox_permissions !== undefined && args.justification !== undefined) {
-          const confined = standingPolicy as SandboxExecutionPolicy
-          const approvedMode = await approveEscalation({
+          const confined = callPolicy as SandboxExecutionPolicy
+          const request: EscalationRequest = {
             requestedMode: args.sandbox_permissions,
             justification: args.justification,
             effectiveMode: confined.mode,
             subject: 'program',
-          }, {
+          }
+          const needsApproval = WIDER_MODES[confined.mode]?.includes(args.sandbox_permissions) === true
+          const canRequestApproval = ctx.get('approval') !== undefined && exec.agent !== undefined
+          if (exec.host !== undefined && needsApproval && canRequestApproval) {
+            request.host = await resolveEscalationHost(ctx, exec.host, callSignal)
+          }
+          const approvedMode = await approveEscalation(request, {
             approver: ctx.get('approval'), agent: exec.agent, callId: exec.callId,
             toolName, signal: callSignal,
           })
-          policy = { ...confined, mode: approvedMode }
+          callPolicy = { ...confined, mode: approvedMode }
         }
         const cwd = await resolveWorkingDirectory(ctx, { ...exec, signal: callSignal })
         callSignal.throwIfAborted()
 
-        // The run-scoped abort: follows the outer signal in, and fires when the
-        // run settles for ANY reason, so an in-flight sub-dispatch is aborted
-        // (its executor kills on this signal) instead of orphaned, and
-        // queued-unstarted dispatches are abandoned.
         const runController = new AbortController()
-        const onOuterAbort = (): void => { runController.abort(callSignal.reason) }
+        let workspaceSwitch: AbortController | undefined
+        const onOuterAbort = (): void => {
+          // session/event is published synchronously inside the dispatch body, so this store holds the tool that committed the switch.
+          if (callSignal.reason instanceof WorkspaceRootChanged) workspaceSwitch = dispatchScope.getStore()
+          runController.abort(callSignal.reason)
+        }
         callSignal.addEventListener('abort', onOuterAbort, { once: true })
 
         let toolCallAttempts = 0
         let maxSubCalls: number
-        // The per-run scheduler uses the registry's staged interface and follows
-        // the same concurrency rules as the native loop. It also follows the
-        // native loop's SEQUENCING: every ordered stage (the dispatch-start
-        // append, prepare = pre-execute/guards, complete = post-execute,
-        // context deferral, the settle append) runs inside ONE driver lane, so
-        // ordered policy stages never overlap each other and only the
-        // around-dispatch/body stage runs concurrently. Starts are strictly
-        // submission-ordered; results commit in submission order through the
-        // head-of-line cursor. Consecutive parallel-classified calls overlap up
-        // to maxParallel; an exclusive call waits for the pool to drain, runs
-        // alone, and holds its barrier until its COMMIT (post-execute included)
-        // completes, exactly like a native exclusive group. Classification is
-        // re-read via executionMode() immediately before each start (a registry
-        // mutation while queued can flip a call exclusive), matching the native
-        // scheduler's lazy reclassification.
+        // Serialize preparation and commit in submission order. Only dispatch may overlap. Recheck
+        // executionMode before starting a queued call. An exclusive call waits for the pool to drain
+        // and blocks subsequent starts through post-execution commit.
         interface PendingDispatch {
           /** Ordered stage: append the start event, await prepare (pre-execute/guards), launch the body into `flight`. */
           start(): Promise<void>
@@ -473,7 +571,7 @@ export function createRunCodeTransport(
         // would be narrowed away by control flow analysis.
         const runOver = (): boolean => runController.signal.aborted
 
-        const binding = (schema: ToolSchema): PtcBindingFunction => async (rawArgs: unknown): Promise<PtcJsonValue> => {
+        const runBinding = (schema: ToolSchema) => async (rawArgs: unknown): Promise<PtcJsonValue> => {
           const { name } = schema
           // FIXME: Let image-producing tools declare their program result adaptation.
           const usesProgramImage = name === 'read_image' || name === 'cua'
@@ -489,6 +587,13 @@ export function createRunCodeTransport(
           }
           const normalized = jsonNormalizeArgs(rawArgs)
           const subCallId = brandString<ToolCallId>(`${String(exec.callId)}:ptc:${n}`)
+          // The host tool that committed a workspace switch can still report its result.
+          // Caller cancellation, a mode change, reset, or registry disposal can still stop it.
+          const controller = new AbortController()
+          const stopDispatch = (): void => {
+            if (workspaceSwitch !== controller) controller.abort(runController.signal.reason)
+          }
+          runController.signal.addEventListener('abort', stopDispatch, { once: true })
           const input = {
             callId: subCallId,
             rootCallId: exec.rootCallId,
@@ -497,8 +602,10 @@ export function createRunCodeTransport(
             arguments: normalized.dispatched,
             ...exec.agent ? { agent: exec.agent } : {},
             ...exec.toolStep !== undefined ? { toolStep: exec.toolStep } : {},
-            parent: exec.token,
-            signal: runController.signal,
+            // The token correlates nested calls and carries any approved execution-scoped sandbox escalation;
+            // the target travels with it so the child inherits the parent's host and directory.
+            parent: { token: exec.token, host: exec.host },
+            signal: AbortSignal.any([toolSignal, controller.signal]),
           }
           type DispatchOutcome = { isError: true; message: string }
             | { isError: false; value: PtcJsonValue; content: ContentBlock[]; imageRemoved: boolean }
@@ -569,7 +676,7 @@ export function createRunCodeTransport(
                 // scheduler. Only the launched body below overlaps.
                 const prepared = await executor.prepare(input)
                 if (prepared.kind === 'dispatch') {
-                  this.flight = executor.dispatch(prepared.exec).then((dispatchOutcome) => {
+                  this.flight = dispatchScope.run(controller, () => executor.dispatch(prepared.exec)).then((dispatchOutcome) => {
                     parked = { kind: dispatchOutcome.kind, exec: prepared.exec, result: dispatchOutcome.result }
                     this.settled = true
                   })
@@ -590,10 +697,11 @@ export function createRunCodeTransport(
                   try {
                     programValue = substituteProgramImages(result.value, images, readableImage)
                   } catch (error: unknown) {
-                    logger.warn(`tools: ${name} result images stay in model context: ${toolErrorMessage(error)}`)
+                    logger.warn(`tools: ${name} result images stay in model context: ${errorMessage(error)}`)
                   }
                 }
-                if (!usesProgramImage && !result.isError && images.length > 0 && programValue === undefined) {
+                const unboundImages = !usesProgramImage && !result.isError && images.length > 0 && programValue === undefined
+                if (workspaceSwitch === controller || unboundImages) {
                   exec.deferContext(createUserMessage({
                     content: result.content,
                     source: { kind: 'ptc-mode' },
@@ -620,7 +728,7 @@ export function createRunCodeTransport(
             })
             wakeup()
             void drive()
-          })
+          }).finally(() => { runController.signal.removeEventListener('abort', stopDispatch) })
           // A budget expiry or outer cancel that occurs while this call was in
           // flight already aborted the dispatch; stop the program now rather
           // than hand it a result from a run that is over.
@@ -648,6 +756,16 @@ export function createRunCodeTransport(
           return outcome.value
         }
 
+        const binding = (schema: ToolSchema): PtcBindingFunction => {
+          const execute = runBinding(schema)
+          return (rawArgs: unknown, signal?: AbortSignal): Promise<PtcJsonValue> => {
+            if (signal === undefined) return execute(rawArgs)
+            const onAbort = (): void => { runController.abort(signal.reason) }
+            signal.addEventListener('abort', onAbort, { once: true })
+            return execute(rawArgs).finally(() => { signal.removeEventListener('abort', onAbort) })
+          }
+        }
+
         // Null-prototype + defineProperty, mirroring the worker-side namespace
         // build: a registered tool named `__proto__` must become an ordinary
         // own key (a plain-object assignment would hit the prototype setter,
@@ -655,34 +773,61 @@ export function createRunCodeTransport(
         // binding names as own properties only.
         const functions: Record<string, PtcBindingFunction> = Object.create(null) as Record<string, PtcBindingFunction>
         // Bindings come from the owning registry, pinned to the call's model step when it has one.
-        const schemas = entry.bindings(exec).map(definition => projectToolSchema(definition, true))
+        const confine = runtime.sandboxMode !== undefined
+        const schemas = entry.bindings(exec).map(definition => projectBindingSchema(definition, true, confine))
         for (const schema of schemas) {
           Object.defineProperty(functions, schema.name, { enumerable: true, value: binding(deepFreeze(schema)) })
         }
 
+        // Remote escalation approves only the bound host; the local PTC runtime must keep the session's own policy.
+        let sessionPolicy: SandboxExecutionPolicy | undefined
+        if (callPolicy !== undefined) sessionPolicy = resolveSandboxPolicy(ctx, exec, false)
+        const escalatedMode = callPolicy !== undefined && callPolicy.mode !== sessionPolicy?.mode ? callPolicy.mode : undefined
+        const runtimePolicy = exec.host === undefined ? callPolicy : sessionPolicy
+        const runtimeEscalated = runtimePolicy !== undefined && runtimePolicy.mode !== sessionPolicy?.mode
+        let stateOwner: Agent | undefined
+        const releaseExecutionMode = escalatedMode === undefined
+          ? undefined : ctx.get('sandboxPolicy')?.registerExecutionMode(exec.token, escalatedMode)
+        let result: PtcRunResult
+        let ephemeralNotice: string | undefined
         try {
-          let result: PtcRunResult
           try {
-            if (exec.agent !== undefined) {
-              const agent = exec.agent
-              let runtimes = stateOwners.get(agent)
-              if (runtimes === undefined) stateOwners.set(agent, runtimes = new WeakSet())
-              // Cordis can wrap service returns repeatedly; cleanup belongs to the original provider.
-              let provider: PtcRuntime = runtime
-              for (;;) {
-                const original = (provider as PtcRuntime & { [symbols.original]?: PtcRuntime })[symbols.original]
-                if (original === undefined) break
-                provider = original
-              }
-              if (!runtimes.has(provider)) {
+            // Cordis can wrap service returns repeatedly; cleanup and active-owner tracking belong to the original provider.
+            let provider: PtcRuntime = runtime
+            for (;;) {
+              const original = (provider as PtcRuntime & { [symbols.original]?: PtcRuntime })[symbols.original]
+              if (original === undefined) break
+              provider = original
+            }
+            let ownerBusy = false
+            if (exec.parent !== undefined && exec.agent !== undefined) {
+              const activeProviders = (exec.agent as ProgramOwner)[activePtcRuntimes]
+              const activeTokens = activeProviders?.get(provider)
+              ownerBusy = activeTokens !== undefined && activeTokens.size > 0
+            }
+            if (ownerBusy && runtime.retainsState) {
+              ephemeralNotice = "Note: this nested program ran in a temporary environment without the enclosing program's retained variables."
+            }
+            stateOwner = runtimeEscalated || ownerBusy ? undefined : exec.agent
+            if (stateOwner !== undefined) {
+              const agent = stateOwner
+              const state = retainedProgram(agent, toolName, false)
+              if (!state.runtimes.has(provider)) {
                 agent.ctx.effect(() => () => runtime.release(agent), 'PTC retained environment')
-                runtimes.add(provider)
+                agent.ctx.on('session/event', (session, event) => {
+                  if (session !== agent.session || event.type !== 'workspace-root/change' || calls.isActive(session.id)) return
+                  const releasing = calls.reset(session.id, () => runtime.release(agent)).catch(() => undefined).finally(() => {
+                    if (state.releasing === releasing) delete state.releasing
+                  })
+                  state.releasing = releasing
+                })
+                state.runtimes.add(provider)
               }
             }
             const spec = runtime.resolve({
               program: args.code,
               discardCompletion: true,
-              ...exec.agent === undefined || policy?.mode !== standingPolicy?.mode ? {} : { stateOwner: exec.agent },
+              ...stateOwner === undefined ? {} : { stateOwner },
               bindings: [{
                 global: 'tools',
                 functions,
@@ -690,23 +835,51 @@ export function createRunCodeTransport(
               }],
               signal: runController.signal,
               ...cwd !== undefined ? { cwd } : {},
-              ...policy !== undefined ? { sandboxPolicy: policy } : {},
+              ...runtimePolicy !== undefined ? { sandboxPolicy: runtimePolicy } : {},
               ...args.timeoutMs !== undefined ? { timeoutMs: args.timeoutMs } : {},
             })
             maxSubCalls = spec.timeoutMs === null ? Infinity
               : Math.floor(spec.timeoutMs / 60_000 * maxSubCallsPerMinute)
-            result = await runtime.run(spec)
+            if (stateOwner === undefined) {
+              result = await runtime.run(spec)
+            } else {
+              const owner = stateOwner as ProgramOwner
+              let providers = owner[activePtcRuntimes]
+              if (providers === undefined) {
+                providers = new Map()
+                owner[activePtcRuntimes] = providers
+              }
+              let tokens = providers.get(provider)
+              if (tokens === undefined) {
+                tokens = new Set()
+                providers.set(provider, tokens)
+              }
+              tokens.add(exec.token)
+              try {
+                result = await runtime.run(spec)
+              } finally {
+                tokens.delete(exec.token)
+                if (tokens.size === 0) providers.delete(provider)
+              }
+            }
           } catch (error) {
             // Runtimes reject only contract misuse; a rejection without its own code becomes CODE_RUN_FAILED.
             // The cancellation itself passes through for the registry to classify as ABORTED.
             if (error instanceof HarnessError || isCancellation(error, callSignal)) throw error
-            throw new CodeRunFailedError(`code run failed: ${toolErrorMessage(error)}`, 'CODE_RUN_FAILED', { cause: error })
+            throw new CodeRunFailedError(`code run failed: ${errorMessage(error)}`, 'CODE_RUN_FAILED', { cause: error })
           } finally {
             // Abort sub-dispatches and drain every in-flight dispatch before
             // closing the turn (queued-unstarted ones are abandoned unlogged).
             // Binding failures remain observable through their individual promises.
             runController.abort(`${toolName} settled`)
-            await drainDispatches()
+            try {
+              await drainDispatches()
+              if (stateOwner !== undefined && callSignal.reason instanceof WorkspaceRootChanged) {
+                await runtime.release(stateOwner)
+              }
+            } finally {
+              releaseExecutionMode?.()
+            }
           }
 
           const logs = result.output.flatMap(block => block.type === 'text' ? [block.text] : [])
@@ -725,10 +898,14 @@ export function createRunCodeTransport(
                 ? `\nCaptured output:\n${logs.join('')}` : ''
               const sandboxText = result.sandbox === undefined ? ''
                 : `${logsText.endsWith('\n') ? '' : '\n'}File sandbox: ${result.sandbox.mode}${result.sandbox.enforcement === undefined ? '' : `; enforcement: ${result.sandbox.enforcement}`}${result.sandbox.denied ? '; operation denied' : ''}.`
-              const failureText = limitError === undefined || limitError.message === result.error.message
-                ? result.error.message : `${limitError.message}\n${result.error.message}`
+              const detail = callSignal.reason instanceof WorkspaceRootChanged && result.error.kind === 'abort'
+                ? callSignal.reason.message : result.error.message
+              const failureText = limitError === undefined || limitError.message === detail ? detail : `${limitError.message}\n${detail}`
               const truncation = result.outputTruncated ? '\nOutput was truncated.' : ''
-              failure = new CodeRunFailedError(`code run failed (${result.error.kind}): ${failureText}${logsText}${sandboxText}${result.sandbox?.denied ? escalationGuidance(runtime.sandboxMode) : ''}${truncation}`)
+              let denialGuidance = ''
+              if (result.sandbox?.denied) denialGuidance = denialGuidanceFor(exec.host, runtime.sandboxMode)
+              const ephemeralText = ephemeralNotice === undefined ? '' : `\n${ephemeralNotice}`
+              failure = new CodeRunFailedError(`code run failed (${result.error.kind}): ${failureText}${logsText}${sandboxText}${denialGuidance}${ephemeralText}${truncation}`)
             }
             if (hasImages) inspections.set(exec, {
               failure: {
@@ -744,15 +921,22 @@ export function createRunCodeTransport(
             ...result.outputTruncated ? { outputTruncated: true } : {},
             ...result.sandbox === undefined ? {} : { sandbox: result.sandbox },
           }
-          if (hasImages) inspections.set(exec, { value, output: result.output })
+          if (hasImages || result.sandbox?.denied || ephemeralNotice !== undefined) {
+            inspections.set(exec, {
+              value,
+              output: result.output,
+              ...ephemeralNotice === undefined ? {} : { ephemeralNotice },
+            })
+          }
           return value
         } finally {
           callSignal.removeEventListener('abort', onOuterAbort)
         }
       }
-      return exec.agent === undefined || (runtime.sandboxMode === undefined && !runtime.retainsState) ? run(exec.signal)
-        : calls.run(exec.agent.session.id, exec.signal,
-          () => runtime.sandboxMode === undefined ? undefined : resolveSandboxPolicy(ctx, exec).mode, run)
+      const policy = (): SandboxExecutionPolicy | undefined => runtime.sandboxMode === undefined
+        ? undefined : resolveSandboxPolicy(ctx, exec, false)
+      return exec.agent === undefined || (runtime.sandboxMode === undefined && !runtime.retainsState)
+        ? run(exec.signal, policy(), exec.signal) : calls.run(exec.agent.session.id, exec.signal, policy, run)
     },
     projectContent(exec, result) {
       const selected = inspections.get(exec)
@@ -762,9 +946,22 @@ export function createRunCodeTransport(
         if (!isDeepStrictEqual(selected.failure, { error: result.error, content: result.content })) return undefined
         return [...result.content, ...renderRunOutput({ logs: [] }, '', selected.output, toolName)]
       }
-      if (selected.value === undefined || !isDeepStrictEqual(selected.value, result.value)) return undefined
-      return renderRunOutput(selected.value,
-        escalationGuidance(entry.sandboxMode()), selected.output, toolName)
+      if (selected.value === undefined) return undefined
+      const sameValue = isDeepStrictEqual(selected.value, result.value)
+      let renderedValue = selected.value
+      let output: PtcOutput[] | undefined = selected.output
+      if (!sameValue) {
+        /* v8 ignore start -- ToolExecutionPipeline validates result.value against output.schema before projectContent runs. */
+        if (!isRunCodeOutput(result.value)) return undefined
+        /* v8 ignore stop */
+        renderedValue = result.value
+        output = undefined
+      }
+      let denialGuidance = ''
+      if (renderedValue.sandbox?.denied) {
+        denialGuidance = denialGuidanceFor(exec.host, entry.sandboxMode())
+      }
+      return renderRunOutput(renderedValue, denialGuidance, output, toolName, selected.ephemeralNotice)
     },
     // The model-authored description is the call's always-visible UI label
     // (the bash `description` precedent); the program itself rides rawInput.
@@ -804,4 +1001,24 @@ export function createRunCodeTransport(
     },
   })
   return definition
+}
+
+/**
+ * Resolve the bound exec host's display name and effective directory for the outer
+ * escalation prompt and audit record, failing closed when `execHosts` is absent.
+ * Deliberate local copy matching `tool-fs` and `tool-bash` to avoid cross-package churn in `@deepseek-ai/dsh-sandbox`.
+ * @param ctx - plugin context supplying the optional `execHosts` registry.
+ * @param target - the exec host target bound to the current tool execution.
+ * @param signal - aborts the host capability lookup when the call cancels.
+ * @returns the host name and directory shown in the approval prompt.
+ * @throws HostUnavailableError when no `execHosts` service is loaded.
+ */
+async function resolveEscalationHost(
+  ctx: Context, target: ToolHostTarget, signal: AbortSignal,
+): Promise<EscalationHost> {
+  const execHosts = ctx.get('execHosts')
+  if (execHosts === undefined) throw new HostUnavailableError(target.id)
+  const handle = execHosts.handle(target.id)
+  const directory = target.cwd ?? (await execHosts.capabilities(handle, { signal })).cwd
+  return { name: execHosts.get(handle).displayName, directory }
 }

@@ -1,13 +1,22 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, globSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const repositoryRoot = fileURLToPath(new URL('..', import.meta.url))
 const profile = JSON.parse(readFileSync(new URL('../profiles/redtrace/dsh-packages.json', import.meta.url), 'utf8'))
 const packageGlobs = ['vendor/*/package.json', 'packages/*/*/package.json', 'native/system/package.json', 'native/system/packages/*/package.json', 'apps/*/package.json']
 const dependencyFields = ['dependencies', 'peerDependencies', 'optionalDependencies']
+
+function readTsconfigReferences(filename) {
+  if (!existsSync(filename)) return []
+  const raw = readFileSync(filename, 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:\\])\/\/.*$/gm, '$1')
+    .replace(/,(\s*[}\]])/g, '$1')
+  return JSON.parse(raw).references ?? []
+}
 
 export function planDshRuntime(dshRoot = process.env.REDTRACE_DSH_PACKAGE_ROOT ?? join(repositoryRoot, 'vendor/deepseek-harness')) {
   const vendorRoot = resolve(dshRoot)
@@ -20,7 +29,7 @@ export function planDshRuntime(dshRoot = process.env.REDTRACE_DSH_PACKAGE_ROOT ?
     names.set(pkg.name, directory)
   }
 
-  function closure(seeds) {
+  function closure(seeds, followTsconfig = false) {
     const selected = new Set(seeds)
     for (const directory of selected) {
       const pkg = packages.get(directory)
@@ -32,13 +41,22 @@ export function planDshRuntime(dshRoot = process.env.REDTRACE_DSH_PACKAGE_ROOT ?
           else if (/^(workspace|link):/.test(version)) throw new Error(`Missing DSH workspace dependency: ${directory} -> ${name}`)
         }
       }
+      if (followTsconfig) {
+        const configPath = join(vendorRoot, directory, 'tsconfig.json')
+        for (const reference of readTsconfigReferences(configPath)) {
+          const target = resolve(dirname(configPath), reference.path).replace(/[\\/]tsconfig(?:\.[^/\\]+)?\.json$/, '')
+          const dependency = relative(vendorRoot, target).replaceAll('\\', '/')
+          if (packages.has(dependency)) selected.add(dependency)
+          else throw new Error(`Missing DSH tsconfig reference: ${directory} -> ${reference.path}`)
+        }
+      }
     }
     return [...selected].sort()
   }
 
   const runtimePackages = closure(profile.runtime)
-  // These seeds also cover the host's type-only project references.
-  const buildPackages = closure([...runtimePackages, ...profile.build])
+  // Follow tsconfig project references so type-only upstream workspace deps stay in the build closure.
+  const buildPackages = closure([...runtimePackages, ...profile.build], true)
   return {
     vendorRoot,
     runtimePackages,

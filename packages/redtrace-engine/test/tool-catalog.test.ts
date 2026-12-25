@@ -16,7 +16,7 @@ test('idle tool page lists real role/native Schemas, including disabled tools, w
   const engine = await serveEngine({ root, autoStart: false, port: 0, runtimeCatalog: async () => runtimeCatalog(ctx, engine,
     await inspectToolCatalog(ctx, engine, manager, { skillsDir: root + '/skills' })) })
   try {
-    for (const module of ['vendor/deepseek-harness/packages/session/session-projection/lib/index.js', 'vendor/deepseek-harness/packages/subprocess/subprocess-local/lib/index.js', 'packages/redtrace-dsh/lib/core.js']) await mount(ctx, module)
+    for (const module of ['vendor/deepseek-harness/packages/session/session-data-persisted/lib/index.js', 'vendor/deepseek-harness/packages/session/session-projection/lib/index.js', 'vendor/deepseek-harness/packages/subprocess/subprocess-local/lib/index.js', 'packages/redtrace-dsh/lib/core.js']) await mount(ctx, module)
     const before = ctx.get('redtraceToolRegistry').catalog().map((t: any) => t.name)
     const projects = engine.store.projects().length
     const { ToolStep } = await load('vendor/deepseek-harness/packages/core/tools/lib/pipeline.js')

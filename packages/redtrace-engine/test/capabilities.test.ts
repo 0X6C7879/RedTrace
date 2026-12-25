@@ -62,3 +62,40 @@ test('setEnabled relocates plugin-gated skills between roots without version chu
     assert.ok(existsSync(path.join(root, 'skills/.disabled/gated/SKILL.md')))
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
+
+test('plugin-owned skills appear read-only, reflect plugin state and block catalog mutations', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'redtrace-plugin-skills-'))
+  const skillDir = path.join(root, 'plugins/reverse/skills/leanrea')
+  mkdirSync(skillDir, { recursive: true })
+  writeFileSync(path.join(skillDir, 'SKILL.md'), '---\nname: leanrea\ndescription: Reverse helper\n---\nPlugin body\n')
+  let running = true
+  const engine = await serveEngine({ root, port: 0, autoStart: false, adapterAvailability: () => id => id === 'redtrace-reverse' && running })
+  const url = `http://127.0.0.1:${(engine.server.address() as { port: number }).port}`
+  const request = async (route: string, method = 'GET', data?: unknown) => {
+    const response = await fetch(url + route, { method, ...(data === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) }) })
+    return { status: response.status, data: response.status === 204 ? null : await response.json() as any }
+  }
+  try {
+    const entries = (await request('/capabilities/skill-entries')).data
+    const entry = entries.find((item: any) => item.name === 'leanrea')
+    assert.equal(entry.readonly, true); assert.equal(entry.plugin, 'redtrace-reverse'); assert.equal(entry.enabled, true)
+    assert.equal((await request('/capabilities')).data.skills.enabled, 1)
+    assert.equal((await request('/capabilities/skills/leanrea')).data.content, '---\nname: leanrea\ndescription: Reverse helper\n---\nPlugin body\n')
+    assert.deepEqual((await request('/capabilities/skills/leanrea/versions')).data, [])
+    running = false
+    assert.equal((await request('/capabilities/skills/leanrea')).data.enabled, false)
+    assert.equal((await request('/capabilities')).data.skills.enabled, 0)
+    assert.equal((await request('/capabilities/skills', 'POST', { name: 'leanrea', content: content('shadow') })).status, 409)
+    assert.equal((await request('/capabilities/skills/leanrea', 'PUT', { content: content('edited') })).status, 403)
+    assert.equal((await request('/capabilities/skills/leanrea/enabled', 'PATCH', { enabled: true })).status, 403)
+    assert.equal((await request('/capabilities/skills/leanrea', 'DELETE')).status, 403)
+    assert.equal(existsSync(path.join(skillDir, '.redtrace.json')), false)
+    assert.equal(existsSync(path.join(root, 'skills/leanrea')), false)
+    assert.equal(readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8'), '---\nname: leanrea\ndescription: Reverse helper\n---\nPlugin body\n')
+    // A root catalog Skill with the same name keeps writable precedence over a plugin directory.
+    mkdirSync(path.join(root, 'skills/leanrea'), { recursive: true })
+    writeFileSync(path.join(root, 'skills/leanrea/SKILL.md'), '---\nname: leanrea\ndescription: Root override\n---\nroot override\n')
+    assert.equal(engine.capabilities.entries().filter(item => item.name === 'leanrea').length, 1)
+    assert.equal(engine.capabilities.skill('leanrea').readonly, false)
+  } finally { await engine.close(); rmSync(root, { recursive: true, force: true }) }
+})

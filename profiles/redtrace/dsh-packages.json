@@ -5,10 +5,12 @@
     "packages/compaction/compaction-basic",
     "packages/compaction/compaction-tool-result-pruner",
     "packages/context/file-reference-local",
+    "packages/context/working-directory-context",
     "packages/core/agent",
     "packages/core/agent-loop",
     "packages/core/scope",
     "packages/core/session",
+    "packages/core/session-store",
     "packages/core/system-prompt",
     "packages/core/tool-registry-native",
     "packages/core/tools",
@@ -35,6 +37,7 @@
     "packages/sandbox/sandbox-local",
     "packages/sandbox/sandbox-policy",
     "packages/session/session-checkpoint-policy",
+    "packages/session/session-data-persisted",
     "packages/session/session-persistence-jsonl",
     "packages/session/session-projection",
     "packages/session/working-directory",
@@ -60,15 +63,7 @@
   ],
   "build": [
     "native/system",
-    "packages/boot/cmdline",
-    "packages/boot/config-editor",
-    "packages/boot/hmr",
-    "packages/core/tool-registry-ptc",
-    "packages/preset/agent-preset-registry",
-    "packages/ptc-runtime/ptc-runtime",
-    "packages/settings/settings",
-    "packages/typert/generator",
-    "vendor/timer"
+    "packages/typert/generator"
   ],
   "patchedPackages": [
     "@earendil-works/pi-ai",

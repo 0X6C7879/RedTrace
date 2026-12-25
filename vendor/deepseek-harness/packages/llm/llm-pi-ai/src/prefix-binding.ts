@@ -1,21 +1,8 @@
 /**
- * Request-prefix binding for replayed Anthropic thinking.
- *
- * Anthropic can bind each signed thinking block to the request prefix it was
- * generated under: system prompt, tools, and every earlier message. Compaction
- * and tool-result pruning rewrite that prefix, so a retained signed block
- * becomes invalid and endpoints that enforce the check reject the whole
- * request. Each Anthropic Messages response records a digest of the context it
- * was generated from; a later request replays its signed thinking only while
- * the reconstructed prefix still has the same digest. Replay state without a
- * digest predates this check and is treated as stale.
- *
- * The digest covers the pi-ai context objects this package builds, including
- * fields Anthropic never receives. Any change to their construction
- * invalidates every recorded digest once; a pi-ai upgrade that changes how
- * Anthropic messages are serialized without changing those objects requires a
- * new {@link DIGEST_SEED}.
- *
+ * Replay signed Anthropic thinking only when a stored digest matches the reconstructed request prefix.
+ * Change {@link DIGEST_SEED} if pi-ai changes wire serialization without changing the context objects
+ * hashed here.
+ * @see [Replay and vocabulary](../README.md#replay-and-vocabulary)
  * @module dsh-llm-pi-ai/prefix-binding
  */
 
@@ -29,7 +16,7 @@ export type PrefixDigests = Map<AssistantMessage, string>
 const PREFIX_BOUND_API = 'anthropic-messages'
 
 /** Seed of every digest chain; changing the digest input or its serialization requires a new seed. */
-const DIGEST_SEED = 'dsh-llm-pi-ai/prefix-binding/v1'
+const DIGEST_SEED = 'dsh-llm-pi-ai/prefix-binding/v2'
 
 function chain(previous: string, value: unknown): string {
   return createHash('sha256').update(previous).update('\0').update(JSON.stringify(value)).digest('hex')

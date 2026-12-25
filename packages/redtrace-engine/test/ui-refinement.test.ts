@@ -155,9 +155,8 @@ test('conversation deletion uses the shared dialog; cancellation leaves all conv
  function sourceHasNativeConfirm(){return readFileSync(root+'/static/workbench.js','utf8').includes('confirm(')}
 });
 
-test('runtime settings expose both patrol intervals and submit them through the existing revisioned save',()=>{
- const c=ui();
- for(const field of ['inspection_interval','idle_inspection_interval']){assert(html.includes('runtimeTaskForm.tasks.commander.'+field));assert(html.includes(field+':Number(value.tasks.commander.'+field+')'))}
+test('runtime settings no longer expose patrol intervals',()=>{
+ assert.doesNotMatch(html,/inspection_interval/)
  const css=readFileSync(root+'/static/console.css','utf8');assert(css.includes('grid-template-rows:minmax(0,1fr) auto'));assert(css.includes('grid-column:1/-1;align-self:end'));assert(css.includes('.runtime-settings .runtime-task-grid{grid-template-columns:repeat(3,minmax(0,1fr))'));
 });
 

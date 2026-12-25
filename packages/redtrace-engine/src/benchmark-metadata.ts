@@ -30,6 +30,8 @@ export function benchmarkPlatformView(store: Store, projectId: string) {
       ...(listed ?? { ...unknownMetadata, title: null }),
       submitted: !!data.submissionAttemptedAt,
       accepted: data.submissionAccepted === true,
+      ...(data.completionUnknown ? { completionUnknown: true } : {}),
+      ...(data.closeError ? { closeError: String(data.closeError) } : {}),
     }] as const
   }))
 }

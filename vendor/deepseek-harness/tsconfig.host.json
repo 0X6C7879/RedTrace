@@ -45,6 +45,9 @@
       "path": "./packages/context/file-reference-local/tsconfig.json"
     },
     {
+      "path": "./packages/context/working-directory-context/tsconfig.json"
+    },
+    {
       "path": "./packages/core/agent/tsconfig.json"
     },
     {
@@ -55,6 +58,12 @@
     },
     {
       "path": "./packages/core/session/tsconfig.json"
+    },
+    {
+      "path": "./packages/core/session-data/tsconfig.json"
+    },
+    {
+      "path": "./packages/core/session-store/tsconfig.json"
     },
     {
       "path": "./packages/core/system-prompt/tsconfig.json"
@@ -78,10 +87,19 @@
       "path": "./packages/credentials/credentials-local/tsconfig.json"
     },
     {
+      "path": "./packages/experimental/exec-host/tsconfig.json"
+    },
+    {
+      "path": "./packages/experimental/exec-host-policy/tsconfig.json"
+    },
+    {
       "path": "./packages/experimental/tool-terminal/tsconfig.json"
     },
     {
       "path": "./packages/fs/fs/tsconfig.json"
+    },
+    {
+      "path": "./packages/fs/fs-exec-host/tsconfig.json"
     },
     {
       "path": "./packages/fs/fs-local/tsconfig.json"
@@ -171,6 +189,9 @@
       "path": "./packages/session/session-checkpoint-policy/tsconfig.json"
     },
     {
+      "path": "./packages/session/session-data-persisted/tsconfig.json"
+    },
+    {
       "path": "./packages/session/session-format/tsconfig.json"
     },
     {
@@ -196,6 +217,9 @@
     },
     {
       "path": "./packages/session/session-projection/tsconfig.json"
+    },
+    {
+      "path": "./packages/session/session-projection-cache/tsconfig.json"
     },
     {
       "path": "./packages/session/working-directory/tsconfig.json"
@@ -252,6 +276,9 @@
       "path": "./packages/storage/storage-domain/tsconfig.json"
     },
     {
+      "path": "./packages/storage/storage-json/tsconfig.json"
+    },
+    {
       "path": "./packages/subprocess/subprocess/tsconfig.json"
     },
     {
@@ -279,6 +306,9 @@
       "path": "./packages/util/brand/tsconfig.json"
     },
     {
+      "path": "./packages/util/bwrap/tsconfig.json"
+    },
+    {
       "path": "./packages/util/code-language/tsconfig.json"
     },
     {
@@ -286,6 +316,9 @@
     },
     {
       "path": "./packages/util/error/tsconfig.json"
+    },
+    {
+      "path": "./packages/util/file-operations/tsconfig.json"
     },
     {
       "path": "./packages/util/home-paths/tsconfig.json"

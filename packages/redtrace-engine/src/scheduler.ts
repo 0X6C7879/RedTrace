@@ -1,6 +1,7 @@
 import { executionRole, isReportStep, isGraphPlannerRole } from '../../redtrace-dsh/src/roles.ts'
-import { RECOVERABLE_MODEL_FAILURES, recoverableModelFailure, isPermanentCredentialFailure, modelRecoveryDelay, recoveryRoutes, recoveryWorker } from './model-recovery.ts'
+import { RECOVERABLE_MODEL_FAILURES, ROUTE_HEALTH_FAILURES, recoverableModelFailure, isPermanentCredentialFailure, modelRecoveryDelay, recoveryRoutes, recoveryWorker } from './model-recovery.ts'
 import { chatSlots } from './chat.ts'
+import { pendingFinishes, pendingReleases, pendingStarts } from './benchmark.ts'
 import { LegionStore } from './legion-store.ts'
 import { Store, ACTIVE_NODE_SQL } from './store.ts'
 import path from 'node:path'
@@ -42,6 +43,7 @@ export class Scheduler {
   private readonly execute: RunTask
   private config: EngineConfig
   private running = new Map<string, Active>()
+  private unhealthyRoutes = new Map<string, number>()
   private plannerTimer?: ReturnType<typeof setTimeout>
   private scheduled = false
   private closed = true
@@ -51,7 +53,7 @@ export class Scheduler {
   private readonly coldCompactor?: ColdCompactor
   constructor(store: Store, config: EngineConfig, execute: RunTask, selectWorker: SelectWorker = worker => worker, coldCompactor?: ColdCompactor) { this.store = store; this.legion = new LegionStore(store); this.config = freezeSnapshot(config); this.store.runFingerprint = this.config.runFingerprint; this.execute = execute; this.selectWorker = selectWorker; this.coldCompactor = coldCompactor; this.store.stepLimit = () => this.config.maxSteps }
   start() { if (!this.closed) return; this.closed = false; this.store.recover(); this.store.changes.on('change', this.changed); this.wake() }
-  update(config: EngineConfig) { this.config = freezeSnapshot(config); this.store.runFingerprint = this.config.runFingerprint; this.wake() }
+  update(config: EngineConfig) { this.config = freezeSnapshot(config); this.unhealthyRoutes.clear(); this.store.runFingerprint = this.config.runFingerprint; this.wake() }
   get activeRuns() { return this.store.runsByStatus('running') }
   get commanderRunning() { return this.legion.campaigns().some(c=>c.status==='running') }
   wake() { if (this.closed || this.scheduled) return; this.scheduled = true; queueMicrotask(() => { this.scheduled = false; if (!this.closed) this.dispatch() }) }
@@ -60,7 +62,18 @@ export class Scheduler {
     const previous=isGraphPlannerRole(step.role)?this.store.forGraph(step.projectId,step.graphId!).runs(step.projectId,{activity:'plan',limit:1})[0]:undefined
     const preferred=previous?.worker
     const role=executionRole(this.store.project(step.projectId).mode, step.role)
-    return this.config.workers.map(w => this.selectWorker(w, isGraphPlannerRole(step.role)?'plan':'execute', step)).map(w => !w ? w : resume?.provider && this.config.providers?.[resume.provider]?.models.some(m=>m.id===resume.model) ? {...w, provider:resume.provider, model:resume.model} : previous?.status==='failed' && recoverableModelFailure(previous.failureCode) ? recoveryWorker(this.config,w,previous,role) : w).filter((w): w is Worker => !!w && w.enabled && (!step.nextWorker || w.name===step.nextWorker) && !!w.roles?.includes(role) && (!resume || w.name === resume.worker && w.backend === resume.backend) && !capacityFull(this.config,w,undefined,active,commands))
+    const isUnhealthy = (provider?: string, model?: string) => !!provider && !!model && (this.unhealthyRoutes.get(`${provider}\0${model}`) ?? 0) > Date.now()
+    return this.config.workers.map(w => this.selectWorker(w, isGraphPlannerRole(step.role)?'plan':'execute', step)).map(w => {
+      if (!w) return w
+      let selected = resume?.provider && this.config.providers?.[resume.provider]?.models.some(m=>m.id===resume.model) ? {...w, provider:resume.provider, model:resume.model}
+        : previous?.status==='failed' && recoverableModelFailure(previous.failureCode) ? recoveryWorker(this.config,w,previous,role)
+        : w
+      if (!resume && isUnhealthy(selected.provider, selected.model)) {
+        const healthy = recoveryRoutes(this.config, w, selected, role).find(r => !isUnhealthy(r.provider, r.model))
+        if (healthy) selected = { ...selected, ...healthy }
+      }
+      return selected
+    }).filter((w): w is Worker => !!w && w.enabled && (!step.nextWorker || w.name===step.nextWorker) && !!w.roles?.includes(role) && (!resume || w.name === resume.worker && w.backend === resume.backend) && !capacityFull(this.config,w,undefined,active,commands))
       .sort((a,b) => a.priority-b.priority || Number(b.name===preferred)-Number(a.name===preferred) || count(a.name)-count(b.name) || a.name.localeCompare(b.name))[0]
   }
   private dispatch() {
@@ -82,7 +95,23 @@ export class Scheduler {
         if(capacityFull(this.config,undefined,project.id,active,commands))continue
         const openGoals=new Set(this.store.db.prepare(`SELECT id FROM nodes WHERE project_id=? AND kind='goal' AND status='open' AND ${ACTIVE_NODE_SQL}`).all(project.id).map(r=>String(r.id)))
         const questionLimit = this.config.maxBenchmarkTasks ?? null
-        const activeQuestions = new Set(project.mode==='benchmark' && questionLimit!==null ? [...active.filter(r=>r.projectId===project.id), ...this.store.runsByStatus('unknown',project.id)].map(r=>r.graphId) : [])
+        const graphs = project.mode==='benchmark' && questionLimit!==null ? this.store.projectGraphs(project.id) : []
+        const activeQuestions = new Set<Step['graphId']>(project.mode==='benchmark' && questionLimit!==null ? [
+          ...active.filter(r=>r.projectId===project.id).map(r=>r.graphId),
+          ...this.store.runsByStatus('unknown',project.id).map(r=>r.graphId),
+        ] : [])
+        const holding = new Set<Step['graphId']>()
+        if (project.mode==='benchmark' && questionLimit!==null) {
+          const closing = new Set([...pendingFinishes(this.store,project.id), ...pendingReleases(this.store,project.id)])
+          const restarting = new Set(pendingStarts(this.store,project.id))
+          for (const g of graphs) if (g.taskKey && (closing.has(g.taskKey)||restarting.has(g.taskKey))) { activeQuestions.add(g.id); if(restarting.has(g.taskKey))holding.add(g.id) }
+          const blocked = new Map(this.store.nodes<Step>(project.id,['step'],{statuses:['blocked']}).filter(s=>!s.deleted&&openGoals.has(s.goalId)).map(s=>[s.id,s]))
+          if (blocked.size) for (const r of this.store.runsByStatus('failed',project.id)) {
+            const step = r.stepId ? blocked.get(r.stepId) : undefined
+            if (!step || r.pendingTools.length || !recoverableModelFailure(r.failureCode) || this.store.latestRun(project.id,step.id)?.id !== r.id) continue
+            activeQuestions.add(step.graphId)
+          }
+        }
         const rawSteps=this.store.nodes<Step>(project.id,['step'],{statuses:['pending','paused']}).filter(s=>!s.deleted&&!s.replacementPending&&(isReportStep(s)||project.status==='active'&&openGoals.has(s.goalId)))
         const steps=rawSteps.sort((a,b)=>(project.mode==='benchmark' && questionLimit!==null && activeQuestions.size<questionLimit ? Number(activeQuestions.has(a.graphId))-Number(activeQuestions.has(b.graphId)) : 0)||b.priority-a.priority||a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id))
         const planners=this.store.projectGraphs(project.id).map(g=>g.planner).filter((p):p is GraphPlanner=>!!p&&['pending','paused'].includes(p.status)&&openGoals.has(p.goalId))
@@ -90,6 +119,7 @@ export class Scheduler {
         const runs=this.store.runs(project.id,{statuses:['paused']})
         const capacities=new Map<Step['graphId'],ReturnType<Store['planningCapacity']>>()
         for(const step of queue) {
+          if(holding.has(step.graphId))continue
           if(project.mode==='benchmark' && questionLimit!==null && !activeQuestions.has(step.graphId) && activeQuestions.size>=questionLimit)continue
           if(!isGraphPlannerRole(step.role)&&!this.store.stepReady(step as Step))continue
           const reserved=runs.some(r=>r.stepId===step.id&&r.activity==='execute')
@@ -140,7 +170,12 @@ export class Scheduler {
             status = error ? 'unknown' : (this.closed || project.status === 'stopped') && ['execute','plan'].includes(run.activity) ? 'paused' : 'cancelled'
           }
           if (this.store.run(run.id).pendingTools.length) { status = 'unknown'; error = 'Activity stopped with an unconfirmed tool result; verify before retrying' }
-          this.store.finishRun(run.id, status, error, abort.signal.aborted ? String(abort.signal.reason) : null)
+          const finished = this.store.finishRun(run.id, status, error, abort.signal.aborted ? String(abort.signal.reason) : null)
+          if (finished.provider && finished.model) {
+            const routeKey = `${finished.provider}\0${finished.model}`
+            if (finished.status === 'succeeded') this.unhealthyRoutes.delete(routeKey)
+            else if (finished.status === 'failed' && ROUTE_HEALTH_FAILURES.includes(finished.failureCode ?? '')) this.unhealthyRoutes.set(routeKey, Date.now() + 60_000)
+          }
           const step = this.store.assignment(run) as Step
           if(run.activity==='plan'){
             if(this.store.project(run.projectId).mode==='benchmark')this.legion.completeBenchmark(run.projectId)
@@ -165,17 +200,29 @@ export class Scheduler {
     const projects=this.store.projects().filter(p=>p.status==='active')
     for(const project of projects)for(const row of this.store.db.prepare(`SELECT data FROM nodes WHERE project_id=? AND kind='step' AND status='parked' AND json_extract(data,'$.handoffPending')=1 AND ${ACTIVE_NODE_SQL} ORDER BY rowid`).all(project.id))this.resumeHandoff(project.id,{version:1,...JSON.parse(String(row.data))})
     const active=this.activeRuns
-    // The configured tactical threshold wakes a task Planner only once per idle interval.
+    // The configured inactivity threshold wakes a task Planner only once per idle interval.
     for(const project of projects.filter(p=>p.mode==='benchmark')) {
-      const graphs=this.store.projectGraphs(project.id).filter(g=>g.planner?.status==='pending'),graphIds=new Set(graphs.map(g=>g.id))
+      const openGoals=new Set(this.store.db.prepare(`SELECT id FROM nodes WHERE project_id=? AND kind='goal' AND status='open' AND ${ACTIVE_NODE_SQL}`).all(project.id).map(r=>String(r.id)))
+      const graphs=this.store.projectGraphs(project.id).filter(g=>g.planner?.status==='pending'&&openGoals.has(g.goalId)),graphIds=new Set(graphs.map(g=>g.id))
+      if(!graphs.length)continue
       const runs=active.filter(r=>r.projectId===project.id&&r.activity==='execute'&&!r.pendingTools.length&&graphIds.has(r.graphId!))
-      if(!runs.length)continue
-      const activity=new Map(this.store.db.prepare("SELECT value AS run_id,(SELECT json_extract(data,'$.timestamp') FROM audit_events WHERE run_id=ids.value AND kind IN ('tool.started','tool.completed','command.completed') ORDER BY id DESC LIMIT 1) AS at FROM json_each(?) ids").all(JSON.stringify(runs.map(r=>r.id))).map(row=>[String(row.run_id),row.at]))
+      const activity=runs.length?new Map(this.store.db.prepare("SELECT value AS run_id,(SELECT json_extract(data,'$.timestamp') FROM audit_events WHERE run_id=ids.value AND kind IN ('tool.started','tool.completed','command.completed') ORDER BY id DESC LIMIT 1) AS at FROM json_each(?) ids").all(JSON.stringify(runs.map(r=>r.id))).map(row=>[String(row.run_id),row.at])):new Map()
+      const liveStepGraphs=new Set(this.store.nodes<Step>(project.id,['step'],{statuses:['pending','running','paused']}).filter(s=>!s.deleted&&s.graphId).map(s=>s.graphId!))
+      const liveRunGraphs=new Set(this.store.runs(project.id,{statuses:['running','paused','unknown']}).filter(r=>r.graphId).map(r=>r.graphId!))
+      const inactivityMs=this.store.tactics().tactical*60_000
       for(const graph of graphs) {
-        for(const run of runs.filter(r=>r.graphId===graph.id)) {
+        const graphRuns=runs.filter(r=>r.graphId===graph.id)
+        for(const run of graphRuns) {
           const last=String(activity.get(run.id)??run.startedAt)
-          if(Date.now()-Date.parse(last)<this.store.tactics().tactical*60_000||this.store.db.prepare("SELECT 1 FROM events WHERE project_id=? AND graph_id=? AND type='planner.stalled' AND json_extract(data,'$.runId')=? AND created_at>=? LIMIT 1").get(project.id,graph.id,run.id,last))continue
-          this.store.transaction(()=>this.store.forGraph(project.id,graph.id).event(project.id,'planner.stalled',null,{runId:run.id,reason:'No tool activity for the existing tactical interval'}))
+          if(Date.now()-Date.parse(last)<inactivityMs||this.store.db.prepare("SELECT 1 FROM events WHERE project_id=? AND graph_id=? AND type='planner.stalled' AND json_extract(data,'$.runId')=? AND created_at>=? LIMIT 1").get(project.id,graph.id,run.id,last))continue
+          this.store.transaction(()=>this.store.forGraph(project.id,graph.id).event(project.id,'planner.stalled',null,{runId:run.id,reason:'No tool activity for the configured inactivity interval'}))
+        }
+        // A sleeping Planner holding a question slot with zero live/queued Steps and no pending wake event must not deadlock the slot.
+        if(!graphRuns.length&&!liveStepGraphs.has(graph.id)&&!liveRunGraphs.has(graph.id)&&!Number.isFinite(this.store.plannerWakeAt(graph.planner!))) {
+          const latest=this.store.forGraph(project.id,graph.id).runs(project.id,{limit:1})[0]
+          const last=String(latest?.endedAt??latest?.startedAt??graph.planner!.createdAt)
+          if(Date.now()-Date.parse(last)<inactivityMs||this.store.db.prepare("SELECT 1 FROM events WHERE project_id=? AND graph_id=? AND type='planner.stalled' AND json_extract(data,'$.runId') IS NULL AND created_at>=? LIMIT 1").get(project.id,graph.id,last))continue
+          this.store.transaction(()=>this.store.forGraph(project.id,graph.id).event(project.id,'planner.stalled',null,{reason:'Planner idle with no active or queued Steps'}))
         }
       }
     }

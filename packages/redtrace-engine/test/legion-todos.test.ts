@@ -108,7 +108,7 @@ test('Benchmark General owns task subgoals while Commander keeps global allocati
 test('Benchmark General and Standard Planner keep distinct task planning prompts',()=>{
   const command=legionMission('commander','benchmark')
   assert(!command.includes('legion_todo'))
-  assert(command.includes('不改 FGS'))
+  assert(command.includes('不修改 Fact/Todo'))
   const prompt=legionMission('general','benchmark');assert(prompt.includes('legion_todo({action:"write",todos})'));assert(prompt.includes('留存 Fact 实际满足验收'))
   assert(legionMission('soldier','benchmark').includes('legion_todo'));assert.throws(()=>legionMission('scout' as never,'benchmark'),/Invalid benchmark role/)
   const standardPlanner=legionMission('planner','standard')

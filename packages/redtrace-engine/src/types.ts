@@ -29,7 +29,7 @@ export interface ProjectGraph {
 export interface GraphPlanner {
   id: string; projectId: string; graphId: string; role: 'general' | 'planner'; taskKey: string; description: string
   goalId: string; sourceIds: string[]; executionProfile: 'direct' | 'isolated'; priority: number
-  status: StepStatus; handoff?: string; nextWorker?: string; retryAfter?: number | null; failureCount?: number
+  status: StepStatus; handoff?: string; handoffPending?: boolean; nextWorker?: string; retryAfter?: number | null; failureCount?: number
   handoffRequest?: {summary:string;nextWorker?:string}
   cursor: { delivered: number; acknowledged: number }; createdAt: string; legacyAssignments?: Step[]; challengedAt?: string
 }
@@ -118,13 +118,12 @@ export interface Provider {
   models: { id: string; contextWindow?: number; maxTokens?: number; reasoning?: ReasoningPolicy; reasoningEfforts?: Record<string, string | null> | boolean | null; thinkingFormat?: string; api?: Provider['api']; baseUrl?: string; compat?: Record<string, unknown> }[]
 }
 export interface LlmPolling { enabled: boolean; models: Record<string, string[]>; cooldownMs?: number }
-/** Benchmark time strategy in minutes: stall tiers (tactical < secondAngle < general < park) and the final submission window. */
-export interface Tactics { tactical: number; secondAngle: number; general: number; park: number; submission: number }
-export const DEFAULT_TACTICS: Tactics = { tactical: 5, secondAngle: 10, general: 20, park: 30, submission: 20 }
+/** Benchmark time strategy in minutes: `tactical` is Worker inactivity; the stall tiers are secondAngle < general < park. */
+export interface Tactics { tactical: number; secondAngle: number; general: number; park: number }
+export const DEFAULT_TACTICS: Tactics = { tactical: 5, secondAngle: 10, general: 20, park: 30 }
 export interface EngineConfig {
   runFingerprint?: {sourceRoot:string;configHash:string}
   llmPolling?: LlmPolling
-  commanderInspection?: {active:number;idle:number}
   tactics?: Tactics
   maxBenchmarkTasks?: number | null
   taskLimits?: Record<string, {timeout:number;concludeTimeout:number}>

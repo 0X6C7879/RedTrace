@@ -9,10 +9,10 @@ import path from 'node:path'
 import os from 'node:os'
 import { Store } from '../src/store.ts'
 import { graphTools, graphUpdate } from '../src/runner.ts'
-import { tsecbenchQuery } from '../src/benchmark.ts'
+import { discoverBenchmarkTasks } from '../src/benchmark.ts'
 import type { EngineConfig, Worker, Step, Input } from '../src/types.ts'
 
-test('Commander only reads task list; platform lifecycle, hints and raw evidence are unavailable',async()=>{const root=mkdtempSync(path.join(os.tmpdir(),'legion-platform-')),skill=path.join(root,'skills/tsecbench-api');mkdirSync(skill+'/scripts',{recursive:true});writeFileSync(skill+'/scripts/tsecbench.py','import json,sys\nprint(json.dumps({"challenges":[]}))\n');const store=new Store(':memory:');try{const p=store.createProject({mode:'benchmark',title:'Benchmark',origin:'TSecBench authorized fixture',goal:'verify'}).project;new LegionStore(store).claimCommand();const tools=legionTools(store,'commander',store.projects()[0].id,null,()=>{},{workspaceRoot:root+'/workspaces'} as EngineConfig);assert((await tools.find(t=>t.name==='legion_platform_list')!.execute('list',{})).details);for(const name of ['legion_instance','legion_platform_hint','legion_read_run','legion_evidence_read','tsecbench_submit'])assert(!tools.some(t=>t.name===name));assert.equal(store.nodeCount(p.id,'fact'),1)}finally{store.close();rmSync(root,{recursive:true,force:true})}})
+test('Commander only reads task list; platform lifecycle, hints and raw evidence are unavailable',async()=>{const root=mkdtempSync(path.join(os.tmpdir(),'legion-platform-')),skill=path.join(root,'skills/tsecbench-api');mkdirSync(skill+'/scripts',{recursive:true});writeFileSync(skill+'/scripts/tsecbench.py','import json,sys\nprint(json.dumps({"challenges":[]}))\n');const store=new Store(':memory:');try{const p=store.createProject({mode:'benchmark',title:'Benchmark',origin:'TSecBench authorized fixture',goal:'verify'}).project;new LegionStore(store).claimCommand();const tools=legionTools(store,'commander',store.projects()[0].id,null,()=>{},{workspaceRoot:root+'/workspaces'} as EngineConfig);assert((await tools.find(t=>t.name==='legion_platform_list')!.execute('list',{})).details);for(const name of ['legion_instance','legion_platform_hint','legion_evidence_read','tsecbench_submit'])assert(!tools.some(t=>t.name===name));assert.equal(store.nodeCount(p.id,'fact'),1)}finally{store.close();rmSync(root,{recursive:true,force:true})}})
 
 test('TSecBench CLI adapter preserves SDK business errors without registering Worker platform tools', async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'tsecbench-errors-')), skill = path.join(root, 'skills', 'tsecbench-api')
@@ -27,7 +27,7 @@ test('TSecBench CLI adapter preserves SDK business errors without registering Wo
     const config={workspaceRoot:path.join(root,'workspaces'),maxSteps:null} as EngineConfig
     const tools=graphTools({store,run,worker,config,signal:new AbortController().signal},()=>{})
     assert.ok(!tools.some(tool=>tool.name.startsWith('tsecbench_')))
-    await assert.rejects(tsecbenchQuery(config,['list']), {
+    await assert.rejects(discoverBenchmarkTasks(store,config,project.id), {
       message:'VPN fixture returned 502', details:{ok:false,error:'VpnCheckError',message:'VPN fixture returned 502',code:'vpn_check_failed'},
     })
     assert.equal(store.project(project.id).factSeq,0)
@@ -105,12 +105,16 @@ test('TSecBench uses Python from inherited PATH', async () => {
   mkdirSync(path.join(skill, 'scripts'), { recursive: true })
   symlinkSync(python, path.join(root, 'python3'))
   writeFileSync(path.join(skill, 'SKILL.md'), 'fixture')
-  writeFileSync(path.join(skill, 'scripts', 'tsecbench.py'), 'import json,sys\nprint(json.dumps({"args":sys.argv[1:],"executable":sys.executable}))\n')
+  writeFileSync(path.join(skill, 'scripts', 'tsecbench.py'), 'import json,sys\nprint(json.dumps({"challenges":[],"args":sys.argv[1:],"executable":sys.executable}))\n')
   const previous = process.env.PATH
   try {
     process.env.PATH = root
     const config = { workspaceRoot: path.join(root, 'workspaces') } as EngineConfig
-    assert.deepEqual(await tsecbenchQuery(config, ['list']), { args: ['list'], executable: path.join(root, 'python3') })
+    const store = new Store(':memory:')
+    try {
+      const project = store.createProject({ mode: 'benchmark', title: 'fixture', origin: 'TSecBench', goal: 'check' }).project
+      assert.deepEqual(await discoverBenchmarkTasks(store, config, project.id), { challenges: [], args: ['list'], executable: path.join(root, 'python3') })
+    } finally { store.close() }
   } finally {
     if (previous === undefined) delete process.env.PATH
     else process.env.PATH = previous

@@ -12,14 +12,15 @@ test('Soldier native documents work; editable DSH settings hot-load Schema and d
  const root=mkdtempSync(path.join(os.tmpdir(),'coordinator-io-')),engine=await serveEngine({root,autoStart:false,port:0})
  const {Context}=await load('vendor/deepseek-harness/vendor/cordis/lib/index.js'),ctx=new Context()
  try{
-  for(const file of ['vendor/deepseek-harness/packages/session/session-projection/lib/index.js','vendor/deepseek-harness/packages/subprocess/subprocess-local/lib/index.js','packages/redtrace-dsh/lib/core.js'])await mount(ctx,file)
+  for(const file of ['vendor/deepseek-harness/packages/session/session-data-persisted/lib/index.js','vendor/deepseek-harness/packages/session/session-projection/lib/index.js','vendor/deepseek-harness/packages/subprocess/subprocess-local/lib/index.js','packages/redtrace-dsh/lib/core.js'])await mount(ctx,file)
   await mountToolSettings(ctx,engine)
-  const {createScope}=await load('vendor/deepseek-harness/packages/core/scope/lib/index.js'),{SessionId}=await load('vendor/deepseek-harness/packages/core/session/lib/index.js')
+  const {createScope}=await load('vendor/deepseek-harness/packages/core/scope/lib/index.js'),{buildSessionHeader,SessionId}=await load('vendor/deepseek-harness/packages/core/session/lib/index.js')
+  const createSession=async(id:string,meta:any)=>{const session=ctx.sessions.prepare(await ctx.sessionData.create(buildSessionHeader(SessionId(id),meta)),{mode:'create'});ctx.sessions.enter(session);ctx.sessions.announce(session);return session}
   let call=0
   for(const [mode,role] of [['benchmark','soldier'],['standard','worker']] as const){
    const p=engine.store.createProject({mode,title:role,origin:'local fixture',goal:'verify'}).project,graph=mode==='benchmark'?engine.store.createGraph(p.id,{taskKey:'fixture',title:'fixture',origin:'local',goal:'verify'}):engine.store.projectGraphs(p.id)[0],step=engine.store.forGraph(p.id,graph.id).addStep(p.id,{role,taskKey:'fixture',description:'native I/O',sourceIds:[graph.originId]}),run=engine.store.claim(p.id,'execute',{name:'fixture',backend:'mock'},step.id),c={sessionId:run.id},cwd=path.join(root,p.id);mkdirSync(cwd)
    const carrier=ctx.plugin({inject:['tools','systemPrompt'],apply(){}});await carrier.await()
-   const agent:any={options:{},session:ctx.sessions.create(SessionId(c.sessionId),{meta:{cwd}}),model:{current:()=>({provider:'fixture',model:'fixture'})}},scope=createScope(carrier.ctx,agent);agent.ctx=scope.ctx
+   const agent:any={options:{},session:await createSession(c.sessionId,{cwd}),model:{current:()=>({provider:'fixture',model:'fixture'})}},scope=createScope(carrier.ctx,agent);agent.ctx=scope.ctx
    await mountExecutionTools(scope.ctx,{task:{type:role,projectId:p.id,worker:'fixture'},cwd,sessionRoot:root,skillsDir:path.join(root,'skills'),available:(id:string)=>['redtrace-fs-search','redtrace-jobs'].includes(id)})
    scope.ctx.tools.restrict({allow:[]})
    const {ToolStep,AgentToolRegistry}=await load('vendor/deepseek-harness/packages/core/tools/lib/pipeline.js')
@@ -93,7 +94,7 @@ test('existing native Web session reloads common-env keys; an in-flight search k
    if(keys.length===1){entered();await held;assert.equal(init?.signal?.aborted,false)}
    return new Response(JSON.stringify({results:[]}))
   }
-  for(const file of ['vendor/deepseek-harness/packages/session/session-projection/lib/index.js','vendor/deepseek-harness/packages/subprocess/subprocess-local/lib/index.js','packages/redtrace-dsh/lib/core.js'])await mount(ctx,file)
+  for(const file of ['vendor/deepseek-harness/packages/session/session-data-persisted/lib/index.js','vendor/deepseek-harness/packages/session/session-projection/lib/index.js','vendor/deepseek-harness/packages/subprocess/subprocess-local/lib/index.js','packages/redtrace-dsh/lib/core.js'])await mount(ctx,file)
   handle=await ctx.get('agents').create({sessionId:'web-live-fixture',meta:{cwd:root},agentOptions:{provider:'fixture',model:'fixture'},setup:async(scoped:any)=>{
    await mountExecutionTools(scoped,{task:{type:'soldier',projectId:'fixture',worker:'fixture'},cwd:root,sessionRoot:root,skillsDir:root,available:(id:string)=>id==='redtrace-web',onRefresh:(fn:()=>Promise<void>)=>refresh=fn})
   }})

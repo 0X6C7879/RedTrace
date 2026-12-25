@@ -27,7 +27,7 @@ try {
   })
   const { Context } = await load('vendor/deepseek-harness/vendor/cordis/lib/index.js')
   ctx = new Context()
-  for (const file of ['vendor/deepseek-harness/packages/session/session-projection/lib/index.js', 'packages/redtrace-dsh/lib/core.js']) {
+  for (const file of ['vendor/deepseek-harness/packages/session/session-data-persisted/lib/index.js', 'vendor/deepseek-harness/packages/session/session-projection/lib/index.js', 'packages/redtrace-dsh/lib/core.js']) {
     const module = await load(file)
     await ctx.plugin(module.default ?? module).await()
   }

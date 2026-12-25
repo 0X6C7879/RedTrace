@@ -37,9 +37,10 @@ window.redtraceWorkbench = {
     if(completed===true)return 'completed';
     if(!g)return 'pending';
     if(completed==null&&(g.status==='completed'||p.goals.some(goal=>goal.id===g.goalId&&goal.status==='achieved')))return 'completed';
+    if(p.goals.some(goal=>goal.id===g.goalId&&goal.status==='cancelled'))return 'cancelled';
     const steps=p.steps.filter(s=>s.graphId===g.id);
     if(steps.some(s=>s.status==='running')||(p.runs||[]).some(r=>r.graphId===g.id&&r.status==='running'))return 'running';
-    if(steps.some(s=>s.status==='parked'))return 'parked';
+    if(steps.some(s=>s.status==='parked')||g.planner?.status==='parked')return 'parked';
     return 'pending';
   },
   benchmarkTasks(p){
@@ -49,14 +50,14 @@ window.redtraceWorkbench = {
   },
   benchmarkTaskSummary(p){
     const tasks=this.benchmarkTasks(p);
-    return tasks.length+' 道题 · '+[['completed','已完成'],['running','执行中'],['pending','未完成'],['parked','已搁置']].map(([status,label])=>tasks.filter(task=>task.status===status).length+' 道'+label).join(' · ');
+    return tasks.length+' 道题 · '+[['completed','已完成'],['running','执行中'],['pending','未完成'],['parked','已搁置'],['cancelled','已取消']].map(([status,label])=>tasks.filter(task=>task.status===status).length+' 道'+label).join(' · ');
   },
   filteredBenchmarkTasks(p){
     const order={running:0,completed:1};
     return this.benchmarkTasks(p).filter(task=>(!this.graphQuery||(task.title+' '+task.taskKey).toLowerCase().includes(this.graphQuery.toLowerCase()))&&(!this.graphStatusFilter||task.status===this.graphStatusFilter)).sort((a,b)=>(order[a.status]??2)-(order[b.status]??2)||(this.graphSort==='updatedAt'?(b.graph?.updatedAt??'').localeCompare(a.graph?.updatedAt??''):a.title.localeCompare(b.title)));
   },
-  benchmarkMetadataText(meta){return 'Flag（正确 / 总数） '+(meta?.correct_flag_count??'未知')+' / '+(meta?.flag_count??'未知')+' · 难度 '+(meta?.difficulty??'未知')+' · 总分 '+(meta?.total_score??'未知')},
-  benchmarkPlatformStatus(meta){return meta?.is_completed===true?'平台已完成':meta?.is_completed===false?'平台未完成':'平台状态未知'},
+  benchmarkMetadataText(meta){return 'Flag（正确 / 总数） '+(meta?.correct_flag_count??'未知')+' / '+(meta?.flag_count??'未知')+' · 难度 '+(meta?.difficulty??'未知')+' · 总分 '+(meta?.total_score??'未知')+(meta?.completionUnknown?' · 完成状态未知':'')+(meta?.closeError?' · 实例关闭失败':'')},
+  benchmarkPlatformStatus(meta){return meta?.completionUnknown?'完成状态未知':meta?.is_completed===true?'平台已完成':meta?.is_completed===false?'平台未完成':'平台状态未知'},
   conversationBenchmarkMetadata(){const task=this.workbench?.graphs?.find(g=>g.id===this.conversationGraphId());if(!task?.taskKey)return null;return this.legion?.projects?.find(p=>p.id===this.legionProjectId)?.platform?.[task.taskKey]??{}},
   conversationTaskState(){
     const graph=this.conversationGraphId();if(!graph)return null;

@@ -1,4 +1,5 @@
 import { executionRole } from '../../redtrace-dsh/src/roles.ts'
+import { TASK_PLUGINS } from '../../redtrace-dsh/src/task-plugins.ts'
 import { parkResumeWhenSchema } from './graph-contracts.ts'
 import { HttpError } from './types.ts'
 import { Type } from 'typebox'
@@ -93,9 +94,11 @@ export async function createEngine(options: { root: string; database?: string; c
   router.add('GET', '/v2/projects/:project/evidence/:artifact', c => new ProjectEvidence(c.url.searchParams.has('graphId')?store.forGraph(c.params.project,c.url.searchParams.get('graphId')!):store.forProject(c.params.project),configuration.workspaceRoot).readPage(c.params.project, c.params.artifact, queryNumber(c.url, 'offset', 0), queryNumber(c.url, 'length', 7600, 1, 7600), c.signal))
   router.add('GET', '/health', () => ({ status: 'ok', engine: 'fgs', node: process.versions.node, schema: 2 }))
   configRoutes(router, configuration, options.probeModel, options.discoverModels)
-  const dshUpdate = await dshUpdateRoutes(router, path.resolve(process.env.REDTRACE_SOURCE_ROOT || root), scheduler)
+  const sourceRoot = path.resolve(process.env.REDTRACE_SOURCE_ROOT || root)
+  const dshUpdate = await dshUpdateRoutes(router, sourceRoot, scheduler)
   auditRoutes(router, store, configuration.workspaceRoot)
-  const capabilities = new Capabilities(managed, root)
+  const pluginSkills = TASK_PLUGINS.map(plugin => ({ plugin: plugin.id, skillsDir: path.join(sourceRoot, plugin.skillsDir) }))
+  const capabilities = new Capabilities(managed, root, pluginSkills, adapterGate)
   capabilities.initialize(root)
   capabilityRoutes(router, capabilities)
   consoleRoutes(router, store, configuration, options.runtimeCatalog)

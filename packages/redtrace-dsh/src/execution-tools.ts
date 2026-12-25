@@ -256,7 +256,7 @@ export async function mountExecutionTools(scoped: ScopedContext, config: Executi
     try { shellFiber = await mount(scoped, shellTool, { enableRunInBackground: enabled }); background = enabled }
     catch (error) { shellFiber = await mount(scoped, shellTool, { enableRunInBackground: background }); throw error }
   }
-  let webSearch: CordisFiber | undefined, webSearchKeys = ''
+  let webScope: ScopedContext | undefined, webSearch: CordisFiber | undefined, webTool: CordisFiber | undefined, webSearchKeys = '', webSearchEnabled = false
   const stacks: Array<[string, (use: Use) => Promise<unknown>]> = [
     ['redtrace-spill', use => use(scoped, 'packages/redtrace-dsh/lib/spill.js', { sessionRoot: config.sessionRoot })],
     ...TASK_PLUGINS.map(entry => [entry.id, (use: Use) => use(scoped, entry.modulePath, { cwd: config.cwd, toolEnabled: config.toolEnabled })] as [string, (use: Use) => Promise<unknown>]),
@@ -264,13 +264,13 @@ export async function mountExecutionTools(scoped: ScopedContext, config: Executi
       `redtrace-${family}`, (use: Use) => use(scoped, `packages/redtrace-dsh/lib/${family}.js`, { toolEnabled: config.toolEnabled }),
     ] as [string, (use: Use) => Promise<unknown>]) : []),
     ['redtrace-web', async use => {
-      const scope = scoped.isolate('web').isolate('settings')
-      await use(scope, `${VENDOR}/web/web/lib/index.js`, { searchProvider: 'web-search-free', fetchProvider: 'http' })
-      const keys = webSearchFreeConfig()
-      webSearch = await use(scope, 'packages/redtrace-engine/node_modules/dsh-web-search-free/dist/index.js', keys)
-      webSearchKeys = JSON.stringify(keys)
-      await use(scope, `${VENDOR}/web/web-fetch-http/lib/index.js`)
-      await use(scope, `${VENDOR}/web/tool-web/lib/index.js`, { fetch: true, searchTimeoutMs: 60000 })
+      webScope = scoped.isolate('web').isolate('settings')
+      await use(webScope, `${VENDOR}/web/web/lib/index.js`, { searchProvider: 'web-search-free', fetchProvider: 'http' })
+      const keys = webSearchFreeConfig(), hasSearch = Boolean(config.onSchemas) || Object.keys(keys).length > 0
+      webSearch = await use(webScope, 'packages/redtrace-engine/node_modules/dsh-web-search-free/dist/index.js', keys)
+      webSearchKeys = JSON.stringify(keys); webSearchEnabled = hasSearch
+      await use(webScope, `${VENDOR}/web/web-fetch-http/lib/index.js`)
+      webTool = await use(webScope, `${VENDOR}/web/tool-web/lib/index.js`, { search: hasSearch, fetch: true, searchTimeoutMs: 60000 })
     }],
     ['redtrace-fs-search', use => use(scoped, `${VENDOR}/fs/tool-fs-search/lib/index.js`, { sampleOverCapGlobResults: false })],
     ['redtrace-terminal', async use => {
@@ -308,11 +308,27 @@ export async function mountExecutionTools(scoped: ScopedContext, config: Executi
       if(signature!==familySettings){await remove('redtrace-webshell');await remove('redtrace-c2');familySettings=signature}
       for (const [id, add] of stacks) {
         if (available(id)) await install(id, add)
-        else await remove(id)
+        else {
+          await remove(id)
+          if (id === 'redtrace-web') { webScope = undefined; webSearch = undefined; webTool = undefined; webSearchKeys = ''; webSearchEnabled = false }
+        }
       }
-      if (available('redtrace-web') && webSearch) {
-        const keys = webSearchFreeConfig(), signature = JSON.stringify(keys)
-        if (signature !== webSearchKeys) { await webSearch.update(keys); webSearchKeys = signature }
+      if (available('redtrace-web') && webSearch && webScope) {
+        const keys = webSearchFreeConfig(), signature = JSON.stringify(keys), hasSearch = Boolean(config.onSchemas) || Object.keys(keys).length > 0
+        if (signature !== webSearchKeys) {
+          await webSearch.update(keys)
+          webSearchKeys = signature
+          if (hasSearch !== webSearchEnabled) {
+            const fibers = active.get('redtrace-web')
+            if (webTool) {
+              if (fibers) { const idx = fibers.indexOf(webTool); if (idx >= 0) fibers.splice(idx, 1) }
+              await webTool.dispose()
+            }
+            webTool = await mount(webScope, `${VENDOR}/web/tool-web/lib/index.js`, { search: hasSearch, fetch: true, searchTimeoutMs: 60000 })
+            fibers?.push(webTool)
+            webSearchEnabled = hasSearch
+          }
+        }
       }
     })
     last = next

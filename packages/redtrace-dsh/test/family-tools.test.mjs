@@ -239,3 +239,16 @@ test('domainTools propagates maximum timeoutMs across member tools', () => {
   assert.equal(aggregated.length, 1)
   assert.equal(aggregated[0].timeoutMs, 310_000)
 })
+
+test('domainTools strips empty sibling-action placeholders without weakening non-empty or unknown key validation', () => {
+  const seen = []
+  const tools = domainTools([
+    { name: 'legion_inbox', description: 'read', parameters: { type: 'object', properties: {}, required: [] }, execute: args => { seen.push(args); return [] } },
+    { name: 'legion_message', description: 'send', parameters: { type: 'object', properties: { receiver: { type: 'string' }, content: { type: 'string' } }, required: ['receiver', 'content'] }, execute: args => args },
+  ])
+  const messages = tools.find(t => t.name === 'legion_messages')
+  assert.deepEqual(messages.execute({ action: 'read', receiver: '', content: '' }), [])
+  assert.deepEqual(seen, [{}])
+  assert.throws(() => messages.execute({ action: 'read', receiver: 'non-empty' }), /Invalid arguments/)
+  assert.throws(() => messages.execute({ action: 'read', unknown: '' }), /Invalid arguments/)
+})

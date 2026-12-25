@@ -73,7 +73,7 @@ test('malformed platform lists fail explicitly rather than reporting zero tasks'
  mkdirSync(path.dirname(script),{recursive:true});writeFileSync(script,'import json\nprint(json.dumps({"ok":True,"unexpected":[]}))\n')
  const store=new Store(':memory:'),p=store.createProject({mode:'benchmark',title:'shape',origin:'TSecBench',goal:'verify'}).project
  new LegionStore(store);t.after(()=>{store.close();rmSync(root,{recursive:true,force:true})})
- await assert.rejects(discoverBenchmarkTasks(store,{workspaceRoot:root+'/workspaces'} as any,p.id),/TSecBench task list is missing challenges/)
+ await assert.rejects(discoverBenchmarkTasks(store,{workspaceRoot:root+'/workspaces'} as any,p.id),/Platform task list is missing challenges/)
  assert.equal(store.projectGraphs(p.id).length,0)
  writeFileSync(script,'import json\nprint(json.dumps({"ok":True,"challenges":[]}))\n')
  assert.deepEqual((await discoverBenchmarkTasks(store,{workspaceRoot:root+'/workspaces'} as any,p.id)).challenges,[])
@@ -109,7 +109,7 @@ test('escalation uses progress age, gives a General mid-chain time, and never du
   store.db.prepare('INSERT INTO legion_tasks VALUES (?,?,?)').run(p.id,'T',JSON.stringify({difficulty:'medium'}))
   const mission={role:'soldier' as const,taskKey:'T',description:'first angle',sourceIds:[graph.originId]},first=spawnTask(legion,p.id,mission),run=store.claim(p.id,'execute',{name:'fixture',backend:'mock'},first.id),at=Date.now()
   const age=(minutes:number)=>{run.startedAt=new Date(at-minutes*60000).toISOString();store.saveRun(run);store.db.prepare("UPDATE events SET created_at=? WHERE type='execute.started' AND json_extract(data,'$.runId')=?").run(run.startedAt,run.id)}
-  for(const [minutes,recommendation] of [[6,'tactical'],[10,'second-angle'],[19,'second-angle'],[20,'general'],[29,'general']] as const){age(minutes);assert.equal(legion.tactics(p.id,at)[0].recommendation,recommendation)}
+  for(const [minutes,recommendation] of [[6,'working'],[10,'second-angle'],[19,'second-angle'],[20,'general'],[29,'general']] as const){age(minutes);assert.equal(legion.tactics(p.id,at)[0].recommendation,recommendation)}
   age(15);spawnTask(legion,p.id,{...mission,description:'second angle'})
   assert.equal(spawnTask(legion,p.id,{...mission,description:'third angle'}).role,'soldier','distinct specialist angles are bounded by configured capacity, not a new hard cap')
   age(30);const general=spawnTask(legion,p.id,{...mission,role:'general',description:'upgrade'}),g=store.forGraph(p.id,graph.id).claim(p.id,'plan',{name:'fixture',backend:'mock'})
@@ -138,7 +138,7 @@ test('historical classification stays readable but neither sibling hints nor Sco
  assert.throws(()=>legion.spawn(p.id,{role:'scout' as never,taskKey:'source',description:'retired',sourceIds:[a.originId]}),/Scout is retired/)
 })
 
-test('80% context and major decisions checkpoint full STATE without recursive growth', async t => {
+test('70% context and major decisions checkpoint full STATE without recursive growth', async t => {
   const store=new Store(':memory:'),p=store.createProject({mode:'benchmark',title:'STATE',origin:'local',goal:'verify'}).project,legion=new LegionStore(store,p.id)
   t.after(()=>store.close());legion.claimCommand();legion.saveState(p.id,'commander','allocation; parked blocker; intel; queue; exact next move')
   const graph=store.createGraph(p.id,{taskKey:'T',title:'fixture',origin:'local',goal:'verify'}),{legionTools}=await import('../src/legion-tools.ts')
@@ -146,14 +146,14 @@ test('80% context and major decisions checkpoint full STATE without recursive gr
   await tool.execute('spawn',{role:'soldier',taskKey:'T',mission:'solve'})
   assert.equal(JSON.parse(legion.campaign().state).reason,'legion_spawn')
   const {mountLegionContext}=await import(new URL('../compat/legion-context.mjs',import.meta.url).href),listeners=new Map<string,any[]>(),messages:string[]=[]
-  const scoped={on(name:string,fn:any){listeners.set(name,[...(listeners.get(name)??[]),fn])}},ctx={get(name:string){return name==='tokenMeter'?{measure(){return{totalTokens:80}}}:{resolveModelInfo(){return{context:{contextWindow:100}}}}}}
+  const scoped={on(name:string,fn:any){listeners.set(name,[...(listeners.get(name)??[]),fn])}},ctx={get(name:string){return name==='tokenMeter'?{measure(){return{totalTokens:70}}}:{resolveModelInfo(){return{context:{contextWindow:100}}}}}}
   mountLegionContext(scoped,ctx,{store:store.forProject(p.id),legion,message:(s:string)=>s})
   await listeners.get('agent/request')![0]({agent:{status:'running',inject:(m:string)=>messages.push(m)}},()=>{})
   for(const f of listeners.get('session/event')!)await f({}, {type:'request/header',data:{header:{config:{}}}})
-  const state=JSON.parse(legion.campaign().state);assert.equal(state.reason,'context-80-percent');assert.match(state.notes,/exact next move/);assert.equal(state.board,'legion_inspect(action=board)');assert(!('tasks' in state));assert.equal(messages.length,1)
+  const state=JSON.parse(legion.campaign().state);assert.equal(state.reason,'context-70-percent');assert.match(state.notes,/exact next move/);assert.equal(state.board,'legion_inspect(action=board)');assert(!('tasks' in state));assert.equal(messages.length,1)
   legion.checkpointState(p.id,'repeat');assert.equal(JSON.parse(legion.campaign().state).notes,state.notes)
   const waiting=await legionTools(store,'commander',p.id,null,()=>{}).find(t=>t.name==='legion_wait')!.execute('wait',{through:0})
-  assert.equal((waiting.details as any).sleepSeconds,60)
+  assert.equal((waiting.details as any).waiting,true)
 })
 
 test('Benchmark Worker mailbox still wakes immediately',async t=>{
@@ -179,11 +179,34 @@ test('Scheduler Watchdog continues settled model recovery beyond three attempts 
   }finally{await scheduler.close()}
 })
 
+test('Scheduler launch order defers a second-angle helper (priority -1) behind an untouched question when a Worker slot is scarce',async t=>{
+  const{Scheduler}=await import('../src/scheduler.ts'),store=new Store(':memory:'),p=store.createProject({mode:'benchmark',title:'priority',origin:'local',goal:'verify'}).project
+  t.after(()=>store.close());const legion=new LegionStore(store,p.id)
+  const settle=async()=>{for(let i=0;i<10;i++)await new Promise(r=>setImmediate(r))}
+  const a=store.createGraph(p.id,{taskKey:'A',title:'A',origin:'local',goal:'verify'})
+  const original=legion.spawn(p.id,{role:'soldier',taskKey:'A',description:'original angle',sourceIds:[a.originId]})
+  const scheduler=new Scheduler(store,{workers:[{name:'fixture',backend:'mock',enabled:true,roles:['soldier'],maxRunning:5,priority:0}],maxProjectWorkers:2,maxRunningProjects:1,maxBenchmarkTasks:2,workspaceRoot:'/unused'} as any,
+    async({signal})=>new Promise<void>(resolve=>signal.addEventListener('abort',()=>resolve())))
+  try{
+    scheduler.start();await settle()
+    assert.equal((store.node(p.id,original.id,'step') as any).status,'running','A already holds one of the two Worker slots, like a stalled task left running')
+    // dispatchBenchmark now queues the helper unconditionally (reinforcement is a per-task call, not rationed
+    // against board-wide capacity); priority:-1 is what must keep it behind an untouched question at launch time.
+    const helper=legion.spawn(p.id,{role:'soldier',taskKey:'A',description:'second angle',sourceIds:[a.originId],priority:-1})
+    const b=store.createGraph(p.id,{taskKey:'B',title:'B',origin:'local',goal:'verify'})
+    const untouched=legion.spawn(p.id,{role:'soldier',taskKey:'B',description:'untouched question',sourceIds:[b.originId]})
+    scheduler.wake();await settle()
+    assert.equal((store.node(p.id,untouched.id,'step') as any).status,'running','the untouched question gets the one free slot ahead of a reinforcement')
+    assert.equal((store.node(p.id,helper.id,'step') as any).status,'pending','the helper waits; it never steals a slot from a question nobody has started')
+    assert.equal((store.node(p.id,original.id,'step') as any).status,'running')
+  }finally{await scheduler.close()}
+})
 
-test('native Commander patrol clock, per-Project concurrency and 15-second bounded recovery', {timeout:90000},async()=>{
+
+test('native Commander runs on messages only, per-Project concurrency and 15-second bounded recovery', {timeout:90000},async()=>{
   const {execFile}=await import('node:child_process'),{promisify}=await import('node:util')
   const result=await promisify(execFile)(process.execPath,[new URL('./benchmark-controller.fixture.mjs',import.meta.url).pathname],{maxBuffer:2*1024*1024})
-  assert.match(result.stdout,/BENCHMARK_PATROL=true/);assert.match(result.stdout,/waiting_capacity_released=true/);assert.match(result.stdout,/native_recovery_continues=true/)
+  assert.match(result.stdout,/BENCHMARK_EVENT_COMMANDER=true/);assert.match(result.stdout,/DISPATCH_WITHOUT_COMMANDER=true/);assert.match(result.stdout,/waiting_capacity_released=true/);assert.match(result.stdout,/native_recovery_continues=true/)
 })
 
 test('native pause excludes offline time but retains prior active stagnation for escalation',t=>{
@@ -274,6 +297,11 @@ test('Standard mode bounds permanent credential/request failures across enabled 
   }
   const fallback = recoveryWorker(singleWorkerConfig, singleWorkerConfig.workers[0], { provider: 'p1', model: 'm1' }, 'worker')
   assert.deepEqual([fallback.provider, fallback.model], ['p1', 'm1-unused'])
+  const pollingFiltered = recoveryWorker({
+    ...singleWorkerConfig,
+    llmPolling: { enabled: true, models: { m1: ['p1'], 'm1-unused': [], m2: ['p2'] } },
+  }, singleWorkerConfig.workers[0], { provider: 'p1', model: 'm1' }, 'worker')
+  assert.deepEqual([pollingFiltered.provider, pollingFiltered.model], ['p2', 'm2'])
 
   const store = new Store(':memory:')
   t.after(() => store.close())
@@ -314,6 +342,73 @@ test('Standard mode bounds permanent credential/request failures across enabled 
     assert.notEqual(authRoutes[1], authRoutes[2])
     assert.equal((store.node(p.id, badReqStep.id, 'step') as any).status, 'blocked')
     assert.equal((store.node(p.id, authStep.id, 'step') as any).status, 'blocked')
+  } finally {
+    await scheduler.close()
+  }
+})
+
+test('HTTP 402 normalizes to QUOTA_EXCEEDED, holds slot until Watchdog recovery, and avoids cascading onto the exhausted route', async t => {
+  const { Scheduler } = await import('../src/scheduler.ts')
+  const { normalizeFailureCode } = await import('../src/model-recovery.ts')
+  assert.equal(normalizeFailureCode({ code: 'PI_AI_ERROR', message: '402 {"error":{"message":"Budget pool quota has been exhausted"}}' }), 'QUOTA_EXCEEDED')
+  assert.equal(normalizeFailureCode({ code: 'PI_AI_ERROR', message: 'Error (HTTP 402, request id abc)' }), 'QUOTA_EXCEEDED')
+  assert.equal(normalizeFailureCode({ code: 'PI_AI_ERROR', status: 402, message: 'exhausted' }), 'QUOTA_EXCEEDED')
+  assert.equal(normalizeFailureCode({ code: 'PI_AI_ERROR', status: 404, message: 'not found 402' }), 'PI_AI_ERROR')
+  assert.equal(normalizeFailureCode({ code: 'PI_AI_ERROR', message: '500 request id 402999' }), 'PI_AI_ERROR')
+
+  const store = new Store(':memory:')
+  t.after(() => store.close())
+  const legion = new LegionStore(store)
+  const p = store.createProject({ mode: 'benchmark', title: 'quota-cascade', origin: 'local', goal: 'verify' }).project
+  const gA = store.createGraph(p.id, { taskKey: 'A', title: 'A', origin: 'local', goal: 'solve A' })
+  const gB = store.createGraph(p.id, { taskKey: 'B', title: 'B', origin: 'local', goal: 'solve B' })
+  const config = {
+    providers: {
+      magpie: { api: 'anthropic-messages', baseUrl: 'http://127.0.0.1', models: [{ id: 'exhausted-m' }, { id: 'healthy-m' }] },
+    },
+    workers: [
+      { name: 'soldier', backend: 'mock', provider: 'magpie', model: 'exhausted-m', enabled: true, roles: ['soldier'], maxRunning: 2, priority: 0 },
+    ],
+    maxProjectWorkers: 2, maxRunningProjects: 1, maxBenchmarkTasks: 1, maxSteps: 2, workspaceRoot: '/unused',
+  } as any
+  legion.dispatchBenchmark(p.id, config, false)
+  const observed: Array<{ taskKey: string; model?: string }> = []
+  const scheduler = new Scheduler(store, config, async ({ run }) => {
+    const step = store.node<any>(p.id, run.stepId!, 'step')
+    observed.push({ taskKey: step.taskKey, model: run.model })
+    if (run.model === 'exhausted-m') {
+      const saved = store.run(run.id)
+      saved.failureCode = normalizeFailureCode({ code: 'PI_AI_ERROR', message: '402 Budget pool quota has been exhausted' })
+      saved.checkpoint = { sessionId: run.id }
+      store.saveRun(saved)
+      throw new Error('402 Budget pool quota has been exhausted')
+    }
+    store.forGraph(p.id, step.graphId).addFact(p.id, `solved ${step.taskKey}`, { runId: run.id })
+  })
+  const settle = async () => { for (let i = 0; i < 12; i++) await new Promise(r => setImmediate(r)) }
+  try {
+    scheduler.start(); await settle()
+    assert.deepEqual(observed, [{ taskKey: 'A', model: 'exhausted-m' }])
+    // Before Watchdog runs, A's recoverable failure must still hold the slot and block cascading into B.
+    const cap = new LegionStore(store, p.id).questionCapacity(1)
+    assert.equal(cap.activeTasks, 1)
+    assert.deepEqual(cap.unassignedTaskKeys, ['B'])
+    legion.dispatchBenchmark(p.id, config, false)
+    assert.equal(store.forGraph(p.id, gB.id).nodes(p.id, ['step']).length, 0)
+    // Watchdog rotates A to healthy-m; once A finishes, fresh dispatch of B must skip exhausted-m directly.
+    scheduler.watchdog()
+    const stepA = store.forGraph(p.id, gA.id).nodes<any>(p.id, ['step'])[0]
+    assert.equal(stepA.status, 'paused')
+    stepA.retryAfter = Date.now() - 1; store.saveNode(stepA); scheduler.wake()
+    await settle()
+    assert.equal(store.node<any>(p.id, stepA.id, 'step').status, 'done')
+    legion.dispatchBenchmark(p.id, config, false)
+    scheduler.wake(); await settle()
+    assert.deepEqual(observed, [
+      { taskKey: 'A', model: 'exhausted-m' },
+      { taskKey: 'A', model: 'healthy-m' },
+      { taskKey: 'B', model: 'healthy-m' },
+    ])
   } finally {
     await scheduler.close()
   }

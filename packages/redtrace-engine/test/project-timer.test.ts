@@ -5,7 +5,6 @@ import path from 'node:path'
 import test from 'node:test'
 import { LegionStore } from '../src/legion-store.ts'
 import { Store } from '../src/store.ts'
-import { DEFAULT_TACTICS } from '../src/types.ts'
 
 test('Project run time counts only active segments and the submission window follows the configured minutes', t => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'project-timer-')), file = path.join(root, 'engine.db')
@@ -23,8 +22,6 @@ test('Project run time counts only active segments and the submission window fol
 
   const legion = new LegionStore(store, id)
   assert.equal(legion.setDeadline(Date.now() + 30 * 60_000).phase, 'campaign')
-  store.tactics = () => ({ ...DEFAULT_TACTICS, submission: 60 })
-  assert.equal(legion.budget().phase, 'submission')
 
   store.db.close(); store = new Store(file)
   const reopened = store.project(id)

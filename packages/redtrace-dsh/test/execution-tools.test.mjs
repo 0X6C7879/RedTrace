@@ -53,9 +53,10 @@ async function createHost() {
   const { Context } = await load('vendor/deepseek-harness/vendor/cordis/lib/index.js')
   const core = await load('packages/redtrace-dsh/lib/core.js')
   const subprocess = await load(`${VENDOR}/subprocess/subprocess-local/lib/index.js`)
+  const sessionData = await load(`${VENDOR}/session/session-data-persisted/lib/index.js`)
   const projections = await load(`${VENDOR}/session/session-projection/lib/index.js`)
   const ctx = new Context()
-  for (const module of [projections, subprocess, core]) {
+  for (const module of [sessionData, projections, subprocess, core]) {
     await withTimeout(ctx.plugin(module.default ?? module).await(), `host ${module.name ?? 'core'} mount`)
   }
   for (let i = 0; i < 500 && (ctx.get('tools') === undefined || ctx.get('agents') === undefined); i++) {
@@ -64,6 +65,15 @@ async function createHost() {
   assert.ok(ctx.get('tools') !== undefined, 'tools service must activate')
   assert.ok(ctx.get('agents') !== undefined, 'agents service must activate')
   return ctx
+}
+
+async function createSession(host, meta = {}) {
+  const { buildSessionHeader, SessionId } = await load(`${VENDOR}/core/session/lib/index.js`)
+  const data = await host.sessionData.create(buildSessionHeader(SessionId(randomUUID()), meta))
+  const session = host.sessions.prepare(data, { mode: 'create' })
+  host.sessions.enter(session)
+  host.sessions.announce(session)
+  return session
 }
 
 /** Real Execute Agent, including native per-Agent capability readiness. */
@@ -100,15 +110,18 @@ test('capability stacks mount into concurrent Execute scopes and expose their to
 
   const baseline = [shellName, 'skill']
   assert.equal(host.tools.get('apply_patch', direct.key), undefined, 'write/edit remain the product file-mutation interface')
-  const stacks = ['job_output', 'job_list', 'job_kill', 'web_search', 'web_fetch',
+  const searchKeyNames = ['TINYFISH_API_KEY', 'ANYSEARCH_API_KEY', 'EXA_API_KEY', 'TAVILY_API_KEY', 'FIRECRAWL_API_KEY', 'BRAVE_API_KEY', 'SERPAPI_API_KEY', 'JINA_API_KEY']
+  const hasSearchKey = searchKeyNames.some(k => Boolean(process.env[k]?.trim()))
+  const stacks = ['job_output', 'job_list', 'job_kill', 'web_fetch',
     'glob', 'grep', 'terminal_open', 'terminal_send', 'terminal_read', 'terminal_signal', 'terminal_close', 'terminal_list']
   for (const session of [direct, isolated]) {
     for (const name of [...baseline, ...stacks]) {
       assert.ok(host.tools.get(name, session.key) !== undefined, `${session.cwd}: ${name} must be visible`)
     }
+    assert.equal(host.tools.get('web_search', session.key) !== undefined, hasSearchKey, `${session.cwd}: web_search visibility follows search key config`)
     assert.equal(host.tools.get('run_code', session.key), undefined, `${session.cwd}: run_code must stay unmounted even with every capability enabled`)
   }
-  for (const name of stacks) {
+  for (const name of [...stacks, 'web_search']) {
     assert.equal(host.tools.get(name, bare.key), undefined, `${name} must stay unmounted when gated off`)
   }
   assert.equal(host.tools.get('run_code', bare.key), undefined, 'run_code must stay unmounted when gated off')
@@ -144,10 +157,21 @@ test('running Execute session gains and loses plugin tools without restarting', 
   await session.refresh()
   assert.equal(bash(), originalBash, 'unchanged plugin state must not remount tools')
 
+  const searchKeyNames = ['TINYFISH_API_KEY', 'ANYSEARCH_API_KEY', 'EXA_API_KEY', 'TAVILY_API_KEY', 'FIRECRAWL_API_KEY', 'BRAVE_API_KEY', 'SERPAPI_API_KEY', 'JINA_API_KEY']
+  const savedKeys = Object.fromEntries(searchKeyNames.map(k => [k, process.env[k]]))
+  for (const k of searchKeyNames) delete process.env[k]
+  t.after(() => { for (const [k, v] of Object.entries(savedKeys)) { if (v === undefined) delete process.env[k]; else process.env[k] = v } })
+
   for (const id of ['redtrace-web', 'redtrace-jobs', 'redtrace-fs-search', 'redtrace-terminal', 'redtrace-spill', 'redtrace-tool-timeout', 'redtrace-lsp']) enabled.add(id)
-  await withTimeout(session.refresh(), 'hot enable')
-  for (const name of ['web_search', 'web_fetch', 'job_output', 'glob', 'grep', 'terminal_open']) assert.equal(visible(name), true, name)
+  await withTimeout(session.refresh(), 'hot enable without search key')
+  assert.equal(visible('web_search'), false, 'web_search stays hidden until a search API key is configured')
+  for (const name of ['web_fetch', 'job_output', 'glob', 'grep', 'terminal_open']) assert.equal(visible(name), true, name)
   assert.equal(JSON.stringify(bash().parameters).includes('run_in_background'), true)
+  assert.doesNotMatch(await prompt(), /web_search/)
+
+  process.env.EXA_API_KEY = 'fixture-key'
+  await withTimeout(session.refresh(), 'hot enable search key')
+  assert.equal(visible('web_search'), true)
   assert.match(await prompt(), /web_search/)
   const enabledBash = bash(), enabledWeb = host.tools.get('web_search', session.key)
   await session.refresh()
@@ -163,6 +187,10 @@ test('running Execute session gains and loses plugin tools without restarting', 
   enabled.add('redtrace-web')
   await withTimeout(session.refresh(), 'hot re-enable')
   assert.equal(visible('web_search'), true)
+  delete process.env.EXA_API_KEY
+  await withTimeout(session.refresh(), 'hot disable search key')
+  assert.equal(visible('web_search'), false)
+  assert.equal(visible('web_fetch'), true)
 })
 
 test('Spill is Execute-only, session-isolated, hot-reloadable and preserves evidence recovery', async t => {
@@ -180,7 +208,7 @@ test('Spill is Execute-only, session-isolated, hot-reloadable and preserves evid
   let callId = 0
   for (const type of ['commander', 'general', 'soldier', 'soldier']) {
     const carrier = host.plugin({ inject: ['tools', 'systemPrompt'], apply() {} }); await carrier.await()
-    const agent = { options: {}, session: host.sessions.create(undefined, { meta: { cwd: root } }) }
+    const agent = { options: {}, session: await createSession(host, { cwd: root }) }
     const scope = createScope(carrier.ctx, agent)
     let scoped = scope.ctx, refresh = async () => {}
     agent.ctx = scoped
@@ -387,7 +415,7 @@ test('native conclude submits a Fact and finishes directly while keeping externa
   t.after(async () => { await host.fiber.dispose(); rmSync(root, { recursive: true, force: true }) })
   const { createScope } = await load(`${VENDOR}/core/scope/lib/index.js`)
   const carrier = host.plugin({ inject: ['tools', 'systemPrompt'], apply() {} }); await carrier.await()
-  const agent = { options: {}, session: host.sessions.create(undefined, { cwd: root }) }
+  const agent = { options: {}, session: await createSession(host, { cwd: root }) }
   const scope = createScope(carrier.ctx, agent); agent.ctx = scope.ctx
   let refresh, closing = false, facts = 0, completed = false, externalCalls = 0
   await mountExecutionTools(scope.ctx, { cwd: root, sessionRoot: root, skillsDir: root, task: { type: 'soldier', executionProfile: 'direct' }, available: id => id === 'redtrace-ptc', onRefresh: value => { refresh = value } })

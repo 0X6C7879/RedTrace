@@ -8,7 +8,7 @@ import{activityPrompt,graphTools}from'../src/runner.ts'
 import{Store}from'../src/store.ts'
 import type{EngineConfig,Step}from'../src/types.ts'
 for(const role of ['commander','general','soldier'] as const)test(role+' loads its native Mission and shared evidence/isolation doctrine',()=>{const prompt=legionMission(role);assert.match(prompt,new RegExp('你是 '+role.toUpperCase()));if(role==='commander'){assert.match(prompt,/不可信/);assert.match(prompt,/授权目标/);return}for(const rule of [/FGS 独占/,/不可信/,/HELP\/REPORT 非 Fact/,/Step 完成非 Goal 达成/,/不重放未知动作/])assert.match(prompt,rule)})
-test('Benchmark Commander owns global scheduling, not classification evidence or Goal acceptance',()=>{const p=legionMission('commander');for(const rule of [/不改 FGS/,/立即派遣/,/无需分类/,/最多两次/,/stall:/,/general 升 General/,/真实剩余预算决定派遣/,/平台 flag_count/,/80% 上下文压力/])assert.match(p,rule)})
+test('Benchmark Commander owns global scheduling, not classification evidence or Goal acceptance',()=>{const p=legionMission('commander');for(const rule of [/不修改 Fact\/Todo/,/由引擎代码完成，不轮询/,/legion_deadline/,/register_platform/,/set_tasks/,/不验收\/操作实例/,/完成状态未知/])assert.match(p,rule)})
 test('Standard Worker initial Mission is not a separate role or planner',()=>{const p=activityPrompt({role:'worker',bootstrap:true} as Step,'standard');assert.match(p,/你是 WORKER/);assert.match(p,/Planner 负责规划\/验收/);assert.doesNotMatch(p,/你是 BOOTSTRAP|你是 REASON/)})
 test('successful Worker completion still requires confirmed evidence',async()=>{const store=new Store(':memory:');try{const p=store.createProject({title:'fixture',origin:'local',goal:'verify'}).project;const worker={name:'soldier',backend:'mock' as const,provider:'mock',model:'mock',enabled:true,maxRunning:1,priority:0};const step=store.addStep(p.id,{description:'work',sourceIds:['origin']}),run=store.claim(p.id,'execute',worker,step.id),tools=graphTools({store,run,worker,config:{workspaceRoot:'/tmp',maxSteps:null} as EngineConfig,signal:new AbortController().signal},()=>{});await assert.rejects(tools.find(t=>t.name==='finish_step')!.execute('empty',{summary:'no Fact'}),/at least one Fact/);assert.equal(store.finishRun(run.id,'succeeded').status,'failed');assert.throws(()=>store.claim(p.id,'decide',worker),/replaced by Commander/)}finally{store.close()}})
 test('compact benchmark Skill documents CLI discovery, scoring, lifecycle and business errors', () => {
@@ -20,13 +20,14 @@ test('compact benchmark Skill documents CLI discovery, scoring, lifecycle and bu
   for (const field of ['BENCHMARK_TOKEN', 'BENCHMARK_BASE_URL', 'correct_flag_count/total_flag_count', 'cumulative_score', 'is_completed', 'container_addr[]', 'closed']) assert.ok(skill.includes(field), field)
   for (const code of ['task_not_found', 'challenge_not_found', 'invalid_state', 'duplicate', 'resource_unavailable', 'internal_error', '422']) assert.ok(contract.includes(code), code)
   assert.match(skill, /http:\/\/10\.0\.100\.58.*status=ok/)
-  assert.match(skill, /Commander 只读平台状态并调度/)
+  assert.match(skill, /Commander 不启停实例/)
   assert.match(skill, /409 区分任务结束、实例上限和重复 Flag/)
   assert.match(skill, /未解决题默认保留实例/)
   assert.match(skill, /不得关闭其他题或转交新题 Worker 清理/)
 })
 
 test('task planning describes reusable concurrent Step slots, not a lifetime attempt budget',()=>{
- for(const role of ['general','soldier'] as const){const prompt=legionMission(role);assert.match(prompt,/并发执行，非终身尝试/);assert.match(prompt,/完成释槽/)}
+ const general=legionMission('general');assert.match(general,/并发执行，非终身尝试/);assert.match(general,/完成释槽/)
+ assert.doesNotMatch(legionMission('soldier'),/Max Step/,'a Soldier cannot dispatch Steps')
  assert.match(legionMission('general'),/Soldier 的既有 Skill\/注入凭据/)
 })

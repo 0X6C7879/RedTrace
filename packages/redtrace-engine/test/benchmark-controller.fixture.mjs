@@ -10,7 +10,7 @@ import {LegionStore} from '../src/legion-store.ts'
 import {providerProfiles} from '../src/models.ts'
 import {createCommanderController} from '../compat/legion.mjs'
 import {load} from '../../redtrace-dsh/lib/loader.js'
-const work=mkdtempSync(path.join(os.tmpdir(),'benchmark-patrol-')),config=new Configuration(work);config.initialize()
+const work=mkdtempSync(path.join(os.tmpdir(),'benchmark-commander-')),config=new Configuration(work);config.initialize()
 const store=new Store(work+'/engine.db'),legion=new LegionStore(store),busy=store.createProject({mode:'benchmark',title:'busy',origin:'Original authorized scope for busy fixture',goal:'Original objective for busy fixture'}).project,idle=store.createProject({mode:'benchmark',title:'idle',origin:'Original authorized scope for idle fixture',goal:'Original objective for idle fixture'}).project
 const graph=store.createGraph(busy.id,{taskKey:'T',title:'local',origin:'local',goal:'verify'})
 store.forGraph(busy.id,graph.id).addStep(busy.id,{role:'soldier',taskKey:'T',description:'classify',sourceIds:[graph.originId]})
@@ -39,13 +39,12 @@ const settle=async(predicate=()=>true)=>{for(let i=0;i<600;i++){await new Promis
 const advance=async(ms)=>{const end=clock+ms;while(true){const due=[...timers].filter(t=>t.at<=end).sort((a,b)=>a.at-b.at)[0];if(!due)break;clock=due.at;if(due.interval)due.at+=due.delay;else timers.delete(due);due.fn();await settle();}clock=end;await settle()}
 try{
   await new Promise(r=>server.listen(0,'127.0.0.1',r))
-  config.commit(config.read().revision,raw=>{raw.runtime={max_project_workers:3,max_running_projects:4};raw.providers={fixture:{api:'openai-completions',base_url:'http://127.0.0.1:'+server.address().port+'/v1',api_key:'fixture',models:[{id:'fixture',context_window:20000,max_tokens:512,reasoning:'off',reasoning_efforts:false}]}};raw.workers=[{name:'commander',roles:['commander'],provider:'fixture',model:'fixture',max_running:4}]})
+  config.commit(config.read().revision,raw=>{raw.runtime={max_project_workers:3,max_running_projects:4};raw.providers={fixture:{api:'openai-completions',base_url:'http://127.0.0.1:'+server.address().port+'/v1',api_key:'fixture',models:[{id:'fixture',context_window:20000,max_tokens:512,reasoning:'off',reasoning_efforts:false}]}};raw.workers=[{name:'commander',roles:['commander'],provider:'fixture',model:'fixture',max_running:4},{name:'soldier',roles:['soldier'],provider:'fixture',model:'fixture'}]})
   config.commit(config.read().revision,raw=>{raw.providers.fixture.models.push({...raw.providers.fixture.models[0],id:'alternate'})})
   const{Context}=await load('vendor/deepseek-harness/vendor/cordis/lib/index.js');ctx=new Context()
-  for(const file of ['vendor/deepseek-harness/packages/session/session-projection/lib/index.js','packages/redtrace-dsh/lib/core.js']){const m=await load(file);await ctx.plugin(m.default??m).await()}
+  for(const file of ['vendor/deepseek-harness/packages/session/session-data-persisted/lib/index.js','vendor/deepseek-harness/packages/session/session-projection/lib/index.js','packages/redtrace-dsh/lib/core.js']){const m=await load(file);await ctx.plugin(m.default??m).await()}
   const persist=await load('vendor/deepseek-harness/packages/session/session-persistence-jsonl/lib/index.js');await ctx.plugin(persist,{root:work+'/sessions'}).await()
   const llm=await import('../compat/llm.mjs');await ctx.plugin(llm,{providers:providerProfiles(config.resolvedSnapshot().config).providers,credentialSource:{root:work,filename:config.filename,revision:config.read().revision}}).await()
-  globalThis.setTimeout=(fn,delay,...args)=>[60000,90000].includes(delay)?timer(()=>fn(...args),delay,false):realTimeout(fn,delay,...args)
   globalThis.setInterval=(fn,delay,...args)=>delay===15000?timer(()=>fn(...args),delay,true):realInterval(fn,delay,...args)
   globalThis.clearTimeout=t=>timers.has(t)?timers.delete(t):realClear(t)
   globalThis.clearInterval=t=>timers.has(t)?timers.delete(t):realClearInterval(t)
@@ -53,38 +52,35 @@ try{
   ctx.on('session/event',(session,event)=>{if(event.type==='user/message'){try{const p=JSON.parse(event.data.content[0].text);if(p.patrol)patrolInputs.push({sessionId:String(session.id),payload:p})}catch{}}})
   const scheduler={maintenance:false,wake(){},watchdog(){watchdogs++},start(){},async stopProject(){}}
   const engine={store,legion,configuration:config,scheduler};controller=createCommanderController(ctx,engine)
-  for(const id of [busy.id,idle.id])legion.saveState(id,'commander','full STATE for '+id+'; next patrol')
+  for(const id of [busy.id,idle.id])legion.saveState(id,'commander','full STATE for '+id+'; next cycle')
   controller.start()
-  await settle(()=>legion.campaign(busy.id).nextInspectionAt===base+60000&&legion.campaign(idle.id).nextInspectionAt===base+90000)
-  assert.equal(counts(busy.id),1);assert.equal(counts(idle.id),1);assert.ok(peak>=2,'Projects retain independent concurrent Commanders')
+  const idleAt=(id,calls)=>counts(id)===calls&&legion.campaign(id).status==='idle'
+  await settle(()=>idleAt(busy.id,1)&&idleAt(idle.id,1));assert.ok(peak>=2,'Projects retain independent concurrent Commanders')
   assert.equal(legion.campaigns().filter(c=>c.status==='running').length,0,'waiting must release every command slot')
   const busySession=legion.campaign(busy.id).sessionId,busyAgent=ctx.get('agents').get(busySession)
   assert.ok(busyAgent,'sleeping Commander retains its native Agent')
-  store.forGraph(busy.id,graph.id).addInput(busy.id,'hint','event during patrol wait');legion.message(idle.id,'commander','commander','MESSAGE','wait until fixed patrol');await settle()
-  assert.equal(counts(busy.id),1);assert.equal(counts(idle.id),1)
-  await advance(59000);assert.equal(counts(busy.id),1);assert.equal(counts(idle.id),1)
-  await advance(1000);await settle(()=>counts(busy.id)===2&&legion.campaign(busy.id).nextInspectionAt===base+120000)
-  assert.equal(watchdogs,4);assert.equal(counts(idle.id),1);assert.equal(legion.campaign(busy.id).sessionId,busySession);assert.equal(ctx.get('agents').get(busySession),busyAgent,'the exact same native Agent survives the next patrol');const inputs=patrolInputs.filter(p=>p.sessionId===busySession);assert.equal(inputs.length,2);assert.ok('state' in inputs[0].payload);assert.ok(!('state' in inputs[1].payload));assert.ok(!('instruction' in inputs[1].payload))
-  await advance(30000);await settle(()=>counts(idle.id)===2&&legion.campaign(idle.id).nextInspectionAt===base+180000)
-  assert.equal(watchdogs,6);assert.equal(counts(busy.id),2);assert.equal(legion.messages(idle.id,'commander')[0].status,'admitted','patrol inbox is admitted once in the bootstrap turn')
-  await engine.commanderSessions.get(busy.id).handle.dispose();await advance(15000);await settle(()=>legion.campaign(busy.id).restarts===1&&legion.campaign(busy.id).status==='idle');assert.notEqual(ctx.get('agents').get(busySession),busyAgent,'15-second Watchdog restores a natively exited resident Agent')
-  for(let i=2;i<=3;i++){
-    const c=legion.campaign(busy.id);legion.saveCampaign({...c,status:'stopped',nextInspectionAt:Date.now(),failureCode:'TRANSPORT'})
-    await advance(15000);await settle(()=>legion.campaign(busy.id).restarts===i&&legion.campaign(busy.id).status==='idle')
+  store.forGraph(busy.id,graph.id).addInput(busy.id,'hint','graph event while waiting')
+  await advance(600000);assert.equal(counts(busy.id),1);assert.equal(counts(idle.id),1,'no clock and no graph event wakes the Commander')
+  legion.message(idle.id,'commander','commander','MESSAGE','user instruction');await settle(()=>idleAt(idle.id,2))
+  assert.equal(legion.messages(idle.id,'commander')[0].status,'admitted','a pending message wakes it once')
+  legion.message(busy.id,'commander','commander','MESSAGE','user instruction');await settle(()=>idleAt(busy.id,2))
+  assert.equal(legion.campaign(busy.id).sessionId,busySession);assert.equal(ctx.get('agents').get(busySession),busyAgent,'the exact same native Agent serves the next message')
+  const inputs=patrolInputs.filter(p=>p.sessionId===busySession);assert.equal(inputs.length,2);assert.ok('state' in inputs[0].payload&&'startup' in inputs[0].payload);assert.ok(!('state' in inputs[1].payload)&&!('startup' in inputs[1].payload)&&!('instruction' in inputs[1].payload))
+  await engine.commanderSessions.get(busy.id).handle.dispose();await advance(15000);await settle(()=>legion.campaign(busy.id).restarts===1&&idleAt(busy.id,3));assert.notEqual(ctx.get('agents').get(busySession),busyAgent,'15-second Watchdog restores a natively exited resident Agent')
+  for(let i=2;i<=4;i++){
+    legion.saveCampaign({...legion.campaign(busy.id),status:'stopped',retryAt:Date.now(),failureCode:'TRANSPORT'})
+    await advance(15000);await settle(()=>legion.campaign(busy.id).restarts===i&&legion.campaign(busy.id).status==='idle'&&!legion.campaign(busy.id).failureCode)
   }
-  const capped=counts(busy.id);legion.saveCampaign({...legion.campaign(busy.id),status:'stopped',nextInspectionAt:Date.now(),failureCode:'TRANSPORT'})
-  await advance(15000);await settle(()=>counts(busy.id)>capped&&legion.campaign(busy.id).status==='idle');assert.equal(legion.campaign(busy.id).restarts,4)
   assert.equal(legion.campaign(busy.id).sessionId,busySession,'recovery reuses native history and persisted STATE')
   assert.match(legion.campaign(busy.id).state,/full STATE/)
-  failProject=idle.id;await advance(30000);await settle(()=>legion.campaign(idle.id).status==='stopped');assert.equal(legion.campaign(idle.id).failureCode,'AUTH');const permanent=counts(idle.id);for(let i=0;i<4&&counts(idle.id)===permanent;i++){await advance(15000);await new Promise(r=>realTimeout(r,100))}await settle(()=>legion.campaign(idle.id).restarts>=1&&legion.campaign(idle.id).status==='idle'&&counts(idle.id)>permanent);assert(counts(idle.id)>permanent,'model credential failover remains recoverable across configured routes')
-  const waiting=store.createProject({mode:'benchmark',title:'waiting reload',origin:'local',goal:'verify'}).project;legion.saveCampaign({...legion.campaign(waiting.id),status:'idle',hasSession:true,nextInspectionAt:Date.now()+60000});controller.wake(waiting.id);await settle()
-  const inspectionBefore=legion.campaign(waiting.id).nextInspectionAt,callCount=counts(waiting.id)
-  config.commit(config.read().revision,raw=>{raw.tasks={...raw.tasks,commander:{...raw.tasks.commander,timeout:300,conclude_timeout:30,inspection_interval:60,idle_inspection_interval:90}}});controller.rescheduleInspections();assert.equal(legion.campaign(waiting.id).nextInspectionAt,inspectionBefore,'unrelated saves do not reset the clock')
-  config.commit(config.read().revision,raw=>{raw.tasks.commander.inspection_interval=120;raw.tasks.commander.idle_inspection_interval=180});controller.rescheduleInspections();assert.equal(legion.campaign(waiting.id).nextInspectionAt,Date.now()+180000);assert.equal(counts(waiting.id),callCount,'hot reload does not immediately call a model');assert.deepEqual(config.snapshot().tasks.commander.inspection_interval,120)
+  failProject=idle.id;legion.message(idle.id,'commander','commander','MESSAGE','fails on the first route');await settle(()=>legion.campaign(idle.id).status==='stopped');assert.equal(legion.campaign(idle.id).failureCode,'AUTH')
+  const blocked=store.createGraph(idle.id,{taskKey:'D',title:'D',origin:'local',goal:'verify'});await settle(()=>store.nodes(idle.id,['step']).some(s=>s.graphId===blocked.id));assert.equal(legion.campaign(idle.id).status,'stopped','a failed Commander does not block dispatch')
+  const permanent=counts(idle.id);for(let i=0;i<4&&counts(idle.id)===permanent;i++){await advance(15000);await new Promise(r=>realTimeout(r,100))}await settle(()=>legion.campaign(idle.id).restarts>=1&&legion.campaign(idle.id).status==='idle'&&counts(idle.id)>permanent);assert(counts(idle.id)>permanent,'model credential failover remains recoverable across configured routes')
+  const waiting=store.createProject({mode:'benchmark',title:'waiting reload',origin:'local',goal:'verify'}).project;controller.wake(waiting.id);await settle(()=>idleAt(waiting.id,1))
+  config.commit(config.read().revision,raw=>{raw.tasks={...raw.tasks,commander:{...raw.tasks.commander,timeout:300,conclude_timeout:30,inspection_interval:120,idle_inspection_interval:180,max_benchmark_tasks:2}}});controller.reconfigure();await advance(300000);assert.equal(counts(waiting.id),1,'hot reload and legacy interval keys never call a model')
   await controller.stop(idle.id);const manual=counts(idle.id);await advance(120000);assert.equal(counts(idle.id),manual,'explicit user stop must not auto-resume');assert.equal(legion.campaign(idle.id).failureCode,undefined)
-  console.log('COMMANDER_MODEL_FAILOVER=true; MANUAL_STOP_PRESERVED=true')
-  console.log('PATROL_INTERVAL_HOT_RELOAD=true; DEFAULT_60_90_PRESERVED=true')
-  console.log('BENCHMARK_PATROL=true; normal=60000; idle=90000; watchdog=15000; event_wake=false; concurrent_projects=true; waiting_capacity_released=true; native_recovery_continues=true; STATE_continuity=true; same_native_agent=true; subsequent_patrol_is_delta_only=true')
+  console.log('COMMANDER_MODEL_FAILOVER=true; MANUAL_STOP_PRESERVED=true; DISPATCH_WITHOUT_COMMANDER=true')
+  console.log('BENCHMARK_EVENT_COMMANDER=true; clock_wake=false; concurrent_projects=true; waiting_capacity_released=true; native_recovery_continues=true; STATE_continuity=true; same_native_agent=true; subsequent_cycle_is_delta_only=true')
 }finally{
   await controller?.close();Date.now=realNow;globalThis.setTimeout=realTimeout;globalThis.setInterval=realInterval;globalThis.clearTimeout=realClear;globalThis.clearInterval=realClearInterval
   await ctx?.fiber.dispose();store.close();server.closeAllConnections();await new Promise(r=>server.close(r));rmSync(work,{recursive:true,force:true})

@@ -29,8 +29,8 @@ export function mountLegionContext(scoped, ctx, { store, legion, run, message, o
       current.contextPressure={source:'dsh-token-meter',tokens,inputTokens,reservedOutputTokens,capacity,ratio,sample,sampledAt:new Date().toISOString()}
       store.saveRun(current)
     })
-    if(ratio<0.75)warned=false
-    if(ratio>=0.80&&!warned&&currentAgent?.status==='running'){warned=true;if(!run)legion.checkpointState(store.projectScope,'context-80-percent');currentAgent.inject(message('当前上下文压力 '+Math.round(ratio*100)+'%。立即用 legion_state 存完整确证 STATE，保留未知结果；DSH 管自动压缩，不手动压缩。'))}
+    if(ratio<0.65)warned=false
+    if(ratio>=0.70&&!warned&&currentAgent?.status==='running'){warned=true;if(!run)legion.checkpointState(store.projectScope,'context-70-percent');currentAgent.inject(message('当前上下文压力 '+Math.round(ratio*100)+'%。立即用 legion_state 存完整确证 STATE，保留未知结果；DSH 管自动压缩，不手动压缩。'))}
   })
   scoped.on('session/event',(session,event)=>{
     if(event.type==='compaction/summary')summary=event.data?.summary?.filter(b=>b.type==='text').map(b=>b.text).join('\n')

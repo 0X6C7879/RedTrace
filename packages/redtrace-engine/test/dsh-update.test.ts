@@ -119,11 +119,15 @@ console.log('DSH_UPDATE_RESULT ' + JSON.stringify({changed, version: changed ? '
 
 test('updater includes RC releases, detects source edits and leaves the runtime intact on failure', async () => {
   const url = pathToFileURL(path.resolve(import.meta.dirname, '../../../scripts/update-dsh.mjs')).href
-  const { latestRelease, sourceDigest, updateDsh } = await import(url)
+  const { latestRelease, pristineDigest, sourceDigest, updateDsh } = await import(url)
   const root = await mkdtemp(path.join(os.tmpdir(), 'redtrace-dsh-source-'))
   const vendor = path.join(root, 'vendor/deepseek-harness')
   await mkdir(vendor, { recursive: true }); await mkdir(path.join(vendor, 'lib'))
   await writeFile(path.join(vendor, 'package.json'), JSON.stringify({ version: '0.1.0' }))
+  const upstream = await sourceDigest(vendor), patch = path.join(root, 'scripts/dsh-local.patch')
+  await mkdir(path.join(root, 'scripts'))
+  await writeFile(patch, '--- /dev/null\n+++ b/registered.ts\n@@ -0,0 +1 @@\n+registered edit\n')
+  await writeFile(path.join(vendor, 'registered.ts'), 'registered edit\n')
   const originalFetch = globalThis.fetch
   try {
     globalThis.fetch = async () => new Response(JSON.stringify([
@@ -132,12 +136,13 @@ test('updater includes RC releases, detects source edits and leaves the runtime 
       { draft: false, prerelease: true, tag_name: 'dsh-v0.2.0-rc.2', html_url: 'release' },
     ]))
     assert.equal((await latestRelease()).version, '0.2.0-rc.2')
-    const digest = await sourceDigest(vendor)
+    const digest = await pristineDigest(vendor, patch)
+    assert.equal(digest, upstream)
     await writeFile(path.join(vendor, 'upstream.json'), JSON.stringify({ digest }))
     await writeFile(path.join(vendor, 'lib/index.js'), 'generated')
-    assert.equal(await sourceDigest(vendor), digest)
+    assert.equal(await pristineDigest(vendor, patch), digest)
     await writeFile(path.join(vendor, 'local.ts'), 'local edit')
-    assert.notEqual(await sourceDigest(vendor), digest)
+    assert.notEqual(await pristineDigest(vendor, patch), digest)
     await assert.rejects(updateDsh({ root, release: { version: '0.2.0', tag: 'dsh-v0.2.0' } }), /local changes/)
     assert.equal(JSON.parse(await readFile(path.join(vendor, 'package.json'), 'utf8')).version, '0.1.0')
     await rm(path.join(vendor, 'local.ts'))
@@ -146,4 +151,11 @@ test('updater includes RC releases, detects source edits and leaves the runtime 
     await assert.rejects(updateDsh({ root, source, release: { version: '0.2.0', tag: 'dsh-v0.2.0' } }), /does not match/)
     assert.equal(JSON.parse(await readFile(path.join(vendor, 'package.json'), 'utf8')).version, '0.1.0')
   } finally { globalThis.fetch = originalFetch; await rm(root, { recursive: true, force: true }) }
+})
+
+test('every edit to the vendored DSH source is registered in dsh-local.patch', async () => {
+  const repository = path.resolve(import.meta.dirname, '../../..'), vendor = path.join(repository, 'vendor/deepseek-harness')
+  const { pristineDigest } = await import(pathToFileURL(path.join(repository, 'scripts/update-dsh.mjs')).href)
+  assert.equal(await pristineDigest(vendor, path.join(repository, 'scripts/dsh-local.patch')), JSON.parse(await readFile(path.join(vendor, 'upstream.json'), 'utf8')).digest,
+    'Add the vendor edit to scripts/dsh-local.patch; never re-record the digest by hand')
 })

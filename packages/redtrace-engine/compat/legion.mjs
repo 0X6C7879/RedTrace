@@ -1,4 +1,4 @@
-import { recoverableModelFailure, isPermanentCredentialFailure, modelRecoveryDelay, recoveryRoutes, recoveryWorker } from '../src/model-recovery.ts'
+import { normalizeFailureCode, recoverableModelFailure, isPermanentCredentialFailure, modelRecoveryDelay, recoveryRoutes, recoveryWorker } from '../src/model-recovery.ts'
 import { domainTools } from '../../redtrace-dsh/lib/tool-domains.js'
 import { coordinatorRole } from '../../redtrace-dsh/lib/roles.js'
 import { platformToolEnabled } from './console.mjs'
@@ -11,7 +11,7 @@ import path from 'node:path'
 import { mountLegionContext } from './legion-context.mjs'
 import { modelRouteName } from '../src/models.ts'
 import { legionTools } from '../src/legion-tools.ts'
-import { benchmarkInstance } from '../src/benchmark.ts'
+import { benchmarkAdapter, benchmarkInstance, discoverBenchmarkTasks, finishBenchmarkTask, pendingFinishes, pendingReleases, pendingStarts, releaseParkedInstance, startReactivatedInstance } from '../src/benchmark.ts'
 import { LegionStore } from '../src/legion-store.ts'
 import { capacityFull } from '../src/scheduler.ts'
 import { legionMission } from '../src/legion-missions.ts'
@@ -98,7 +98,9 @@ export async function runCommander(ctx, engine, worker, signal, projectId) {
   const campaign=legion.claimCommand();legion.saveCampaign({...campaign,workerName:worker.name})
   ctx.logger.info(role+' cycle.started Project='+projectId+' Session='+campaign.sessionId+' Worker='+worker.name)
   const providerRoute=modelRouteName(config,worker.provider,worker.model)
-  const residents=periodic?engine.commanderSessions:undefined,route=worker.name+':'+providerRoute+':'+worker.model+':'+(campaign.reasoning??'configured')
+  // Shell/file access only while the board still has to be read or a platform registration is failing.
+  const needsShell=periodic&&(!!campaign.notices?.includes('list')||campaign.board!=='final'&&benchmarkAdapter(store,projectId).kind==='manual')
+  const residents=periodic?engine.commanderSessions:undefined,route=worker.name+':'+providerRoute+':'+worker.model+':'+(campaign.reasoning??'configured')+(needsShell?':shell':'')
   let resident=residents?.get(projectId)
   if(resident&&(resident.sessionId!==campaign.sessionId||resident.route!==route)){await resident.handle.dispose();residents.delete(projectId);resident=undefined}
   const priorAudit=store.db.prepare('SELECT data FROM audit_runs WHERE id=?').get(campaign.sessionId),savedAudit=priorAudit?JSON.parse(priorAudit.data):undefined
@@ -139,6 +141,7 @@ export async function runCommander(ctx, engine, worker, signal, projectId) {
         })
         scoped.on('agent/error',({error})=>{resident.cycle.failure=error})
         scoped.tools.restrict({allow:[]})
+        if(needsShell)await engine.mountCommanderShell?.(scoped,cwd)
         scoped.systemPrompt.section({name:'redtrace:commander',order:0,text:()=>legionMission(role,store.project(projectId).mode)+'\n分配 Project='+projectId+(periodic?'\n用户任务：'+JSON.stringify({scope:store.scopeFact(projectId).description,objective:store.project(projectId).objective}):'；读 FGS 增量/相关节点，按需查 Worker。')})
         let domainRegistrations=[],domainSettings=''
         const refreshDomains=()=>{const settings=JSON.stringify(configuration.resolvedSnapshot().raw.tool_settings);if(settings===domainSettings)return;for(const dispose of domainRegistrations)dispose();domainRegistrations=domainTools(originalTools,name=>platformToolEnabled(engine,name,role)).map(tool=>scoped.tools.register({redtrace:true,name:tool.name,description:tool.description,parameters:JSON.parse(JSON.stringify(tool.parameters)),
@@ -165,9 +168,9 @@ export async function runCommander(ctx, engine, worker, signal, projectId) {
     const currentConfig=configuration.resolvedSnapshot().config
     const planningCapacity=periodic?{...legion.questionCapacity(currentConfig.maxBenchmarkTasks??null),maxSteps:currentConfig.maxSteps}:store.planningCapacity(projectId,currentConfig.maxSteps)
     const payload=periodic
-      ? {patrol:true,...(freshActivation?{instruction:'仅首次恢复调度 STATE，再读 Board/未处理增量；丢弃旧攻击计划，保留归属/未完用户指令。',state:legion.commanderState(),...(campaign.stateScope==='scheduling'&&campaign.nativeCompactionSummary?{nativeSummary:campaign.nativeCompactionSummary}:{})}:{}),...(inbox.length?{messages:inbox}:{}),planningCapacity,cursor:campaign.cursors[projectId]?.acknowledged??0}
+      ? {patrol:true,...(campaign.briefed?{}:{startup:'项目开局：读任务与时间预算并设截止时间；无自动适配时登记平台或录题。'}),...(freshActivation?{instruction:'仅首次恢复调度 STATE，再读 Board/未处理消息；丢弃旧攻击计划，保留归属/未完用户指令。',state:legion.commanderState(),...(campaign.stateScope==='scheduling'&&campaign.nativeCompactionSummary?{nativeSummary:campaign.nativeCompactionSummary}:{})}:{}),...(inbox.length?{messages:inbox}:{}),planningCapacity,cursor:campaign.cursors[projectId]?.acknowledged??0}
       : {main:true,...(freshActivation?(!resume&&campaign.nativeCompactionSummary?{instruction:'接续已压缩 STATE 摘要继续；STATE 全文已归档，按需用 legion_inspect(action=changes/node/roster) 查图进展，不整段重注。',nativeSummary:campaign.nativeCompactionSummary}:{instruction:'仅首次恢复 STATE；看随轮 board 摘要与未处理增量，向用户转达进展、把用户指令写成 Hint 驱动 Planner，不自行规划/派发，默认不复述 Worker Trace。',state:legion.commanderState()}):{}),board:legion.boardSummary().lines,planningCapacity,cursor:campaign.cursors[projectId]?.acknowledged??0}
-    if(periodic){let state=legion.commanderState();try{const saved=JSON.parse(state);if(saved.source==='commander-checkpoint')state=saved.notes}catch{}checkpointCommanderPatrol(handle.agent,{instruction:'按当前 Board/未处理增量继续调度；旧巡检工具记录/战术 STATE 留审计，不重复注入。',state,instructions:legion.messages(projectId,'commander').filter(m=>['human','user','chief','global-assistant'].includes(m.sender)&&(m.eventId?m.eventId>(campaign.cursors[projectId]?.acknowledged??0):m.status!=='admitted')).map(m=>({id:m.id,content:m.content,attachments:m.attachments,createdAt:m.createdAt})),board:legion.boardSummary().lines,planningCapacity,cursor:campaign.cursors[projectId]?.acknowledged??0},message,pendingCalls)}
+    if(periodic){let state=legion.commanderState();try{const saved=JSON.parse(state);if(saved.source==='commander-checkpoint')state=saved.notes}catch{}checkpointCommanderPatrol(handle.agent,{instruction:'处理新消息/异常；派题由引擎完成。旧工具记录/战术 STATE 留审计，不重复注入。',state,instructions:legion.messages(projectId,'commander').filter(m=>['human','user','chief','global-assistant'].includes(m.sender)&&(m.eventId?m.eventId>(campaign.cursors[projectId]?.acknowledged??0):m.status!=='admitted')).map(m=>({id:m.id,content:m.content,attachments:m.attachments,createdAt:m.createdAt})),board:legion.boardSummary().lines,planningCapacity,cursor:campaign.cursors[projectId]?.acknowledged??0},message,pendingCalls)}
     resident.refreshDomains()
     handle.agent.followup(message(JSON.stringify(payload),{redtraceLegionMessages:inbox.map(m=>m.id)},inbox.flatMap(m=>m.attachments??[])))
     if(!periodic)mailbox=attachLegionMailbox(ctx,legion,{projectId,actor:'commander',sessionId:campaign.sessionId,agent:handle.agent,message,closing:()=>cycle.finished||signal.aborted})
@@ -177,7 +180,8 @@ export async function runCommander(ctx, engine, worker, signal, projectId) {
     if(cycle.failure&&!stopped)throw cycle.failure
     if(!cycle.finished)throw new Error(periodic?'Commander ended without legion_wait':'Commander ended without legion_finish and saved STATE')
   }catch(error){
-    legion.saveCampaign({...legion.campaign(),status:'stopped',failureCode:signal.aborted?(signal.reason?.name==='TimeoutError'?'TIMEOUT':'ABORTED'):(cycle.failure??error)?.code??(handle?'PROCESS_EXIT':undefined),nextInspectionAt:Date.now()+modelRecoveryDelay((legion.campaign().restarts??0)+1),error:error instanceof Error?error.message:String(error)})
+    const rawFailure=cycle.failure??error
+    legion.saveCampaign({...legion.campaign(),status:'stopped',failureCode:signal.aborted?(signal.reason?.name==='TimeoutError'?'TIMEOUT':'ABORTED'):rawFailure?.code?normalizeFailureCode(rawFailure):(handle?'PROCESS_EXIT':undefined),retryAt:Date.now()+modelRecoveryDelay((legion.campaign().restarts??0)+1),error:error instanceof Error?error.message:String(error)})
     throw error
   }finally{
     signal.removeEventListener('abort',cancel);mailbox?.()
@@ -188,7 +192,7 @@ export async function runCommander(ctx, engine, worker, signal, projectId) {
       finally{if(retire){residents?.delete(projectId);engine.sessionRefresh?.delete(campaign.sessionId);await handle.dispose()}}
     }
   }
-  legion.saveCampaign({...legion.campaign(),status:'idle',error:undefined,failureCode:undefined})
+  legion.saveCampaign({...legion.campaign(),status:'idle',error:undefined,failureCode:undefined,...(periodic?{briefed:true}:{})})
   engine.scheduler?.wake()
   ctx.logger.info(role+' cycle.finished Project='+projectId+' Session='+campaign.sessionId)
   return legion.campaign()
@@ -200,7 +204,7 @@ export async function recoverLegion(ctx,engine,resumeStopped=false,projectId,inc
   const proveStopped=async id=>{const handle=await persistence.open(SessionId(id),'write');await handle.close()}
   for(const campaign of legion.campaigns().filter(c=>!projectId||c.projectId===projectId)) {
   if(includeRunning&&campaign.status==='running'||resumeStopped&&campaign.status==='stopped') {
-    try{if(campaign.pendingTools?.length)throw new Error('Commander has unconfirmed tool outcomes');if(!(resumeStopped&&campaign.status==='stopped'&&campaign.hasSession===false&&!await persistence.stat(SessionId(campaign.sessionId))))await proveStopped(campaign.sessionId);legion.saveCampaign({...campaign,status:'idle'});recovered.push(campaign.sessionId)}
+    try{if(campaign.pendingTools?.length)throw new Error('Commander has unconfirmed tool outcomes');if(!(resumeStopped&&campaign.status==='stopped'&&campaign.hasSession===false&&!await persistence.stat(SessionId(campaign.sessionId))))await proveStopped(campaign.sessionId);legion.saveCampaign({...campaign,status:'idle',...(campaign.status==='running'&&store.project(campaign.projectId).mode==='benchmark'?{failureCode:'PROCESS_EXIT'}:{})});recovered.push(campaign.sessionId)}
     catch(error){legion.saveCampaign({...campaign,status:'stopped',error:String(error)});unresolved.push({actor:campaign.sessionId,reason:String(error)})}
   }
   }
@@ -214,37 +218,59 @@ export async function recoverLegion(ctx,engine,resumeStopped=false,projectId,inc
   return{recovered,unresolved}
 }
 
-/** Benchmark patrols on a fixed clock; Standard and all Workers remain event-driven. */
+/** Benchmark dispatch is code; its Commander runs only at start and for pending messages. Standard stays event-driven. */
 export function createCommanderController(ctx, engine, canRun=()=>true) {
-  let closed=true, scheduled=false, cursor=0, watchdogTimer, watchdogWork, checking=false
-  const legion=engine.legion, store=engine.store, active=new Map(), timers=new Map(), inspections=new Map(),debounces=new Map(),residents=engine.commanderSessions=new Map()
-  let inspectionIntervals={active:60,idle:90}
+  let closed=true, scheduled=false, cursor=0, watchdogTimer, watchdogWork, checking=false, stopping
+  const legion=engine.legion, store=engine.store, active=new Map(), timers=new Map(), debounces=new Map(),residents=engine.commanderSessions=new Map()
+  const listedAt=new Map(), background=new Set(), changedProjects=new Set()
   let planningLimits
-  const needsQuestionRefill=projectId=>{const limit=engine.configuration.resolvedSnapshot().config.maxBenchmarkTasks;return limit!=null && new LegionStore(store,projectId).questionCapacity(limit).taskSlots>0}
   const release=async id=>{const resident=residents.get(id);residents.delete(id);await resident?.handle.dispose()}
   // Standard 'main' is a human-interface agent (ARTEX agent/mainagent.go), not an autonomous loop:
   // it runs only when addressed by a pending message, never on FGS/graph progress. The scheduler's
-  // planner+worker loop consumes graph deltas and drives the task to completion on its own. This
-  // gate is Standard-only — Benchmark Commander never reaches it (pending() is behind !periodic at
-  // its single call site), so its clock patrol is unchanged.
+  // planner+worker loop consumes graph deltas and drives the task to completion on its own.
   const pending=projectId=>legion.messages(projectId,'commander').some(m=>m.status==='pending')
-  // ARTEX coalesces graph/completion/finding bursts for 800 ms; Benchmark patrol stays on its clock.
+  // Benchmark: start-up, an interrupted cycle, user input, exception notices, HELP and Commander-addressed REPORT.
+  const addressed=projectId=>{const campaign=legion.campaign(projectId);return !campaign.briefed||!!campaign.failureCode||legion.messages(projectId,'commander').some(m=>m.status==='pending'&&(m.type==='HELP'||m.type==='REPORT'||!store.db.prepare('SELECT 1 FROM runs WHERE id=?').get(m.sender)))}
+  const track=promise=>{const tracked=promise.catch(error=>ctx.logger.warn(String(error))).finally(()=>background.delete(tracked));background.add(tracked)}
+  const refresh=async projectId=>{
+    if(Date.now()-(listedAt.get(projectId)??0)<60_000)return
+    listedAt.set(projectId,Date.now())
+    try{await discoverBenchmarkTasks(store,engine.configuration.resolvedSnapshot().config,projectId,stopping.signal)}
+    catch(error){
+      if(stopping.signal.aborted)return
+      const campaign=legion.campaign(projectId);campaign.listFailures=(campaign.listFailures??0)+1;legion.saveCampaign(campaign)
+      if(campaign.listFailures>=3)legion.notify(projectId,'list','平台 list 连续失败：'+error.message)
+      throw error
+    }
+  }
+  /** Refresh, finish confirmed tasks, then fill slots. Synchronous dispatch cannot double-assign. */
+  const advance=(projectId,tick=false)=>{
+    if(closed||engine.scheduler.maintenance)return
+    try{
+      const project=store.projects().find(p=>p.id===projectId)
+      if(project?.mode!=='benchmark'||project.status!=='active')return
+      const config=engine.configuration.resolvedSnapshot().config,listed=benchmarkAdapter(store,projectId).kind!=='manual'
+      if(listed)track(refresh(projectId))
+      for(const taskKey of pendingFinishes(store,projectId))track(finishBenchmarkTask(store,config,projectId,taskKey,{retry:tick,signal:stopping.signal}))
+      for(const taskKey of pendingReleases(store,projectId))track(releaseParkedInstance(store,config,projectId,taskKey,{retry:tick,signal:stopping.signal}))
+      for(const taskKey of pendingStarts(store,projectId))track(startReactivatedInstance(store,config,projectId,taskKey,{retry:tick,signal:stopping.signal}))
+      // Never dispatch before the platform board has been read once.
+      if(!listed||legion.campaign(projectId).board!==undefined)new LegionStore(store,projectId).dispatchBenchmark(projectId,config,tick)
+    }catch(error){ctx.logger.warn('dispatch '+projectId+': '+String(error))}
+  }
+  // ARTEX coalesces graph/completion/finding bursts for 800 ms.
   const debounce=projectId=>{
     clearTimeout(debounces.get(projectId))
     debounces.set(projectId,setTimeout(()=>{debounces.delete(projectId);wake(projectId)},800))
     debounces.get(projectId).unref()
   }
-  const changed=projectId=>{const project=store.projects().find(p=>p.id===projectId);if(project?.mode==='standard'&&project.status==='active')debounce(projectId);else if(project?.mode==='benchmark'&&project.status==='active'&&needsQuestionRefill(projectId)){const c=legion.campaign(projectId);if(c.status==='stopped')return;c.nextInspectionAt=Date.now();legion.saveCampaign(c);wake(projectId)}else if(project?.mode!=='benchmark'||project.status!=='active'||!legion.campaign(projectId).hasSession&&!active.has(projectId))wake(projectId)}
-  const messaged=projectId=>{if(store.project(projectId).mode==='standard')debounce(projectId)}
-  const armInspection=(projectId,at)=>{
-    clearTimeout(inspections.get(projectId))
-    inspections.set(projectId,setTimeout(()=>{inspections.delete(projectId);wake(projectId)},Math.max(0,at-Date.now())))
-    inspections.get(projectId).unref()
-  }
+  const changed=projectId=>{const project=store.projects().find(p=>p.id===projectId);if(project?.mode==='standard'&&project.status==='active')debounce(projectId);else wake(projectId)}
+  const messaged=projectId=>{if(store.project(projectId).mode==='standard')debounce(projectId);else queueMicrotask(()=>wake(projectId))}
   const wake=projectId=>{
     if(closed)return
+    for(const id of projectId?[projectId]:store.projects().map(p=>p.id))changedProjects.add(id)
     for(const p of store.projects().filter(p=>p.mode==='benchmark'&&p.status==='active'))legion.completeBenchmark(p.id)
-    for(const [id] of residents)if(!active.has(id)&&store.projects().find(p=>p.id===id)?.status!=='active'){clearTimeout(inspections.get(id));inspections.delete(id);clearTimeout(timers.get(id));timers.delete(id);void release(id).catch(error=>ctx.logger.warn(String(error)))}
+    for(const [id] of residents)if(!active.has(id)&&store.projects().find(p=>p.id===id)?.status!=='active'){clearTimeout(timers.get(id));timers.delete(id);void release(id).catch(error=>ctx.logger.warn(String(error)))}
     for(const [id,task] of active) {
       const project=store.projects().find(p=>p.id===id)
       if(!project||['stopped','deleting'].includes(project.status)||project.mode==='benchmark'&&project.status==='completed')task.abort.abort(new Error('Project stopped or deleted'))
@@ -255,31 +281,27 @@ export function createCommanderController(ctx, engine, canRun=()=>true) {
     queueMicrotask(()=>{
       scheduled=false
       if(closed||engine.scheduler.maintenance)return
+      for(const id of changedProjects)advance(id)
+      changedProjects.clear()
       const projects=store.projects().filter(p=>p.status==='active'&&canRun(p.mode))
       if(!projects.length)return
       const config=engine.configuration.resolvedSnapshot().config
       planningLimits??=config
-      inspectionIntervals=config.commanderInspection??{active:60,idle:90}
       const runs=store.runsByStatus('running'), commands=[...legion.campaigns().filter(c=>c.status==='running'),...chatSlots(store)]
       for(let i=0;i<projects.length;i++) {
         const project=projects[(cursor+i)%projects.length], campaign=legion.campaign(project.id),periodic=project.mode==='benchmark'
         if(active.has(project.id)||campaign.status!=='idle'||legion.budget(Date.now(),project.id).phase==='ended')continue
-        if((campaign.nextInspectionAt??0)>Date.now()){armInspection(project.id,campaign.nextInspectionAt);continue}
-        if(!periodic&&(debounces.has(project.id)||!pending(project.id)))continue
+        if(periodic?!addressed(project.id):debounces.has(project.id)||!pending(project.id))continue
         if(capacityFull(config,undefined,project.id,runs,commands))continue
         const selected=campaign.nextWorker?conversationWorker(config,campaign.nextWorker,project.mode):undefined
         const worker=(campaign.nextWorker?(selected?[selected]:[]):conversationWorkers(config,project.mode)).filter(w=>!capacityFull(config,w,undefined,runs,commands)).sort((a,b)=>a.priority-b.priority||a.name.localeCompare(b.name))[0]
         if(!worker)continue
         const task={abort:new AbortController(),dirty:false,completion:undefined}
         active.set(project.id,task)
-        clearTimeout(inspections.get(project.id));inspections.delete(project.id)
         task.completion=runCommander(ctx,engine,worker,AbortSignal.any([task.abort.signal,AbortSignal.timeout((config.taskLimits?.[coordinatorRole(project.mode)]?.timeout??config.decideTimeout)*1000)]),project.id).catch(error=>ctx.logger.warn('Commander '+project.id+' stopped: '+String(error))).finally(()=>{
           active.delete(project.id)
           if(closed||!store.projects().some(p=>p.id===project.id&&p.status==='active'))return
-          const current=legion.campaign(project.id)
-          if(periodic&&current.status==='idle'){
-            current.nextInspectionAt=Date.now()+legion.inspectionDelay(project.id,engine.configuration.resolvedSnapshot().config.commanderInspection);legion.saveCampaign(current);armInspection(project.id,current.nextInspectionAt)
-          }else if(!periodic&&task.dirty)wake(project.id)
+          if(periodic?legion.campaign(project.id).status==='idle':task.dirty)wake(project.id)
           engine.scheduler.wake()
         })
         const current=legion.campaign(project.id);if(current.status==='running')commands.push(current)
@@ -298,15 +320,18 @@ export function createCommanderController(ctx, engine, canRun=()=>true) {
     }
   }
   const watchdog=async()=>{
-    if(closed||checking||!store.projects().some(p=>canRun(p.mode))||engine.scheduler.maintenance)return
+    if(closed||checking||engine.scheduler.maintenance)return
+    // Dispatching does not depend on the Commander preset or its model.
+    for(const project of store.projects())advance(project.id,true)
+    if(!store.projects().some(p=>canRun(p.mode)))return
     checking=true
     try{
       engine.scheduler.watchdog()
       for(const project of store.projects().filter(p=>p.status==='active')){
         if(active.has(project.id)||legion.budget(Date.now(),project.id).phase==='ended')continue
         const c=legion.campaign(project.id),resident=residents.get(project.id)
-        if(resident&&ctx.get('agents').get(c.sessionId)!==resident.handle.agent){await release(project.id);c.status='stopped';c.failureCode='PROCESS_EXIT';c.nextInspectionAt=Date.now();c.error='Native Commander Agent exited';legion.saveCampaign(c)}
-        if(c.status==='stopped'&&recoverableModelFailure(c.failureCode)&&(c.nextInspectionAt??0)<=Date.now()){
+        if(resident&&ctx.get('agents').get(c.sessionId)!==resident.handle.agent){await release(project.id);c.status='stopped';c.failureCode='PROCESS_EXIT';c.retryAt=Date.now();c.error='Native Commander Agent exited';legion.saveCampaign(c)}
+        if(c.status==='stopped'&&recoverableModelFailure(c.failureCode)&&(c.retryAt??0)<=Date.now()){
           const config=engine.configuration.resolvedSnapshot().config,role=coordinatorRole(project.mode)
           const worker=c.nextWorker?conversationWorker(config,c.nextWorker,project.mode):conversationWorkers(config,project.mode).find(w=>w.name===c.workerName)
           const candidateRouteCount=recoveryRoutes(config,worker,worker,role).length
@@ -315,7 +340,7 @@ export function createCommanderController(ctx, engine, canRun=()=>true) {
           const result=await recoverLegion(ctx,engine,true,project.id,false)
           if(!result.unresolved.length){const current=legion.campaign(project.id)
             if(worker){const next=recoveryWorker(config,worker,worker,role),route=configuredConversationModels(config,project.mode).find(r=>r.provider===next.provider&&r.model===next.model);if(route){current.nextWorker=route.name;if(next.provider!==worker.provider||next.model!==worker.model)current.reasoning=undefined}}
-            current.restarts=(c.restarts??0)+1;current.nextInspectionAt=Date.now();legion.saveCampaign(current);store.event(project.id,project.mode==='standard'?'legion.planner_restarted':'legion.commander_restarted',null,{restarts:current.restarts,model:current.nextWorker,failureCode:c.failureCode})}
+            current.restarts=(c.restarts??0)+1;legion.saveCampaign(current);store.event(project.id,project.mode==='standard'?'legion.planner_restarted':'legion.commander_restarted',null,{restarts:current.restarts,model:current.nextWorker,failureCode:c.failureCode})}
         }else if(c.status==='idle')await recoverLegion(ctx,engine,false,project.id,false)
       }
       // Abandoned (goal cancelled) Benchmark tasks keep no agent to release their platform instance; reclaim the slot so the hard concurrency cap is not starved by dead tasks.
@@ -342,29 +367,26 @@ export function createCommanderController(ctx, engine, canRun=()=>true) {
       }
       engine.scheduler.start();controller.start();wake(projectId);return result
     },
-    rescheduleInspections(){
-      const config=engine.configuration.resolvedSnapshot().config,next=config.commanderInspection??{active:60,idle:90}
-      if(next.active!==inspectionIntervals.active||next.idle!==inspectionIntervals.idle){inspectionIntervals=next;for(const [id] of inspections){const c=legion.campaign(id);c.nextInspectionAt=Date.now()+legion.inspectionDelay(id,config.commanderInspection);legion.saveCampaign(c);armInspection(id,c.nextInspectionAt)}}
-      const previous=planningLimits;planningLimits=config
+    reconfigure(){
+      const config=engine.configuration.resolvedSnapshot().config,previous=planningLimits;planningLimits=config
       for(const p of store.projects().filter(p=>p.status==='active')){
         if(!previous||(p.mode==='standard'?previous.maxSteps===config.maxSteps:previous.maxBenchmarkTasks===config.maxBenchmarkTasks&&previous.maxSteps===config.maxSteps))continue
-        if(p.mode==='benchmark'){const c=legion.campaign(p.id);c.nextInspectionAt=Date.now();legion.saveCampaign(c)}
         store.transaction(()=>store.event(p.id,'planning.capacity_changed',null,{maxSteps:config.maxSteps,maxBenchmarkTasks:p.mode==='benchmark'?config.maxBenchmarkTasks??null:null}))
         if(p.mode==='benchmark')wake(p.id)
       }
     },
-    start(){if(!closed)return;closed=false;store.changes.on('change',changed);store.changes.on('legion-message',messaged);store.changes.on('legion-budget',armDeadline);armDeadline();watchdogTimer=setInterval(()=>{watchdogWork=watchdog().catch(error=>ctx.logger.warn(String(error)))},15_000);watchdogTimer.unref();void recoverLegion(ctx,engine).then(()=>{engine.scheduler.wake();wake()}).catch(error=>ctx.logger.warn(String(error)))},
+    start(){if(!closed)return;closed=false;stopping=new AbortController();store.changes.on('change',changed);store.changes.on('legion-message',messaged);store.changes.on('legion-budget',armDeadline);armDeadline();watchdogTimer=setInterval(()=>{watchdogWork=watchdog().catch(error=>ctx.logger.warn(String(error)))},15_000);watchdogTimer.unref();void recoverLegion(ctx,engine).then(()=>{engine.scheduler.wake();wake()}).catch(error=>ctx.logger.warn(String(error)))},
     async stop(projectId){
-      store.project(projectId);clearTimeout(debounces.get(projectId));debounces.delete(projectId);clearTimeout(timers.get(projectId));timers.delete(projectId);clearTimeout(inspections.get(projectId));inspections.delete(projectId)
+      store.project(projectId);clearTimeout(debounces.get(projectId));debounces.delete(projectId);clearTimeout(timers.get(projectId));timers.delete(projectId);listedAt.delete(projectId)
       const task=active.get(projectId);task?.abort.abort(new Error('Project Commander stopped'));await task?.completion;await release(projectId)
-      legion.saveCampaign({...legion.campaign(projectId),status:'stopped',failureCode:undefined,nextInspectionAt:undefined})
+      legion.saveCampaign({...legion.campaign(projectId),status:'stopped',failureCode:undefined,retryAt:undefined})
     },
     async close(projectId){
       if(projectId){store.project(projectId);store.setStatus(projectId,'stopped');await controller.stop(projectId);await engine.scheduler.stopProject(projectId);return}
-      closed=true;clearInterval(watchdogTimer);for(const timer of [...timers.values(),...inspections.values(),...debounces.values()])clearTimeout(timer);timers.clear();inspections.clear();debounces.clear()
+      closed=true;stopping?.abort(new Error('Commander lifecycle stopped'));clearInterval(watchdogTimer);for(const timer of [...timers.values(),...debounces.values()])clearTimeout(timer);timers.clear();debounces.clear()
       store.changes.off('legion-budget',armDeadline);store.changes.off('change',changed);store.changes.off('legion-message',messaged)
       for(const task of active.values())task.abort.abort(new Error('Commander lifecycle stopped'))
-      await Promise.all([...active.values()].map(t=>t.completion));await watchdogWork;await Promise.all([...residents.keys()].map(release))
+      await Promise.all([...active.values()].map(t=>t.completion));await watchdogWork;await Promise.all([...background]);await Promise.all([...residents.keys()].map(release))
     },
   }
   return controller

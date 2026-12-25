@@ -35,6 +35,15 @@ test('Execute recovery guard and evidence_read retain real-path containment and 
   assert.ok(read(path.join(cwd,'.redtrace-secrets','secret')))
   const outside=path.join(root,'foreign.txt');writeFileSync(outside,'foreign');symlinkSync(outside,path.join(cwd,'escape.txt'))
   assert.ok(read(outside));assert.ok(read(path.join(cwd,'escape.txt')))
+  // Planning read guard admits sibling Soldier evidence inside the same task directory while denying other tasks and secrets.
+  const taskDir=path.join(cwd,'agents','task-a'),generalCwd=path.join(taskDir,'run-general'),soldierDir=path.join(taskDir,'run-soldier','evidence'),otherTaskFile=path.join(cwd,'agents','task-b','run-other','secret.txt')
+  mkdirSync(generalCwd,{recursive:true});mkdirSync(soldierDir,{recursive:true});mkdirSync(path.dirname(otherTaskFile),{recursive:true})
+  const siblingEvidence=path.join(soldierDir,'probe.txt'),siblingSecret=path.join(soldierDir,'.env')
+  writeFileSync(siblingEvidence,'ok');writeFileSync(siblingSecret,'TOKEN=1');writeFileSync(otherTaskFile,'other')
+  const planningGuard=executionEvidenceReadGuard(path.join(root,'missing-spill'),generalCwd,taskDir)
+  assert.equal(planningGuard({name:'read',arguments:{file_path:siblingEvidence}}),undefined)
+  assert.ok(planningGuard({name:'read',arguments:{file_path:siblingSecret}}))
+  assert.ok(planningGuard({name:'read',arguments:{file_path:otherTaskFile}}))
   const tools=graphTools({store,run,worker,config:{workspaceRoot:root,maxSteps:null} as EngineConfig,signal:new AbortController().signal},()=>{}),tool=tools.find(t=>t.name==='evidence_read')!
   const result:any=await tool.execute('read',{run_id:producer.id,id})
   assert.match(result.content[0].text,/verified/)

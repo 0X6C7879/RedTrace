@@ -1,7 +1,7 @@
 import { defineProperty, isNullable } from '@deepseek-ai/cosmokit'
 import type { Dict } from '@deepseek-ai/cosmokit'
 import { Context } from './context.ts'
-import { getTraceable, symbols, withProps } from './utils.ts'
+import { getTraceable, normalizeServiceName, symbols, withProps } from './utils.ts'
 import { Fiber, FiberState } from './fiber.ts'
 
 declare module './context.ts' {
@@ -70,10 +70,21 @@ declare module './context.ts' {
   }
 }
 
-function enhanceError(error: Error) {
+// Construct the native error thrown by a failed access from its placeholder.
+// This function must be called directly in a proxy trap,
+// so that the second and third lines of the stack are this function and the trap.
+function enhanceAccessError(placeholder: Error) {
+  const error = new Error(placeholder.message)
   const lines = error.stack!.split('\n')
-  lines.splice(0, 2, `Error: ${error.message}`)
+  lines.splice(0, 3, `Error: ${error.message}`)
   error.stack = lines.join('\n')
+  return error
+}
+
+// An access creates this placeholder before its outcome is known, since capturing a stack is costly.
+function createAccessError(message: string): Error {
+  const error = Object.create(Error.prototype)
+  error.message = message
   return error
 }
 
@@ -105,9 +116,9 @@ export namespace Property {
   export interface Accessor {
     /** Discriminator. */
     type: 'accessor'
-    /** Compute the property value; `error` carries the caller stack for diagnostics. */
+    /** Compute the property value; throwing `error`, a stack-less placeholder, makes the access throw a native `Error` with its message and the caller stack. */
     get: (this: Context, receiver: any, error: Error) => any
-    /** Optional setter; return `false` to reject the write. */
+    /** Optional setter; return `false` to reject the write. Throwing `error`, the same placeholder as `get` receives, throws a native `Error` at the caller. */
     set?: (this: Context, value: any, receiver: any, error: Error) => boolean
   }
 }
@@ -145,6 +156,7 @@ export interface Impl {
  * @returns the fiber whose `inject` admits the access and the impl the access reaches, or `undefined`.
  */
 export function locate(ctx: Context, name: string): { fiber?: Fiber; impl?: Impl } | undefined {
+  name = normalizeServiceName(name)
   const key = ctx[symbols.isolate][name]
   let table = ctx[symbols.isolate]
   let fiber = ctx.fiber
@@ -182,26 +194,27 @@ export class ReflectService {
         return getTraceable(ctx, Reflect.get(target, prop, ctx))
       }
 
-      const error = new Error(`cannot get property "${prop}" without inject`)
+      const name = normalizeServiceName(prop)
+      const error = createAccessError(`cannot get property "${name}" without inject`)
 
       try {
-        const def = target.reflect.props[prop]
+        const def = target.reflect.props[name]
         if (def?.type === 'accessor') {
           return def.get.call(ctx, ctx[symbols.receiver], error)
         }
 
         // a fiber-less def site cannot declare `inject` at all, so it keeps the unchecked root access.
         const defSite = (ctx[symbols.shadow] as Context | undefined) ?? ctx
-        if (!defSite.fiber.runtime) return ctx.reflect.get(prop, false)
-        return ctx.events.waterfall('internal/get', ctx, prop, error, () => {
-          const result = locate(defSite, prop)
+        if (!defSite.fiber.runtime) return ctx.reflect.get(name, false)
+        return ctx.events.waterfall('internal/get', ctx, name, error, () => {
+          const result = locate(defSite, name)
           if (!result) throw error
           if (result.impl) return getTraceable(ctx, result.impl.value)
-          error.message = `cannot get required service "${prop}" in inactive context`
+          error.message = `cannot get required service "${name}" in inactive context`
           throw error
         })
       } catch (e: any) {
-        throw e === error ? enhanceError(e) : e
+        throw e === error ? enhanceAccessError(e) : e
       }
     },
 
@@ -210,11 +223,12 @@ export class ReflectService {
         return Reflect.set(target, prop, value, ctx)
       }
 
-      const error = new Error(`cannot set property "${prop}" without provide`)
-      const def = target.reflect.props[prop]
+      const name = normalizeServiceName(prop)
+      const error = createAccessError(`cannot set property "${name}" without provide`)
+      const def = target.reflect.props[name]
       if (!def) {
         if (!ctx.fiber.runtime) return Reflect.set(target, prop, value, ctx)
-        throw enhanceError(error)
+        throw enhanceAccessError(error)
       }
 
       try {
@@ -223,11 +237,11 @@ export class ReflectService {
           return def.set.call(ctx, value, ctx[symbols.receiver], error)
         }
 
-        return ctx.events.waterfall('internal/set', ctx, prop, value, error, () => {
-          return ctx.reflect.set(prop, value, error)
+        return ctx.events.waterfall('internal/set', ctx, name, value, error, () => {
+          return ctx.reflect.set(name, value, error)
         })
       } catch (e: any) {
-        throw e === error ? enhanceError(e) : e
+        throw e === error ? enhanceAccessError(e) : e
       }
     },
 
@@ -236,7 +250,7 @@ export class ReflectService {
         return Reflect.has(target, prop)
       }
       if (Reflect.has(target, prop)) return true
-      return !!target.reflect.props[prop]
+      return !!target.reflect.props[normalizeServiceName(prop)]
     },
   }
 
@@ -271,6 +285,7 @@ export class ReflectService {
   }
 
   _getImpl(name: string, strict = true) {
+    name = normalizeServiceName(name)
     const key = this.ctx[symbols.isolate][name]
     const impl = key && this.store[key]
     if (!impl) return
@@ -283,11 +298,12 @@ export class ReflectService {
    *
    * @param name — the service name.
    * @param value — the new service value.
-   * @param error — carrier for the caller stack in diagnostics.
+   * @param error — the context proxy's stack-less access-failure placeholder; unused.
    * @returns `true` on success.
    * @throws when `name` was never provided, or was provided by another fiber.
    */
   set(name: string, value: any, error?: Error) {
+    name = normalizeServiceName(name)
     const key = this.ctx[symbols.isolate][name]
     const impl = this.store[key]
     if (!impl) {
@@ -311,6 +327,7 @@ export class ReflectService {
    * @returns a disposer that unregisters the service.
    */
   provide(name: string, value?: any, check?: () => boolean) {
+    name = normalizeServiceName(name)
     return this.ctx.fiber.effect(() => {
       if (!this.props[name]) {
         this.props[name] ??= { type: 'service' }
@@ -355,6 +372,7 @@ export class ReflectService {
    * @param filter — restricts notification to matching isolation scopes.
    */
   notify(names: string[], filter = (ctx: Context, name: string) => ctx[symbols.isolate][name] === this.ctx[symbols.isolate][name]) {
+    names = names.map(normalizeServiceName)
     for (const runtime of this.ctx.registry.values()) {
       for (const fiber of runtime.fibers) {
         let hasUpdate = false
@@ -383,6 +401,7 @@ export class ReflectService {
    * @returns a disposer that removes the accessor.
    */
   accessor(name: string, options: Omit<Property.Accessor, 'type'>) {
+    name = normalizeServiceName(name)
     return this.ctx.fiber.effect(() => {
       if (name in this.props) {
         throw new Error(`property "${name}" is already declared as ${this.props[name].type}`)

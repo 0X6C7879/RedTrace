@@ -28,7 +28,7 @@ test('historical classification is an observation, never a task admission gate',
 for(const mode of ['standard','benchmark'] as const)test(`${mode} permits new Missions with ten minutes left and rejects them after the deadline`,t=>{
  const{store}=fixture(t),project=store.createProject({mode,title:'budget',origin:'fixture',goal:'verify'}).project,legion=new LegionStore(store,project.id)
  if(mode==='benchmark')store.createGraph(project.id,{taskKey:'a',title:'a',origin:'fixture',goal:'verify'})
- legion.setDeadline(Date.now()+10*60000);assert.equal(legion.budget().phase,'submission')
+ legion.setDeadline(Date.now()+10*60000);assert.equal(legion.budget().phase,'campaign')
  assert.equal(spawnTask(legion,project.id,{role:executorRole(mode),taskKey:'a',description:'still useful',sourceIds:['origin']}).role,executorRole(mode))
  legion.saveCampaign({...legion.campaign(),deadline:Date.now()-1});assert.equal(legion.budget().phase,'ended')
  assert.throws(()=>spawnTask(legion,project.id,{role:executorRole(mode),taskKey:'a',description:'late',sourceIds:['origin']}),/Campaign has ended/)

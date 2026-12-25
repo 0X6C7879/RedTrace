@@ -19,7 +19,7 @@ export const domainAction = (name:string) => {
 export const originalTool = (name:string,action:unknown) => typeof action==='string'?TOOL_DOMAINS[name]?.[action]:undefined
 export const rewriteToolNames = (text: string): string => native().rewriteToolNames(text)
 type Tool = {name:string;description:string;parameters:any;timeoutMs?:number;isConcurrencySafe?:(args:any)=>boolean;execute:(...args:any[])=>any}
-/** Per-action descriptions so roles only see guidance for actions they actually hold. */
+/** Short per-action texts; an action absent here shows its own tool description, for contracts that must reach the model or differ by role. */
 const actionDescriptions: Record<string, Record<string, string>> = {
   webshell_manage: { test: 'test 探测已知端点', register: 'register 共享已验证配置' },
   c2_manage: { listener: 'listener 创建监听', session: 'session 注册直连', credential: 'credential 存共享凭据', profile: 'profile 存通信配置', kinds: 'kinds 列监听类型' },
@@ -27,11 +27,11 @@ const actionDescriptions: Record<string, Record<string, string>> = {
   fgs_query: { overview: 'overview 分页索引/单节点(detail=doc 展开证据)', changes: 'changes 增量元数据', surface: 'surface 中性读取完整攻击面结构图（四态全景，联表带出 Fact 标题）' },
   fgs_publish: { fact: 'fact 增量确证(含实测否定，非 API/工具故障；可选 surfaces 同事务锚定攻击面)', finding: 'finding 本目标已验证且有 Fact 支撑漏洞', surface: 'surface 幂等记录/更新攻击面节点与有向边（无 note，不触发唤醒）' },
   evidence_query: { run: 'run 读 Run 大结果(ev-*)', project: 'project 分页读校验 Artifact(artifact-*)', legion: 'legion 分页读 Project Artifact', execution: 'execution 查本 Graph producer Run/Trace(run_id+event_id 核对原文)' },
-  legion_inspect: { board: 'board 精简全局板', roster: 'roster 活动 Run/性能', run: 'run 查 Run Trace(先摘要/搜索)', changes: 'changes 增量事件', node: 'node 读 FGS 节点(detail=doc 展开)', triggers: 'triggers 未处理 Graph 事件', platform: 'platform 刷新平台任务/结果' },
-  legion_task: { spawn: 'spawn 派任务', adjust: 'adjust 调优先级/取消', reassign: 'reassign 结清后换模型', park: 'park 暂停并记恢复条件', reactivate: 'reactivate 结清旧执行后恢复' },
-  legion_plan: { step: 'step 排队单步(同轮可并发多次)', update_step: 'update_step 修订/重试/取消', goal: 'goal 建阶段 Goal', update_goal: 'update_goal 修订/验收阶段或根 Goal(根 Goal achieved 自动收尾)', done: 'done 存 STATE/确认事件结束本轮', supersede: 'supersede 作废被推翻的 Fact 并处理其依赖', stop: 'stop 方向耗尽止损', report: 'report 按需交付报告', hint: 'hint 将用户指令写成本 Graph 未验证 Hint' },
+  legion_inspect: { board: 'board 精简全局板', roster: 'roster 活动 Run/性能', run: 'run 查 Run Trace(先摘要/搜索)', changes: 'changes 增量事件', node: 'node 读 FGS 节点(detail=doc 展开)', triggers: 'triggers 未处理 Graph 事件', platform: 'platform 立即刷新平台清单(引擎定期刷新，仅排查用)' },
+  legion_task: { adjust: 'adjust 永久取消整题(让槽用 park)/按用户要求调优先级', reassign: 'reassign 结清后换模型', reactivate: 'reactivate 结清旧执行后恢复', set_tasks: 'set_tasks 录入题目' },
+  legion_plan: { update_step: 'update_step 修订/重试/取消', goal: 'goal 建阶段 Goal', update_goal: 'update_goal 修订/验收阶段或根 Goal', done: 'done 存 STATE/确认事件结束本轮', stop: 'stop 仅攻击面耗尽永久取消整题(临时阻塞发 HELP)', report: 'report 按需交付报告' },
   legion_todo: { read: 'read 读任务 TodoList', write: 'write 替换完整 TodoList(完成须 Fact 验收)' },
-  legion_messages: { read: 'read 持久收件箱', send: 'send 向授权 actor 发 HELP/REPORT/MESSAGE', wait: 'wait 结束巡检或等事件' },
+  legion_messages: { read: 'read 持久收件箱', send: 'send 向授权 actor 发 HELP/REPORT/MESSAGE' },
   legion_models_manage: { list: 'list 配置内模型', select: 'select 选下轮协调模型' },
   legion_experience: { search: 'search 查确证源经验(非目标 Fact)', capture: 'capture 以确证 Fact 保存经验' },
   knowledge_query: { search: 'search 查离线 CVE/模板或按 id/candidate_id 核对版本与前提', read: 'read 分页读原文' },
@@ -53,7 +53,7 @@ const domainNotes: Record<string, string> = {
 }
 function domainDescription(name: string, members: Array<{ action: string; tool: Tool }>, common: string[]): string {
   const byAction = actionDescriptions[name] ?? {}
-  const summary = members.map(m => byAction[m.action] ?? m.action).join('；')
+  const summary = members.map(m => byAction[m.action] ?? m.action + ' ' + rewriteToolNames(m.tool.description).replace(/。$/, '')).join('；')
   const note = domainNotes[name]
   const head = summary + (note ? (summary ? '。' : '') + note : '')
   if (members.length <= 1) return head
@@ -107,10 +107,13 @@ export function domainTools<T extends Tool>(tools:T[], allowed:(name:string)=>bo
       execute(...args:any[]){
         const input=typeof args[0]==='string'?args[1]:args[0]
         if(!input||typeof input!=='object'||Array.isArray(input))throw new Error('Invalid tool arguments for '+name+'; required: action; allowed: '+Object.keys(properties).join(','))
-        const {action,...values}=input
+        const {action,...rawValues}=input
         const member=members.find(m=>m.action===action)
         if(!member||!allowed(member.tool.name))throw new Error('Tool action is disabled or unavailable: '+name+'.'+action)
-        if(Object.keys(values).some(k=>!Object.hasOwn(member.tool.parameters.properties??{},k))||(member.tool.parameters.required??[]).some((k:string)=>values[k]===undefined))throw new Error('Invalid arguments for '+name+'.'+action+'; required: '+(member.tool.parameters.required??[]).join(',')+'; allowed: '+Object.keys(member.tool.parameters.properties??{}).join(','))
+        const memberProps=member.tool.parameters.properties??{}
+        // Models filling a merged flat domain schema often emit empty strings for unused sibling-action fields; drop only those empty sibling placeholders while still rejecting any non-empty or unknown key.
+        const values=Object.fromEntries(Object.entries(rawValues).filter(([k,v])=>Object.hasOwn(memberProps,k)||!(Object.hasOwn(properties,k)&&(v===''||v===undefined||v===null))))
+        if(Object.keys(values).some(k=>!Object.hasOwn(memberProps,k))||(member.tool.parameters.required??[]).some((k:string)=>values[k]===undefined))throw new Error('Invalid arguments for '+name+'.'+action+'; required: '+(member.tool.parameters.required??[]).join(',')+'; allowed: '+Object.keys(memberProps).join(','))
         if(typeof args[0]==='string')return member.tool.execute(args[0],values,...args.slice(2))
         return member.tool.execute(values,...args.slice(1))
       }} as T)
