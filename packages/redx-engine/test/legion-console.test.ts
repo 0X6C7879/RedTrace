@@ -182,7 +182,7 @@ test('workspace Mission detail preserves Park and paused distinction instead of 
   const app=page()
   assert.equal(app.legionStatus('parked'),'已搁置 · Park')
   assert.equal(app.legionStatus('paused'),'执行暂停（非 Park）')
-  const step={id:'paused-step',status:'paused',worker:'old',executionProfile:'direct'}
+  const step={id:'paused-step',status:'paused',worker:'old'}
   app.fgs={project:{status:'active'},steps:[step]};app.project=app.fgs;app.fgsSelection={type:'step',id:step.id}
   assert.equal(app.legionTaskFinished({steps:[{taskKey:'a',status:'done'}]},'a'),true)
   assert.equal(app.legionTaskFinished({steps:[]},'a'),false)

@@ -77,18 +77,18 @@ async function createSession(host, meta = {}) {
 }
 
 /** Real Execute Agent, including native per-Agent capability readiness. */
-async function mountSession(host, { executionProfile, available, type = 'soldier' }) {
+async function mountSession(host, { available, type = 'soldier' }) {
   const { SessionId } = await load(`${VENDOR}/core/session/lib/index.js`)
-  const cwd = scratch(executionProfile)
+  const cwd = scratch('session')
   mkdirSync(path.join(cwd, 'skills'), { recursive: true })
-  const task = { type, projectId: 'p1', worker: 'w', executionProfile }
+  const task = { type, projectId: 'p1', worker: 'w' }
   let refresh
   const handle = await withTimeout(host.agents.create({
     sessionId: SessionId(randomUUID()), meta: { cwd }, agentOptions: { provider: 'fixture', model: 'fixture' },
     setup: async scoped => {
       await mountExecutionTools(scoped, { task, cwd, sessionRoot: cwd, skillsDir: path.join(cwd, 'skills'), available, onRefresh: value => { refresh = value } })
     },
-  }), `${executionProfile} session mount`)
+  }), 'session mount')
   return { key: handle.agent, scope: handle, cwd, refresh: () => refresh() }
 }
 
@@ -97,24 +97,24 @@ test('capability stacks mount into concurrent Execute scopes and expose their to
   t.after(async () => { await host.fiber.dispose() })
   const available = () => true
 
-  // A direct and an isolated session alive at once: every per-session service
+  // Two sessions alive at once: every per-session service
   // must live in its own isolate, or the second mount collides in the store.
-  const direct = await mountSession(host, { executionProfile: 'direct', available })
-  const isolated = await mountSession(host, { executionProfile: 'isolated', available })
-  t.after(() => rmSync(direct.cwd, { recursive: true, force: true }))
-  t.after(() => rmSync(isolated.cwd, { recursive: true, force: true }))
+  const first = await mountSession(host, { available })
+  const second = await mountSession(host, { available })
+  t.after(() => rmSync(first.cwd, { recursive: true, force: true }))
+  t.after(() => rmSync(second.cwd, { recursive: true, force: true }))
 
   // The gates compose with the plugin manager: nothing extra mounts.
-  const bare = await mountSession(host, { executionProfile: 'direct', available: () => false })
+  const bare = await mountSession(host, { available: () => false })
   t.after(() => rmSync(bare.cwd, { recursive: true, force: true }))
 
   const baseline = [shellName, 'skill']
-  assert.equal(host.tools.get('apply_patch', direct.key), undefined, 'write/edit remain the product file-mutation interface')
+  assert.equal(host.tools.get('apply_patch', first.key), undefined, 'write/edit remain the product file-mutation interface')
   const searchKeyNames = ['TINYFISH_API_KEY', 'ANYSEARCH_API_KEY', 'EXA_API_KEY', 'TAVILY_API_KEY', 'FIRECRAWL_API_KEY', 'BRAVE_API_KEY', 'SERPAPI_API_KEY', 'JINA_API_KEY']
   const hasSearchKey = searchKeyNames.some(k => Boolean(process.env[k]?.trim()))
   const stacks = ['job_output', 'job_list', 'job_kill', 'web_fetch',
     'glob', 'grep', 'terminal_open', 'terminal_send', 'terminal_read', 'terminal_signal', 'terminal_close', 'terminal_list']
-  for (const session of [direct, isolated]) {
+  for (const session of [first, second]) {
     for (const name of [...baseline, ...stacks]) {
       assert.ok(host.tools.get(name, session.key) !== undefined, `${session.cwd}: ${name} must be visible`)
     }
@@ -134,16 +134,16 @@ test('capability stacks mount into concurrent Execute scopes and expose their to
   for (const command of ['typescript-language-server', 'pyright-langserver', 'clangd']) {
     try { execSync(`${process.platform === 'win32' ? 'where' : 'command -v'} ${command}`, { stdio: 'ignore' }); hasServer = true } catch { /* not installed */ }
   }
-  assert.equal(host.tools.get('lsp', direct.key) !== undefined, hasServer)
+  assert.equal(host.tools.get('lsp', first.key) !== undefined, hasServer)
 
-  await Promise.all([direct.scope.dispose(), isolated.scope.dispose(), bare.scope.dispose()])
+  await Promise.all([first.scope.dispose(), second.scope.dispose(), bare.scope.dispose()])
 })
 
 test('running Execute session gains and loses plugin tools without restarting', async (t) => {
   const host = await createHost()
   t.after(async () => { await host.fiber.dispose() })
   const enabled = new Set()
-  const session = await mountSession(host, { executionProfile: 'direct', available: id => enabled.has(id) })
+  const session = await mountSession(host, { available: id => enabled.has(id) })
   t.after(() => rmSync(session.cwd, { recursive: true, force: true }))
   t.after(async () => { await session.scope.dispose() })
   const visible = name => host.tools.get(name, session.key) !== undefined
@@ -213,7 +213,7 @@ test('Spill is Execute-only, session-isolated, hot-reloadable and preserves evid
     let scoped = scope.ctx, refresh = async () => {}
     agent.ctx = scoped
     if (type === 'commander') scoped.tools.restrict({ allow: [] })
-    else scoped = await mountExecutionTools(scoped, { task: { type, executionProfile: 'direct' }, cwd: root,
+    else scoped = await mountExecutionTools(scoped, { task: { type }, cwd: root,
       sessionRoot: root, skillsDir: root, available: id => manager.availableForTask(id), onRefresh: value => { refresh = value } })
     agent.ctx = scoped
     scoped.tools.register({ name: 'fixture', description: 'Native retention fixture', parameters: {},
@@ -283,7 +283,7 @@ test('Spill is Execute-only, session-isolated, hot-reloadable and preserves evid
 test('host plugin tools disappear from an already mounted Execute session', async (t) => {
   const host = await createHost()
   t.after(async () => { await host.fiber.dispose() })
-  const session = await mountSession(host, { executionProfile: 'direct', available: () => false })
+  const session = await mountSession(host, { available: () => false })
   t.after(() => rmSync(session.cwd, { recursive: true, force: true }))
   t.after(async () => { await session.scope.dispose() })
   const fiber = host.plugin(webshell)
@@ -315,10 +315,10 @@ test('native Terminal retains state, isolates real Agents, and cleans up on clos
   t.after(() => host.fiber.dispose())
   const { SessionId } = await load(`${VENDOR}/core/session/lib/index.js`)
   const enabled = new Set(['redx-terminal'])
-  async function worker(executionProfile = 'direct') {
+  async function worker() {
     let refresh
     const handle = await host.agents.create({ sessionId: SessionId(randomUUID()), meta: { cwd },
-      setup: scoped => mountExecutionTools(scoped, { cwd, sessionRoot: cwd, skillsDir: cwd, task: { type: 'soldier', executionProfile },
+      setup: scoped => mountExecutionTools(scoped, { cwd, sessionRoot: cwd, skillsDir: cwd, task: { type: 'soldier' },
         available: id => enabled.has(id), onRefresh: value => { refresh = value } }).then(() => {}) })
     t.after(() => handle.dispose())
     let callId = 0
@@ -418,7 +418,7 @@ test('native conclude submits a Fact and finishes directly while keeping externa
   const agent = { options: {}, session: await createSession(host, { cwd: root }) }
   const scope = createScope(carrier.ctx, agent); agent.ctx = scope.ctx
   let refresh, closing = false, facts = 0, completed = false, externalCalls = 0
-  await mountExecutionTools(scope.ctx, { cwd: root, sessionRoot: root, skillsDir: root, task: { type: 'soldier', executionProfile: 'direct' }, available: id => id === 'redx-ptc', onRefresh: value => { refresh = value } })
+  await mountExecutionTools(scope.ctx, { cwd: root, sessionRoot: root, skillsDir: root, task: { type: 'soldier' }, available: id => id === 'redx-ptc', onRefresh: value => { refresh = value } })
   const jsonOutput = { schema: { type: 'object', additionalProperties: true }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] }
   scope.ctx.tools.register({ name: 'submit_fact', parameters: { type: 'object', additionalProperties: false }, output: jsonOutput, execute: () => ({ facts: ++facts }) })
   scope.ctx.tools.register({ name: 'finish_step', parameters: { type: 'object', additionalProperties: false }, output: jsonOutput, execute: () => { if (!facts) throw new Error('Explore must submit at least one Fact'); completed = true; return { saved: true } } })
@@ -436,7 +436,7 @@ test('native conclude submits a Fact and finishes directly while keeping externa
   assert.equal(facts, 1); assert.equal(completed, true)
   assert.equal((await execute('external_effect')).isError, true)
   assert.equal(externalCalls, 0)
-  const other = await mountSession(host, { executionProfile: 'direct', available: id => id === 'redx-ptc' })
+  const other = await mountSession(host, { available: id => id === 'redx-ptc' })
   assert.equal(host.tools.get('run_code', other.key), undefined, 'stale PTC availability cannot expose run_code')
   await other.scope.dispose(); rmSync(other.cwd, { recursive: true, force: true })
   await scope.dispose(); await carrier.dispose()
@@ -463,7 +463,7 @@ test('offline assets advertise skill resources only when present without inlinin
 test('platform family Schemas are scoped to General/Soldier and never become global or Scout tools', async t => {
   const host = await createHost(); t.after(() => host.fiber.dispose())
   for (const type of ['soldier','general','scout']) {
-    const session = await mountSession(host, {executionProfile:'direct',available:id=>['redx-c2','redx-webshell'].includes(id),type})
+    const session = await mountSession(host, {available:id=>['redx-c2','redx-webshell'].includes(id),type})
     t.after(async () => {await session.scope.dispose();rmSync(session.cwd,{recursive:true,force:true})})
     for (const name of ['c2_manage','webshell_manage']) {
       assert.equal(!!host.tools.get(name,session.key),type==='soldier')
@@ -493,7 +493,7 @@ test('standard worker and benchmark soldier share all skills while planners have
     const handle = await withTimeout(host.agents.create({
       sessionId: SessionId(randomUUID()), meta: { cwd }, agentOptions: { provider: 'fixture', model: 'fixture' },
       setup: async scoped => {
-        await mountExecutionTools(scoped, { task: { type, projectId: 'p1', worker: 'w', executionProfile: 'direct' }, cwd, sessionRoot: cwd, skillsDir, available: () => false })
+        await mountExecutionTools(scoped, { task: { type, projectId: 'p1', worker: 'w' }, cwd, sessionRoot: cwd, skillsDir, available: () => false })
       },
     }), `${type} skill mount`)
     t.after(() => handle.dispose())

@@ -47,19 +47,6 @@ const addUsage = (left = {}, right = {}) => Object.fromEntries(
 
 /** Same exact model ID shares one round-robin cursor across Workers. */
 export function installModelPolling(ctx, providers, polling = {}) {
-  const unsafeFailures = new WeakSet()
-  ctx.on('agent/request-error', ({ failure }, next) => {
-    if (unsafeFailures.has(failure)) throw Object.assign(new Error('Partial model response cannot be safely replayed: '+failure.message, {cause:failure}), {code:'PARTIAL_RESPONSE',failure})
-    return next()
-  }, {prepend:true})
-  async function* observe(stream) {
-    let emitted=false
-    for await (const chunk of stream) {
-      if(chunk.type==='finish'&&emitted&&chunk.reason.kind==='error')unsafeFailures.add(chunk.reason.failure)
-      else if(!['usage','finish'].includes(chunk.type))emitted=true
-      yield chunk
-    }
-  }
   const STICKY_LIMIT = 512
   const cooldownMs = polling.cooldownMs ?? 30_000
   const groups = new Map(), cursors = new Map(), sticky = new Map(), cooldowns = new Map(), routed = new WeakSet()
@@ -84,7 +71,7 @@ export function installModelPolling(ctx, providers, polling = {}) {
   for (const [model, names] of Object.entries(polling.models ?? {})) groups.set(model, names.filter(name => groups.get(model)?.includes(name)))
   ctx.on('llm/stream', async function* (options, next) {
     const members = groups.get(options.model)
-    if (polling.enabled === false || routed.has(options) || !members?.includes(options.provider) || members.length < 2) { yield* observe(next()); return }
+    if (polling.enabled === false || routed.has(options) || !members?.includes(options.provider) || members.length < 2) { yield* next(); return }
     if (options.signal?.aborted) {
       yield { type: 'finish', reason: { kind: 'aborted', failure: { code: 'ABORTED', message: 'LLM polling aborted by caller' } } }
       return
@@ -122,7 +109,7 @@ export function installModelPolling(ctx, providers, polling = {}) {
       if (changed) routed.add(request)
       session?.append('llm/polling', { requestedProvider: options.provider, provider, model: options.model, attempt: attempt + 1 })
       let emitted = false, usage
-      for await (const chunk of observe(changed ? ctx.get('llm').stream(request) : next())) {
+      for await (const chunk of changed ? ctx.get('llm').stream(request) : next()) {
         if (chunk.type === 'usage') { usage = chunk.usage; continue }
         if (chunk.type === 'finish') {
           if (chunk.reason.kind === 'error') {

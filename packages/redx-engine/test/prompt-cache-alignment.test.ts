@@ -2,13 +2,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Store } from '../src/store.ts'
 import {
-  PROMPT_CONTEXT_ORDERS,
+  LIVE_PLAN_CONTEXT_ORDER,
   activityPrompt,
   assemblePromptEnvelope,
   graphTools,
   launchContext,
   livePlan,
-  taskPlanningContext,
 } from '../src/runner.ts'
 import { cacheHitRate, tokenUsage } from '../src/token-usage.ts'
 import { readRunTrace } from '../src/run-trace.ts'
@@ -35,19 +34,16 @@ test('O1: prompt prefix (system + tool schemas + static context) is byte-identic
     const run = store.claim(p.id, 'execute', worker, step.id)
     const tools = graphTools({ store: s, run, worker, config: { workspaceRoot: '/tmp/cache-align', maxSteps: 4 } as EngineConfig, signal: new AbortController().signal }, () => {})
 
-    // Verify canonical DSH context order places static task routing ahead of volatile live-plan and after DSH static contexts (<=220)
-    assert.ok(PROMPT_CONTEXT_ORDERS.TASK_PLANNING > 220)
-    assert.ok(PROMPT_CONTEXT_ORDERS.TASK_PLANNING < PROMPT_CONTEXT_ORDERS.LIVE_PLAN)
+    // Verify canonical DSH context order places the volatile live-plan after DSH static contexts (<=220)
+    assert.ok(LIVE_PLAN_CONTEXT_ORDER > 220)
 
     const buildRound = () => {
       const system = activityPrompt(step, 'standard', false)
-      const { coordinator, taskPlanner } = taskPlanningContext(s, step)
-      const staticContext = JSON.stringify({ coordinator, taskPlanner })
       const volatileFrame = livePlan(s, run.id)
       return assemblePromptEnvelope({
         system,
         toolSchemas: tools,
-        staticContext,
+        staticContext: '',
         volatileFrame,
       })
     }

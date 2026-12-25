@@ -2,7 +2,6 @@ type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 
 export type { FixedRole as TaskType } from './roles.js'
 import type { FixedRole as TaskType } from './roles.js'
-export type ExecutionProfile = 'direct' | 'isolated'
 export type ReasoningPolicy = 'auto_max' | 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
 export type { Json }
@@ -31,7 +30,7 @@ export interface RuntimeConfig {
   runtime?: boolean
   sessionRoot?: string
   mcpConfigs?: Record<string, Json>[]
-  /** Where the plugin manager persists its manifest; defaults next to settings.yaml. */
+  /** Where the plugin manager persists its manifest; defaults to plugins.json under sessionRoot or repo root. */
   pluginsManifest?: string
   /** The FGS engine scheduler handle, passed by the Node compatibility host. */
   engineScheduler?: { start(): void; close(): Promise<void> }
@@ -68,7 +67,6 @@ export interface RuntimeTask {
   type: TaskType
   projectId: string
   intentId?: string
-  executionProfile?: ExecutionProfile
   /** Real Worker name; used for claim, heartbeat, audit, and the run index. */
   worker: string
   server?: string

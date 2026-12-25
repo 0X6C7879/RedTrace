@@ -16,9 +16,10 @@ export class ProjectDeletion {
   private store: Store
   private operations: Operations
   private root: string
+  private dataRoot: string
   private workspaceRoot: string
   private readonly completing = new Map<number, Promise<boolean>>()
-  constructor(store: Store, operations: Operations, root: string, workspaceRoot: string) { this.store = store; this.operations = operations; this.root = root; this.workspaceRoot = workspaceRoot
+  constructor(store: Store, operations: Operations, root: string, workspaceRoot: string, dataRoot = path.join(root, '.redx')) { this.store = store; this.operations = operations; this.root = root; this.dataRoot = dataRoot; this.workspaceRoot = workspaceRoot
     store.db.prepare("UPDATE project_deletions SET state='failed',updated_at=?,last_error=? WHERE state='pending'").run(now(),'Project deletion was interrupted; confirm again to retry')
   }
   confirmation(id: string) {
@@ -87,7 +88,7 @@ export class ProjectDeletion {
       const campaignRow=this.store.db.prepare('SELECT data FROM project_campaigns WHERE project_id=?').get(id)
       if(campaignRow){const campaign=JSON.parse(String(campaignRow.data));sessions.add(campaign.sessionId);if(campaign.previousSessionId)sessions.add(campaign.previousSessionId);for(const id of campaign.sessionHistory??[])sessions.add(id)}
       for(const row of this.store.db.prepare('SELECT data FROM global_chats WHERE project_id=?').all(id))sessions.add(JSON.parse(String(row.data)).sessionId)
-      const sessionRoot = path.join(this.root, '.redx/sessions')
+      const sessionRoot = path.join(this.dataRoot, 'sessions')
       if (existsSync(sessionRoot)) for (const project of readdirSync(sessionRoot, { withFileTypes: true }).filter(entry => entry.isDirectory())) {
         const directory = path.join(sessionRoot, project.name)
         let removed = 0
@@ -95,7 +96,7 @@ export class ProjectDeletion {
         // Only shrink directories this deletion actually emptied; untouched ones may belong to live projects.
         if (removed && !readdirSync(directory).length) this.removeContained(directory)
       }
-      for (const target of [path.join(this.root, '.redx/projects', id), path.join(this.root, '.redx/log/projects', id), path.join(this.root, '.redx/audit', id), path.join(this.workspaceRoot, id)]) this.removeContained(target)
+      for (const target of [path.join(this.dataRoot, 'projects', id), path.join(this.dataRoot, 'log/projects', id), path.join(this.dataRoot, 'audit', id), path.join(this.workspaceRoot, id)]) this.removeContained(target)
       this.store.transaction(() => {
         const durable = ['webshell', 'c2_listener', 'c2_session', 'c2_payload', 'c2_profile', 'credential_ref'], marks = durable.map(() => '?').join(',')
         this.store.db.prepare(`DELETE FROM resource_audit_events WHERE project_id=? AND (resource_id IS NULL OR resource_id NOT IN (SELECT id FROM shared_resources WHERE project_id=? AND kind IN (${marks})))`).run(id, id, ...durable)

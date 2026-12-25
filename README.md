@@ -125,7 +125,7 @@ Mock Worker 不调用外部模型，适合检查界面和调度：
 | `install/install-tools.sh`、`.cmd` | 安装常用工具、Python 包与字典，`--check` 只检查 |
 | `install/install-knowledge.sh` | 准备或导入[离线漏洞库](docs/offline-knowledge.md) |
 
-使用 `deploy.sh` 时请指定具体监听地址，例如 `REDX_HOST=127.0.0.1 bash install/deploy.sh`；运行时拒绝 `0.0.0.0` 这类通配地址。
+`deploy.sh` 默认监听 `127.0.0.1`；如需局域网访问请通过 `REDX_HOST=<本机具体IP>` 指定地址，运行时拒绝 `0.0.0.0` 这类通配地址。
 
 ## 配置
 

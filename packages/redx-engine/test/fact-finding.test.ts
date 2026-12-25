@@ -31,14 +31,14 @@ function fixture(t: test.TestContext) {
   return { root, store, project, config, activate }
 }
 
-test('Fact stores title/summary plus immutable external doc, file bytes and producer provenance', async t => {
+test('Fact stores title/summary plus immutable file bytes and producer provenance', async t => {
   const { root, store, project, activate } = fixture(t)
   const { run, call } = activate(store.addStep(project.id, { description: 'verify', sourceIds: ['origin'] }))
   writeFileSync(path.join(root, project.id, 'proof.txt'), 'literal fixture proof\n')
   store.runEvent(run.id, 'tool_execution_end', { toolName: 'bash', toolCallId: 'proof-call', result: { stdout: 'literal fixture proof\n' } })
-  const fact: Fact = await call('submit_fact', { title: 'Proof verified', description: 'A literal fixture proof was read', doc: '# Execution\ncat proof.txt\n\nOutput: literal fixture proof', evidence: [{ description: 'Saved output', path: 'proof.txt', toolCallId: 'proof-call' }] })
-  assert.equal(fact.title, 'Proof verified'); assert.ok(fact.doc?.artifactId); assert.ok(fact.evidence[0].artifactId)
-  assert.equal(fact.evidence[0].runId, run.id); assert.equal(fact.evidence[0].toolCallId, 'proof-call')
+  const fact: Fact = await call('submit_fact', { title: 'Proof verified', description: 'A literal fixture proof was read', evidence: [{ description: 'Output of cat proof.txt', path: 'proof.txt' }] })
+  assert.equal(fact.title, 'Proof verified'); assert.ok(fact.evidence[0].artifactId)
+  assert.equal(fact.evidence[0].runId, run.id); assert.equal(fact.evidence[0].description, 'Output of cat proof.txt')
   const index = await call('read_graph', {})
   const indexed = index.facts.find((f: any) => f.id === fact.id)
   for (const key of ['description', 'doc', 'evidence']) assert.equal(indexed[key], undefined)
@@ -46,7 +46,8 @@ test('Fact stores title/summary plus immutable external doc, file bytes and prod
   assert.equal(summary.description, fact.description); assert.equal(summary.doc, undefined)
   const doc = await call('read_graph', { id: fact.id, detail: 'doc' })
   rmSync(path.join(root, project.id, 'proof.txt'))
-  assert.match((await call('project_evidence_read', { artifact_id: doc.doc.artifactId })).content, /cat proof.txt/)
+  assert.match((await call('project_evidence_read', { artifact_id: doc.evidence[0].artifactId, offset: 0, query: 'FIXTURE' })).content, /fixture proof/)
+  await assert.rejects(call('project_evidence_read', { artifact_id: doc.evidence[0].artifactId, query: 'absent' }), /Keyword not found/)
   assert.equal((await call('project_evidence_read', { artifact_id: doc.evidence[0].artifactId })).content, 'literal fixture proof\n')
   assert.match(JSON.stringify(await call('read_execution', { run_id: run.id })), /proof-call.*literal fixture proof/)
   const delta = await call('read_graph_delta', { after: 0 })
@@ -54,32 +55,30 @@ test('Fact stores title/summary plus immutable external doc, file bytes and prod
   assert.equal(new ProjectEvidence(store, root).promoteFacts(project.id).factsReady, true)
 })
 
-test('submit_fact supports optional surfaces[] atomic anchoring and rejects obsolete observation field', async t => {
-  const { store, project, activate } = fixture(t)
+test('submit_fact stays decoupled from surface graph and rejects obsolete surfaces/observation fields', async t => {
+  const { root, store, project, activate } = fixture(t)
   const { call, tools } = activate(store.addStep(project.id, { description: 'probe admin', sourceIds: ['origin'] }))
-  const plain: Fact = await call('submit_fact', { title: 'Plain fact', description: 'Submission without surfaces still works', evidence: [{ description: 'n/a' }] })
+  writeFileSync(path.join(root, project.id, 'proof.txt'), 'proof')
+  const plain: Fact = await call('submit_fact', { title: 'Plain fact', description: 'Submission works cleanly', evidence: [{ path: 'proof.txt' }] })
   assert.equal(plain.title, 'Plain fact')
-
-  const anchored: Fact = await call('submit_fact', {
-    title: '403 on admin endpoint',
-    description: 'Identity B received 403 on GET /admin',
-    evidence: [{ description: 'http capture' }],
-    surfaces: [{ handle: 'endpoint:get /admin', status: 'done' }],
-  })
-  const surface = store.readSurface(project.id)
-  const ep = surface.nodes.find(n => n.handle === 'endpoint:GET /admin')!
-  assert.ok(ep)
-  assert.equal(ep.status, 'done')
-  assert.deepEqual(ep.facts, [{ id: anchored.id, title: '403 on admin endpoint' }])
+  assert.equal(plain.evidence[0].description, 'proof.txt', 'a file needs no separate description')
+  assert.equal(store.readSurface(project.id).nodes.length, 0)
 
   const submitFact = tools.find(t => t.name === 'submit_fact')!
   const schema = submitFact.parameters as { properties: Record<string, unknown> }
   assert.equal(schema.properties.observation, undefined, 'legacy observation schema must be removed')
+  assert.equal(schema.properties.surfaces, undefined, 'surfaces coupling must be removed from submit_fact')
   await assert.rejects(submitFact.execute('fixture', {
     title: 'Legacy observation rejected',
     description: 'x',
-    evidence: [{ description: 'n/a' }],
+    evidence: [{ path: 'proof.txt' }],
     observation: { subject: '/admin', outcome: 'blocked' },
+  }), /Invalid tool arguments/)
+  await assert.rejects(submitFact.execute('fixture', {
+    title: 'Decoupled surfaces rejected',
+    description: 'x',
+    evidence: [{ path: 'proof.txt' }],
+    surfaces: [{ handle: 'endpoint:get /admin', status: 'done' }],
   }), /Invalid tool arguments/)
 })
 
@@ -91,11 +90,11 @@ test('Fact promotes native HTTP evidence IDs and Run-local tool spills without l
   const directory=path.join(run.workspaceRoot,'.redx-output','evidence',run.id);mkdirSync(directory,{recursive:true})
   const file=path.join(directory,id+'.json');writeFileSync(file,bytes)
   const publish=graphTools({store,run,worker,config,signal:new AbortController().signal},()=>{}).find(t=>t.name==='submit_fact')!
-  const fact=(await publish.execute('',{title:'HTTP proof',description:'observed response',evidence:[{description:'HTTP record',path:file,artifactId:id}]})).details as Fact
+  const fact=(await publish.execute('',{title:'HTTP proof',description:'observed response',evidence:[{description:'HTTP record',path:file}]})).details as Fact
   assert.equal(fact.evidence[0].artifactId,'artifact-'+id.slice(3))
   assert.equal(new ProjectEvidence(store,root).read(project.id,fact.evidence[0].artifactId!).content,bytes.toString())
   writeFileSync(file,'tampered')
-  await assert.rejects(publish.execute('',{title:'bad proof',description:'bad',evidence:[{description:'tampered HTTP record',path:file,artifactId:id}]}),/hash mismatch/)
+  await assert.rejects(publish.execute('',{title:'bad proof',description:'bad',evidence:[{description:'tampered HTTP record',path:file}]}),/hash mismatch/)
   writeFileSync(file,bytes)
   store.audit({id:run.id,project_id:project.id,graph_id:run.graphId!},[{kind:'tool.completed',call_id:'http-call',content:JSON.stringify({evidence:{id,file}})}])
   store.addFact(project.id,'Audit-backed HTTP proof',{runId:run.id,evidence:[{description:'original HTTP call',runId:run.id,toolCallId:'http-call'}]})
@@ -210,7 +209,7 @@ test('runtime prompt keeps only summary/method with existing evidence interfaces
   for (const heading of ['## 摘要','## 内容']) assert.ok(runtime.includes(heading))
   assert.doesNotMatch(runtime, /## (影响与危害|根因分析|修复建议)/)
   assert.match(runtime, /evidence_query \(action=project\)/); assert.match(runtime, /evidence_query \(action=execution\)|evidence_query\(\{action:"execution"/); assert.match(runtime, /expectedVersion/)
-  assert.match(legionMission('soldier'), /增量确证/)
+  assert.match(legionMission('soldier'), /只交增量结论/)
   const markup = readFileSync(new URL('../../../static/index.html', import.meta.url), 'utf8')
   assert.ok(markup.includes('<p class="mt-1 text-slate-600 whitespace-pre-wrap break-words" x-text="fact.description">'))
   assert.ok(markup.includes("reporter: 'Reporter'"))

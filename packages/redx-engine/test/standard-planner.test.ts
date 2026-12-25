@@ -91,17 +91,17 @@ test('native Main stays idle through FGS/Worker/Finding bursts and wakes only on
  console.log(stdout.trim())
 })
 
-test('stored v2 Standard Steps migrate to Worker, preserving custom definitions and audit evidence',()=>{
+test('stored v2 Standard Steps migrate to Worker, preserving the Mission and audit evidence',()=>{
  const root=mkdtempSync(path.join(os.tmpdir(),'standard-step-v3-')),file=path.join(root,'engine.db');let store=new Store(file)
  try{
   const p=store.createProject({title:'migration',origin:'fixture',goal:'verify'}).project
   const step=store.addStep(p.id,{description:'original Mission',sourceIds:['origin']})
-  store.db.prepare("UPDATE nodes SET data=json_set(data,'$.role','leader','$.specialist',json(?),'$.parentStepId','old-parent') WHERE project_id=? AND id=?").run(JSON.stringify({name:'expert',scope:'fixture',responsibilities:'verify',capabilities:['analysis']}),p.id,step.id)
+  store.db.prepare("UPDATE nodes SET data=json_set(data,'$.role','leader') WHERE project_id=? AND id=?").run(p.id,step.id)
   store.audit({id:'historical',project_id:p.id,task_type:'leader'},[{kind:'tool.started',title:'bash',call_id:'old',arguments:{command:'literal original command'}}])
   const audit=JSON.stringify(store.db.prepare('SELECT data FROM audit_events').all())
   store.close();store=new Store(file)
   const migrated=store.node<Step>(p.id,step.id)
-  assert.equal(migrated.role,'worker');assert.equal(migrated.specialist?.name,'expert');assert.equal(migrated.parentStepId,undefined)
+  assert.equal(migrated.role,'worker');
   assert.equal(migrated.description,'original Mission');assert.equal(JSON.stringify(store.db.prepare('SELECT data FROM audit_events').all()),audit)
   const count=store.events(p.id).filter(e=>e.type==='legion.role_migrated').length
   store.close();store=new Store(file);assert.equal(store.events(p.id).filter(e=>e.type==='legion.role_migrated').length,count)

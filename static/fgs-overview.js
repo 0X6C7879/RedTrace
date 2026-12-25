@@ -38,6 +38,7 @@ const SURFACE_STATUS_LIST = [
   { status: 'in_progress', label: '进行中', color: '#f59e0b', radius: 5.2 },
   { status: 'done', label: '已测', color: '#64748b', radius: 3.8 },
   { status: 'hit', label: '命中', color: '#f43f5e', radius: 6.8 },
+  { status: 'invalid', label: '无效', color: '#475569', radius: 3.2 },
 ];
 const SURFACE_STATUS_MAP = Object.fromEntries(SURFACE_STATUS_LIST.map(item => [item.status, item]));
 const SURFACE_REL_COLORS = {
@@ -129,9 +130,16 @@ function fgsLabelSprite(text, muted = false) {
   return sprite;
 }
 
-function surfaceShortHandle(handle, max = 26) {
+function surfaceShortHandle(handle, max = 38) {
   const s = String(handle || '');
-  return s.length > max ? s.slice(0, max - 1) + '…' : s;
+  if (s.length <= max) return s;
+  const colon = s.indexOf(':');
+  if (colon > 0 && colon < max - 8) {
+    const prefix = s.slice(0, colon + 1);
+    const keepTail = max - prefix.length - 1;
+    return prefix + '…' + s.slice(s.length - keepTail);
+  }
+  return s.slice(0, max - 1) + '…';
 }
 
 function fgsNodeObject(node, geometries) {
@@ -140,21 +148,21 @@ function fgsNodeObject(node, geometries) {
   const color = new THREE.Color(node.color || meta.color);
   const group = new THREE.Group();
   if (!geometries.has(radius)) geometries.set(radius, new THREE.SphereGeometry(radius, 36, 24));
-  const isDone = node.status === 'done';
+  const isMuted = node.status === 'done' || node.status === 'invalid';
   const isHit = node.status === 'hit';
   const core = new THREE.Mesh(
     geometries.get(radius),
     new THREE.MeshPhysicalMaterial({
       color,
-      roughness: isDone ? .65 : .36,
+      roughness: isMuted ? .65 : .36,
       metalness: .04,
-      clearcoat: isDone ? .2 : .6,
+      clearcoat: isMuted ? .2 : .6,
       clearcoatRoughness: .26,
-      sheen: isDone ? .3 : 1,
+      sheen: isMuted ? .3 : 1,
       sheenColor: color,
       sheenRoughness: .35,
       emissive: color,
-      emissiveIntensity: isHit ? .42 : isDone ? .08 : .22,
+      emissiveIntensity: isHit ? .42 : isMuted ? .08 : .22,
     }),
   );
   const ring = new THREE.Sprite(new THREE.SpriteMaterial({ map: fgsRingTexture(), transparent: true, opacity: .95, depthWrite: false }));
@@ -162,13 +170,13 @@ function fgsNodeObject(node, geometries) {
   ring.visible = false;
   group.add(core, ring);
 
-  const label = fgsLabelSprite(surfaceShortHandle(node.handle || node.id), isDone);
+  const label = fgsLabelSprite(surfaceShortHandle(node.handle || node.id), isMuted);
   label.position.set(0, -(radius + 4.8), 0);
   group.add(label);
 
   if (!fgsOverview.born.has(node.id)) fgsOverview.born.set(node.id, performance.now());
   const born = fgsOverview.born.get(node.id), motion = fgsMotion(), phase = Math.random() * 6.28;
-  const baseEmissive = isHit ? .42 : isDone ? .08 : .22;
+  const baseEmissive = isHit ? .42 : isMuted ? .08 : .22;
   const parts = group.userData = {
     ring,
     radius,
@@ -198,7 +206,7 @@ function fgsNodeObject(node, geometries) {
   return group;
 }
 
-window.redxSurfaceHelpers = { surfacePrefixAnchor, createPrefixClusterForce, SURFACE_STATUS_LIST, SURFACE_REL_COLORS };
+window.redxSurfaceHelpers = { surfacePrefixAnchor, createPrefixClusterForce, surfaceShortHandle, SURFACE_STATUS_LIST, SURFACE_REL_COLORS };
 
 window.redxOverview = {
   overviewQuery: '',
@@ -216,7 +224,7 @@ window.redxOverview = {
   },
   surfaceStatusCounts() {
     const nodes = this.fgs?.surface?.nodes || [];
-    const counts = { all: nodes.length, discovered: 0, in_progress: 0, done: 0, hit: 0 };
+    const counts = { all: nodes.length, discovered: 0, in_progress: 0, done: 0, hit: 0, invalid: 0 };
     for (const node of nodes) if (node.status in counts) counts[node.status]++;
     return counts;
   },
@@ -241,8 +249,6 @@ window.redxOverview = {
       color: meta.color,
       incoming: edges.filter(e => e.dst === handle).map(e => ({ src: e.src, rel: e.rel })),
       outgoing: edges.filter(e => e.src === handle).map(e => ({ dst: e.dst, rel: e.rel })),
-      factIds: [...(node.factIds || [])],
-      facts: (node.facts || []).map(f => ({ id: f.id, title: f.title })),
       updatedAt: node.updatedAt,
     };
   },
@@ -270,8 +276,6 @@ window.redxOverview = {
           handle: node.handle,
           status: node.status,
           prefix: node.prefix || 'other',
-          factIds: [...(node.factIds || [])],
-          facts: (node.facts || []).map(f => ({ id: f.id, title: f.title })),
           updatedAt: node.updatedAt,
           degree: degree.get(node.handle) || 0,
           color: meta.color,
@@ -295,10 +299,7 @@ window.redxOverview = {
     if (!query) return [];
     const nodes = this.fgs?.surface?.nodes || [];
     return nodes
-      .filter(node => {
-        const factText = (node.facts || []).map(f => `${f.id} ${f.title}`).join(' ');
-        return `${node.handle} ${node.prefix || ''} ${factText}`.toLowerCase().includes(query);
-      })
+      .filter(node => `${node.handle} ${node.prefix || ''} ${node.status || ''}`.toLowerCase().includes(query))
       .slice(0, 8);
   },
   overviewLabel(text) {
@@ -330,10 +331,7 @@ window.redxOverview = {
       fgsOverview.fitPending = true;
       graph.backgroundColor('rgba(0,0,0,0)')
         .showNavInfo(false)
-        .nodeLabel(node => {
-          const facts = (node.facts || []).slice(0, 3).map(f => `${f.id}: ${f.title}`).join('\n');
-          return this.overviewLabel(`${node.handle}\n${this.surfaceStatusLabel(node.status)} · ${node.prefix}${facts ? '\n' + facts : ''}`);
-        })
+        .nodeLabel(node => this.overviewLabel(`${node.handle}\n${this.surfaceStatusLabel(node.status)} · ${node.prefix}`))
         .linkColor(link => SURFACE_REL_COLORS[link.rel] || '#7c8ba1')
         .linkOpacity(link => link.rel === 'contains' ? 0.35 : 0.8)
         .linkWidth(link => link.rel === 'contains' ? 0.4 : SURFACE_PARTICLE_RELS.has(link.rel) ? 1.1 : 0.7)
@@ -371,7 +369,7 @@ window.redxOverview = {
     }
     const graph = fgsOverview.graph, data = this.overviewData();
     const signature = JSON.stringify([
-      data.nodes.map(node => [node.handle, node.status, node.prefix, node.degree, node.factIds]),
+      data.nodes.map(node => [node.handle, node.status, node.prefix, node.degree]),
       data.links.map(link => [link.src, link.dst, link.rel]),
     ]);
     if (signature !== fgsOverview.signature) {

@@ -60,6 +60,3 @@ test('log view retains entries on 304 and replaces the full window on 200',async
  await page.load();assert.equal(page.entries[0].id,1);assert.equal(page.error,'')
  await page.load();assert.equal(page.entries.length,1);assert.equal(page.entries[0].id,2)
 })
-test('Docker excludes profiler files without removing local recordings',()=>{
- assert.ok(readFileSync(path.join(root,'.dockerignore'),'utf8').split('\n').includes('.fast'))
-})

@@ -88,7 +88,7 @@ test('stored Scout Steps remain readable, cannot run or get reassigned, and do n
   try {
     assert.throws(()=>legion.spawn(p.id,{...mission,role:'scout' as never}),/Scout is retired/)
     assert.throws(()=>store.forGraph(p.id,graph.id).addStep(p.id,{
-      ...mission,role:'scout' as never,specialist:{name:'Retired',responsibilities:'Fixture',scope:'Offline',capabilities:[]},
+      ...mission,role:'scout' as never,
     }),/Invalid benchmark role/)
     assert.throws(()=>store.claim(p.id,'execute',{name:'route',backend:'mock'},step.id),/not claimable/)
     scheduler.start()

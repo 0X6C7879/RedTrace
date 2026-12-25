@@ -12,9 +12,9 @@ for(const count of [1,null,3]) test('Benchmark flag_count='+count+' routes witho
  const owner=l.spawn(p.id,{role:count===3?'soldier':'general',taskKey:'T',description:'solve',sourceIds:[g.originId]})
  assert.equal(owner.role,count===3?'general':'soldier');assert(taskTodoOwner(owner as import('../src/types.ts').TaskAssignment,store))
  const worker={name:'fixture',backend:'mock' as const,provider:'mock',model:'mock',enabled:true,maxRunning:4,priority:0},run=owner.role==='general'?scoped.claim(p.id,'plan',worker):store.claim(p.id,'execute',worker,owner.id),ctx={store:scoped,run,worker,config:{workspaceRoot:'/tmp/roles-fixture',maxSteps:1} as EngineConfig,signal:new AbortController().signal},tools=graphTools(ctx,()=>{})
- assert(tools.some(t=>t.name==='TodoWrite'));assert(tools.some(t=>t.name==='legion_experience_search'));assert.equal(tools.some(t=>t.name==='submit_fact'),count!==3)
+ assert.equal(tools.some(t=>t.name==='TodoWrite'),count===3);assert.equal(tools.some(t=>t.name==='legion_goal'),count===3);assert(tools.some(t=>t.name==='legion_experience_search'));assert.equal(tools.some(t=>t.name==='submit_fact'),count!==3)
  if(count===3){const child=l.spawn(p.id,{role:'soldier',taskKey:'T',description:'execute assigned Step',sourceIds:[g.originId],parentRunId:run.id});assert.equal(child.role,'soldier');assert.equal(child.plannerId,owner.id);assert(!taskTodoOwner(child,store))}
  assert.equal(store.nodes<Step>(p.id,['step']).some(s=>s.role==='scout'),false)
- assert(launchContext(store,run.id).planningTodos?.length)
+ assert.equal(Boolean(launchContext(store,run.id).planningTodos?.length),count===3)
  }finally{store.close()}
 })

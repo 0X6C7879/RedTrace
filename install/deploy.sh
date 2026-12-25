@@ -16,7 +16,7 @@ NPM_REGISTRY="${NPM_CONFIG_REGISTRY:-https://registry.npmmirror.com}"
 PYPI_INDEX="${UV_INDEX_URL:-https://mirrors.aliyun.com/pypi/simple}"
 OS="$(uname -s)"
 case "$OS" in
-  Darwin|Linux) DEFAULT_HOST=0.0.0.0 ;;
+  Darwin|Linux) DEFAULT_HOST=127.0.0.1 ;;
   *) printf '[RedX] ERROR: deploy.sh supports macOS and Linux only\n' >&2; exit 1 ;;
 esac
 REDX_HOST="${REDX_HOST:-$DEFAULT_HOST}"
@@ -671,7 +671,6 @@ setup_linux() {
 }
 
 (
-export REDX_ROOT="$PROJECT_DIR"
 export TMPDIR="$TMP_DIR"
 export TMP="$TMP_DIR"
 export TEMP="$TMP_DIR"
@@ -726,7 +725,7 @@ fi
 
 prepare_local_config
 
-mkdir -p "$RUN_DIR" "$LOG_DIR" "$PROJECT_DIR/workspaces" "$PROJECT_DIR/output/webshell" "$PROJECT_DIR/output/c2"
+mkdir -p "$RUN_DIR" "$LOG_DIR" "$PROJECT_DIR/workspaces"
 
 start_component redx \
   "$PROJECT_DIR/install/start-redx.sh" --config "$CONFIG_PATH" \

@@ -13,9 +13,9 @@ import { mkdir, realpath } from 'node:fs/promises'
 import { watch, realpathSync } from 'node:fs'
 import { createEngine } from '../src/index.ts'
 import { createPlanGuard } from '../src/plan-guard.ts'
-import { taskTodoOwner, taskTodoPlanner } from '../src/legion-todos.ts'
+import { taskTodoOwner } from '../src/legion-todos.ts'
 import { legionTools } from '../src/legion-tools.ts'
-import { taskPlanningContext, efficiencyToolAvailable, graphTools, activityPrompt, activityLimits, graphUpdate, livePlan, launchContext, reportContext, runMock, PROMPT_CONTEXT_ORDERS } from '../src/runner.ts'
+import { efficiencyToolAvailable, graphTools, activityPrompt, activityLimits, graphUpdate, livePlan, launchContext, reportContext, runMock, LIVE_PLAN_CONTEXT_ORDER } from '../src/runner.ts'
 import { verbTools, verbToolAvailable, resourceTools, projectRemotePrerequisites, remoteToolPrereqSatisfied } from '../src/capability-verbs.ts'
 import { PluginManager, registerPluginRoutes } from '../../redx-dsh/lib/plugins.js'
 import { load, mount, repoRoot } from '../../redx-dsh/lib/loader.js'
@@ -24,7 +24,7 @@ import { activateAgent, resolveReasoningEffort } from '../../redx-dsh/lib/agent.
 import { state } from '../../redx-dsh/lib/state.js'
 import { apply as applyDomain, applyCommonEnv, mcpSignature } from '../../redx-dsh/lib/domain.js'
 import { recordRunEvent } from './run-audit.mjs'
-import { providerProfiles, modelRouteName } from '../src/models.ts'
+import { providerProfiles, compactionPolicies, modelRouteName } from '../src/models.ts'
 import { normalizeFailureCode } from '../src/model-recovery.ts'
 import { probeModel, discoverModels, admitToolImages } from './llm.mjs'
 
@@ -42,11 +42,10 @@ export function executionEvidenceReadGuard(directory, cwd, ...extraRoots) {
         try { root = realpathSync(candidate) } catch { continue }
         const relative = path.relative(root, file)
         if (relative.startsWith(`..${path.sep}`) || relative === '..' || path.isAbsolute(relative)) continue
-        if (relative.split(path.sep).some(part => /^(?:\.env(?:\..*)?|\.redx-secrets|\.redx|\.ssh|\.aws|\.credentials|secrets?)$/i.test(part))) continue
         return undefined
       }
     } catch { /* Missing files and symlink escapes are denied. */ }
-    return 'Read only this Project’s evidence/outputs or own Spill; private credentials and foreign Projects are denied'
+    return 'Read only this Project’s evidence/outputs or own Spill; other tasks and foreign Projects are denied'
   }
 }
 
@@ -84,7 +83,7 @@ export function queueGraphNotice(agent, update, message) {
       nodeIds: nodeIds.slice(0, 16), omitted: old.omitted || update.omitted || nodeIds.length > 16, wake: old.wake || update.wake }
   }
   const instruction = combined.planChanged
-    ? `当前 Step planVersion=${combined.planVersion}，boundStepVersion=${combined.boundStepVersion}。读取最新契约后在安全边界 sync_step；旧调用树不能继续执行。`
+    ? `当前 Step planVersion=${combined.planVersion}，boundStepVersion=${combined.boundStepVersion}。在安全边界调用 sync_step() 获取最新契约；旧调用树不能继续执行。`
     : 'FGS 出现新的状态变化，请检查未处理的增量。'
   const next = message(instruction, { redxGraphUpdate: combined })
   if (pending && combined.wake && agent.status === 'idle') {
@@ -171,11 +170,20 @@ export async function apply(ctx, options) {
     engine.scheduler.update(config)
     commanderController?.reconfigure()
     applyCommonEnv(config.commonEnv)
-    const adapter = [...ctx.get('loader').entries()].find(entry => entry.options.id === 'llm-pi-ai')
-    if (!adapter) throw new Error('DSH llm-pi-ai profile entry is missing')
+    const profileEntry = id => {
+      const entry = [...ctx.get('loader').entries()].find(entry => entry.options.id === id)
+      if (!entry) throw new Error(`DSH ${id} profile entry is missing`)
+      return entry
+    }
+    const adapter = profileEntry('llm-pi-ai')
     await adapter.fiber.await()
     await adapter.update({ config: { providers, polling: config.llmPolling, credentialSource: { root: engine.configuration.root, filename: engine.configuration.filename, revision } } })
     await adapter.fiber.await()
+    // The loader keeps the service, and any summary in flight, when the policies did not change.
+    const compaction = profileEntry('compaction-basic')
+    await compaction.fiber.await()
+    await compaction.update({ config: { ...compaction.options.config, modelPolicies: compactionPolicies(config) } })
+    await compaction.fiber.await()
     if (shared) shared.snapshot = { revision, workers: config.workers.map(w => ({ ...w })), providers, env: {}, commonEnv: config.commonEnv, tasks: raw.tasks, mcpConfigs,
       limits: { maxProjectWorkers: config.maxProjectWorkers, maxRunningProjects: config.maxRunningProjects, interval: 0 } }
     ctx.logger.info('Configuration reloaded: revision='+revision.slice(0,12)+' workers='+config.workers.length)
@@ -202,8 +210,8 @@ export async function apply(ctx, options) {
     await mountSystemLogs(ctx, engine)
     await mountToolSettings(ctx, engine)
     closeGlobalChat = mountGlobalChat(ctx,engine,refresh)
-    // The Commander reads task files with the same execution toolchain and boundaries a default Soldier has.
-    engine.mountCommanderShell = (scoped, cwd) => mountExecutionTools(scoped, { task: { type: executorRole('benchmark'), executionProfile: 'direct' }, cwd, sessionRoot: runtime.sessionRoot, skillsDir: runtime.skillsDir, toolsDir: path.join(repoRoot, 'tools') })
+    // The Commander reads task files/platform scripts only; never inject offensive asset catalogs (wordlists/payloads/tunnel binaries).
+    engine.mountCommanderShell = (scoped, cwd) => mountExecutionTools(scoped, { task: { type: executorRole('benchmark') }, cwd, sessionRoot: runtime.sessionRoot, skillsDir: runtime.skillsDir })
     commanderController = createCommanderController(ctx, engine,mode=>!!state()?.presets.has(coordinatorRole(mode??'benchmark')))
     engine.commanderController=commanderController
     engine.deletion.stopRuntime=async id=>{await engine.chats.stopProject?.(id);await commanderController.stop(id);await engine.scheduler.stopProject(id)}
@@ -237,7 +245,7 @@ export async function apply(ctx, options) {
     const step = store.assignment(run)
     const reporting = isReportStep(step), planning = step?.role === 'general' || step?.role === 'planner'
     const task = { usage: { inputTokens: run.inputTokens, outputTokens: run.outputTokens, cacheReadTokens: run.cacheReadTokens, cacheWriteTokens: run.cacheWriteTokens }, type: executionRole(store.project(run.projectId).mode,step?.role), projectId: run.projectId, intentId: run.stepId ?? undefined,
-      worker: worker.name, sessionId: run.id, server: options.server, executionProfile: step?.executionProfile ?? 'direct' }
+      worker: worker.name, sessionId: run.id, server: options.server }
     if (!shared.presets.has(task.type)) throw new Error(`Cordis task preset ${task.type} is disabled`)
     const cwd = run.workspaceRoot ?? path.join(config.workspaceRoot, run.projectId); await mkdir(cwd, { recursive: true })
     let finished = false, concludeOnly = false, timedOut = false, handle, legionMailbox, onScopedSessionEvent
@@ -299,8 +307,7 @@ export async function apply(ctx, options) {
         // Native spill reads retain the existing archived-evidence recovery allowance.
         scoped.tools.guard(exec => planGuard.check({ name: exec.name === 'read' && ownSpillRead(exec) === undefined ? 'evidence_read' : exec.name, rootCallId: String(exec.rootCallId),arguments:exec.arguments }))
       }
-      if (!reporting) scoped.systemPrompt.context({ name: 'redx:task-planning', order: PROMPT_CONTEXT_ORDERS.TASK_PLANNING, required: true, interpolate: false, text: () => {const {coordinator,taskPlanner}=taskPlanningContext(store,step);return JSON.stringify({coordinator,taskPlanner})} })
-      if (!reporting) scoped.systemPrompt.context({ name: 'redx:live-plan', order: PROMPT_CONTEXT_ORDERS.LIVE_PLAN, required: true, interpolate: false,
+      if (!reporting) scoped.systemPrompt.context({ name: 'redx:live-plan', order: LIVE_PLAN_CONTEXT_ORDER, required: true, interpolate: false,
         text: () => livePlan(store, run.id) })
       // The DSH tools runtime projects parameters as lossless JSON; the graph
       // and verb tools carry typebox symbol annotations, so detach them into
@@ -425,7 +432,7 @@ export async function apply(ctx, options) {
       notices.cursor = Math.max(notices.cursor, pendingGraphNotice(handle.agent)?.update.cursor ?? 0)
       if (!reporting && step?.role) legionMailbox = attachLegionMailbox(ctx, engine.legion, { projectId: run.projectId, actor: run.id, sessionId: run.id, agent: handle.agent, message, closing: () => finished || signal.aborted })
       if (reporting) prompt(JSON.stringify({ ...(resume ? { continue: true } : {}), ...reportContext(store, run, step.reportFindingId??step.sourceIds[0]) }))
-      else prompt(resume ? JSON.stringify({continue:true,...(planning ? launchContext(store,run.id,context.currentMaxSteps?context.currentMaxSteps():config.maxSteps,true) : step ? taskPlanningContext(store, step) : {})}) : JSON.stringify(launchContext(store, run.id,
+      else prompt(resume ? JSON.stringify({continue:true,...(planning ? launchContext(store,run.id,context.currentMaxSteps?context.currentMaxSteps():config.maxSteps,true) : {})}) : JSON.stringify(launchContext(store, run.id,
         context.currentMaxSteps ? context.currentMaxSteps() : config.maxSteps)))
       // Changes committed during activation remain in the event log until this scan.
       steer(run.projectId)
@@ -434,20 +441,20 @@ export async function apply(ctx, options) {
       if (!finished && !task.failure && !signal.aborted) {
         concludeOnly = true
         const concludeLead = timedOut ? '已进入超时收尾' : '尚未调用收尾工具结束本轮'
-        prompt(rewriteToolNames(planning ? '结束本轮规划：检查新 Fact、Worker Trace 和 Output，保持未获证据的 Todo 未完成，保存 STATE 并调用 legion_plan_done；不要等待 Worker，不要伪造 Fact。' : reporting ? `${concludeLead}。只根据已读取的真实证据完成本漏洞报告，缺失内容明确标注未提供或未验证，调用 update_finding_report 保存；不得重新探测或伪造证据。` : run.activity === 'execute'
+        prompt(rewriteToolNames(planning ? '结束本轮：检查新 Fact/Output，保持缺证 Todo 未完，存 STATE 并调 legion_plan_done；不等执行者，不伪造 Fact。' : reporting ? `${concludeLead}。仅据已读真实证据完成报告，缺项标未验证，调 update_finding_report 保存；不重探/伪造。` : run.activity === 'execute'
           ? taskTodoOwner(step,store)
             ? store.forGraph(run.projectId,run.graphId).nodes(run.projectId,['step'],{statuses:['pending','running','paused']}).some(s=>s.id!==step.id&&!s.deleted)
-              ? `${concludeLead}：仍有同伴 Soldier 在推进本题，不要取消整题 Goal；保存已有确证与完整 STATE，必要时调用 legion_handoff 交接当前进展，不伪造 Fact。题目未解决时保留容器。`
-              : `${concludeLead}：保存已有确证和 STATE；无提交接口且根 Goal 已获证明时调用 legion_update_goal({id,status:"achieved",expectedVersion,evidenceIds})，Flag 题用 submit_flag，否则用 legion_task_stop 如实记录未完成原因。题目未解决时保留容器，不伪造 Fact 或宣称成功。`
-            : `${concludeLead}：成功完成 Step 时提交已有真实证据支持的 Fact，再调用 finish_step；API、工具或执行故障且没有目标证据时，用 finish_step({status:"failed",summary:真实故障原因}) 结束，不伪造 Fact。题目未解决时保留容器。`
-          : '仅处理已交付证据、保存 STATE 并结束本轮，不再执行外部操作。'))
+              ? `${concludeLead}：仍有同伴 Soldier，勿取消整题 Goal；将确证交 Fact，按需 legion_handoff 交接；未解决留容器。`
+              : `${concludeLead}：将确证交 Fact，手上的 Flag 立即提交；未解决就用 legion_handoff 写明确证/失败/精确下一步交接，保留容器，不伪造。仅攻击面确证耗尽才用 legion_task_stop，它会永久取消整题。`
+            : `${concludeLead}：有真实 Fact 再调 finish_step；故障且无目标证据传 finish_step({status:"failed",summary:原因})，不伪造。`
+          : '仅处理已交付证据、存 STATE 并结束本轮。'))
         await wait(limits.concludeTimeout)
       }
       if(task.failure&&!signal.aborted)throw task.failure
       if (!finished && !signal.aborted) {
         store.transaction(() => {
           const current = store.run(run.id)
-          current.failureCode = timedOut ? 'TIMEOUT' : 'PROCESS_EXIT'
+          current.failureCode = timedOut ? 'TIMEOUT' : 'NO_COMPLETION'
           store.saveRun(current)
         })
         throw new Error(concludeOnly ? 'Activity ended without a structured completion' : 'Agent execution failed')

@@ -4,7 +4,7 @@
 
 - **能力动词(capability verb)**:`remote.command`、`remote.file.read` 等动作动词,描述"系统能做什么"。动词注册表定义工具和适配器契约;Execute 会话通过工具配置和实时适配器/插件状态使用能力,不再按 Step 声明另一套能力或插件选择。
 
-Skill 无分类轴:Execute 会话统一通过 DSH 原生 skill 栈(`skill` + `skill-filesystem(customSkillDirs=.redx/skills)` + `tool-skill`)加载全部启用 Skill,由 agent 按需自主调用;Decide(Reason)不限制 Explore 可用的 Skill,add_step 也不再携带分类字段。
+Skill 无分类轴:Execute 会话统一通过 DSH 原生 skill 栈(`skill` + `skill-filesystem(customSkillDirs=skills)` + `tool-skill`)加载全部启用 Skill,由 agent 按需自主调用;Decide(Reason)不限制 Explore 可用的 Skill,add_step 也不再携带分类字段。
 
 ## 组成
 

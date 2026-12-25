@@ -13,7 +13,6 @@ const success = [{ type: 'text-delta', index: 0, text: 'OK' }, { type: 'finish',
 const request = (extra = {}) => ({ provider: 'a', model: 'shared', messages: [], ...extra })
 const collect = async (stream: AsyncIterable<any>) => { const chunks = []; for await (const chunk of stream) chunks.push(chunk); return chunks }
 function fixture(replies: Record<string, any>, providers = ['a', 'b'], polling = {}) {
-  let recovery: any
   let listener: any = (_options: any, next: any) => next()
   const calls: any[] = [], events: any[] = [], warnings: any[] = []
   const llm = { stream: (options: any): AsyncIterable<any> => listener(options, async function* () {
@@ -21,9 +20,9 @@ function fixture(replies: Record<string, any>, providers = ['a', 'b'], polling =
     const reply = replies[options.provider] ?? success
     yield* typeof reply === 'function' ? reply(options) : reply
   }) }
-  installModelPolling({ on: (event: string, fn: any) => { if(event==='llm/stream')listener = fn;else recovery=fn }, get: (key: string) => key === 'llm' ? llm : { get: () => ({ append: (...args: any[]) => events.push(args) }) }, logger: { warn: (...args: any[]) => warnings.push(args) } },
+  installModelPolling({ on: (event: string, fn: any) => { if(event==='llm/stream')listener = fn }, get: (key: string) => key === 'llm' ? llm : { get: () => ({ append: (...args: any[]) => events.push(args) }) }, logger: { warn: (...args: any[]) => warnings.push(args) } },
     Object.fromEntries(providers.map(provider => [provider, { models: [{ id: 'shared' }] }])), polling)
-  return { llm, calls, events, warnings, recover: (failure:any,next:any)=>recovery({failure},next) }
+  return { llm, calls, events, warnings }
 }
 
 test('same model rotates across providers, deduplicates entries and keeps single routes unchanged', async () => {
@@ -171,14 +170,6 @@ test('polling settings disable rotation, control initial order and exclude unsel
   const direct = fixture({ a: [finish()] }, ['a','b'], { enabled: true, models: { shared: ['b'] } });
   await collect(direct.llm.stream(request()));
   assert.deepEqual(direct.calls.map(c => c.provider), ['a']);
-})
-
-test('partial responses veto native request retries, preserving the original failure',async()=>{
- const error=finish('TIMEOUT'),f=fixture({a:[success[0],error]})
- await collect(f.llm.stream(request()))
- assert.throws(()=>f.recover(error.reason.failure,()=>{throw Error('unsafe retry')}),(e:any)=>e.code==='PARTIAL_RESPONSE'&&e.failure===error.reason.failure)
- const untouched=finish('TIMEOUT').reason.failure
- assert.equal(f.recover(untouched,()=> 'native bounded retry'),'native bounded retry')
 })
 
 test('sessionId pins provider across turns while spreading distinct sessions round-robin', async () => {

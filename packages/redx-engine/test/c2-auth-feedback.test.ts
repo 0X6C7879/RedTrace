@@ -36,10 +36,10 @@ test('explicit authentication failure is visible, invalidates channel, and marks
     assert.doesNotMatch(activityPrompt(), /SSH 返回 AUTH_FAILED/)
     assert.ok(Buffer.byteLength(activityPrompt()) <= 8000)
     const source = readFileSync(new URL('../../redx-dsh/src/c2.ts', import.meta.url), 'utf8')
-    assert.match(source, /注册≠认证\/连接成功/)
+    assert.match(source, /AUTH_FAILED 停该分支/)
     const webshell = readFileSync(new URL('../../redx-dsh/src/webshell.ts', import.meta.url), 'utf8')
     assert.match(webshell, /不猜端点\/批量密码/)
-    assert.match(webshell, /不盲重试同一失败/)
+    assert.match(webshell, /不盲重试/)
   } finally { await ops.close(); store.close(); rmSync(root, { recursive: true, force: true }) }
 })
 

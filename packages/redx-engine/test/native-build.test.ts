@@ -33,7 +33,7 @@ require.extensions['.node'] = module => {
   module.exports = {projectAuditEvents: () => '[]', compactToolTexts: () => []};
   if (!process.env.FIXTURE_OLD_ABI) {
     for (const name of ['rebuildKnowledgeIndex', 'readKnowledgeArtifact', 'rewriteToolNames',
-      'legionMission', 'activityPrompt', 'NativePlanGuard', 'NativeGraphNotice']) {
+      'legionMission', 'NativePlanGuard', 'NativeGraphNotice']) {
       module.exports[name] = () => { throw new Error('The build must not execute a runtime export: ' + name); };
     }
   }

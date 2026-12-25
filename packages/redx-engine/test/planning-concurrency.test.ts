@@ -57,7 +57,7 @@ test('resident planning tools enforce live Max Step in both project modes and qu
   config={...config,maxSteps:1}
   const gplan = store.forGraph(g.id, store.projectGraphs(g.id)[0].id).claim(g.id, 'plan', { name: 'fixture', backend: 'mock' })
   const standardTools = legionTools(store, gplan.id, g.id, 1, () => {}, config, undefined, () => config)
-  const add = (description: string) => standardTools.find(t => t.name === 'legion_step')!.execute('fixture', { description, sourceIds: ['origin'] })
+  const add = (description: string) => standardTools.find(t => t.name === 'legion_step')!.execute('fixture', { steps: [{ description, sourceIds: ['origin'] }] })
   await add('direction one'); await add('direction two')
   config = { ...config, maxSteps: 2 }; await add('direction three')
   assert.equal(store.planningCapacity(g.id, config.maxSteps).remainingSteps, 2)
@@ -134,9 +134,9 @@ test('settings and planner contracts retain one Max Step setting for both modes'
   assert(html.includes('max_benchmark_tasks:Number(value.tasks.commander.max_benchmark_tasks)'))
   const standardPlanner = legionMission('planner','standard')
   const benchmark = readFileSync(root + '/packages/redx-engine/prompts/benchmark-commander.md', 'utf8')
-  assert(standardPlanner.includes('非终身尝试/创建预算/队列目标'))
-  assert(benchmark.includes('空槽按序派题、超时升级 General、Park 轮转'))
-  assert(legionMission('general').includes('非终身尝试/创建预算/队列目标'))
+  assert(standardPlanner.includes('maxSteps 是本图并发上限'))
+  assert(benchmark.includes('派题、超时升级 General、Park 轮转'))
+  assert(legionMission('general').includes('maxSteps 是本图并发上限'))
 })
 
 test('native planners fill distinct ready slots and read hot-loaded targets in the same Benchmark Session', { timeout: 30000 }, async () => {

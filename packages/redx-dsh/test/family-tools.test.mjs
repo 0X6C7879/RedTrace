@@ -44,7 +44,7 @@ function withTask(probe) {
   }
 }
 
-function actionTool(tools,name){const {domain,action}=domainAction(name),tool=tools.find(t=>t.name===domain);return {...tool,parameters:{...tool.parameters,required:[...(tool.parameters.required||[]),...(tool.parameters.anyOf?.find(b=>b.properties.action.const===action||b.properties.action.enum?.includes(action))?.required||[])].filter(k=>k!=='action')},execute:(args,execution)=>tool.execute({action,...args},execution)}}
+function actionTool(tools,name){const {domain,action}=domainAction(name),tool=tools.find(t=>t.name===domain);return {...tool,parameters:{...tool.parameters,required:tool.description.match(new RegExp('(?:^|\\n)'+action+'\\(([^)]*)\\)'))[1].split(',').filter(k=>!k.endsWith('?'))},execute:(args,execution)=>tool.execute({action,...args},execution)}}
 
 test('webshell plugin registers structured registration and the connectivity probe', async () => {
   const { tools, ctx } = collector()
@@ -240,7 +240,7 @@ test('domainTools propagates maximum timeoutMs across member tools', () => {
   assert.equal(aggregated[0].timeoutMs, 310_000)
 })
 
-test('domainTools strips empty sibling-action placeholders without weakening non-empty or unknown key validation', () => {
+test('bookkeeping domains leave out sibling-action fields; unknown keys are still rejected', async () => {
   const seen = []
   const tools = domainTools([
     { name: 'legion_inbox', description: 'read', parameters: { type: 'object', properties: {}, required: [] }, execute: args => { seen.push(args); return [] } },
@@ -248,7 +248,7 @@ test('domainTools strips empty sibling-action placeholders without weakening non
   ])
   const messages = tools.find(t => t.name === 'legion_messages')
   assert.deepEqual(messages.execute({ action: 'read', receiver: '', content: '' }), [])
-  assert.deepEqual(seen, [{}])
-  assert.throws(() => messages.execute({ action: 'read', receiver: 'non-empty' }), /Invalid arguments/)
+  await messages.execute({ action: 'read', receiver: 'non-empty' })
+  assert.deepEqual(seen, [{}, {}])
   assert.throws(() => messages.execute({ action: 'read', unknown: '' }), /Invalid arguments/)
 })

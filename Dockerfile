@@ -11,7 +11,7 @@ COPY --from=node /usr/local/ /usr/local/
 
 ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates git python3 python3-venv \
+    && apt-get install -y --no-install-recommends ca-certificates curl git python3 python3-venv \
        file binutils ripgrep jq sqlite3 golang-go radare2 ghidra jadx apktool \
        binwalk tshark wabt unzip gcc libc6-dev \
     && rm -rf /var/lib/apt/lists/*

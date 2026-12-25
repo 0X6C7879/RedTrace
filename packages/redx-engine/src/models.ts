@@ -1,6 +1,6 @@
 import type { EngineConfig, Provider } from './types.ts'
 
-export const RETRYABLE_MODEL_FAILURE_CODES = ['RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', 'STREAM_CLOSED', 'EMPTY_RESPONSE'] as const
+export const RETRYABLE_MODEL_FAILURE_CODES = ['RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', 'STREAM_CLOSED', 'EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS'] as const
 
 /** Reasoning levels declared in redx.yaml; `undefined` leaves DSH's installed catalog to answer. */
 export function modelReasoningEfforts(model: Provider['models'][number]): Record<string, string | null> | false | undefined {
@@ -32,6 +32,16 @@ export function modelRouteName(config: EngineConfig, providerName: string, model
 }
 
 // --- DSH provider profiles ---
+
+const DEFAULT_CONTEXT_WINDOW = 200_000
+
+/** The profile's 25% threshold suits 1M windows; smaller ones aim for the same 250K, capped at 65% of the window. */
+export function compactionPolicies(config: EngineConfig) {
+  return Object.entries(config.providers).flatMap(([name, p]) => p.models.flatMap(m => {
+    const window = m.contextWindow ?? DEFAULT_CONTEXT_WINDOW
+    return window < 1_000_000 ? [{ provider: modelRoute(name, p, m).route, model: m.id, thresholdRatio: Math.min(0.65, 250_000 / window) }] : []
+  }))
+}
 
 /** Strip null values from efforts for pi-ai: only "off" may carry null. */
 function piAiEfforts(efforts: Record<string, string | null> | false | undefined): Record<string, string | null> | false | undefined {
@@ -65,7 +75,7 @@ export function providerProfiles(config: EngineConfig) {
             ...(format === 'deepseek' ? { requiresReasoningContentOnAssistantMessages: true } : {}) })
         : () => ({ allowEmptySignature: true })
       providers[routeName] = { retryPolicy: {mode:'normal',retryableCodes:[...RETRYABLE_MODEL_FAILURE_CODES]}, displayName: name, api, baseURL: baseUrl, apiKeyEnv: keyName,
-        defaultContextWindow: 200_000, defaultMaxTokens: 32_768,
+        defaultContextWindow: DEFAULT_CONTEXT_WINDOW, defaultMaxTokens: 32_768,
         models: models.map(m => {
           const efforts = piAiEfforts(modelReasoningEfforts(m))
           const compat = { ...autoCompat(m.thinkingFormat), ...(m.compat ?? {}) }

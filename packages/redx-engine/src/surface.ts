@@ -114,16 +114,11 @@ export function surfacePrefix(handle: string): string {
  * Never folds `done` nodes, never sorts by recommendation, and never emits "next step" hints.
  */
 export function formatSurfaceText(surface: SurfaceGraph): string {
-  const counts: Record<SurfaceStatus, number> = {
-    discovered: 0,
-    in_progress: 0,
-    done: 0,
-    hit: 0,
-  }
+  const counts = Object.fromEntries(SURFACE_STATUSES.map(status => [status, 0])) as Record<SurfaceStatus, number>
   for (const node of surface.nodes) counts[node.status]++
 
   const lines: string[] = [
-    `[SURFACE] total=${surface.nodes.length} (discovered=${counts.discovered}, in_progress=${counts.in_progress}, done=${counts.done}, hit=${counts.hit})`,
+    `[SURFACE] total=${surface.nodes.length} (${SURFACE_STATUSES.map(status => `${status}=${counts[status]}`).join(', ')})`,
     '',
     'NODES:',
   ]
@@ -132,10 +127,7 @@ export function formatSurfaceText(surface: SurfaceGraph): string {
     lines.push('(empty)')
   } else {
     for (const node of surface.nodes) {
-      const facts = node.facts.length
-        ? ` <- ${node.facts.map(f => `${f.id}(${f.title})`).join(', ')}`
-        : ''
-      lines.push(`- ${node.handle} [${node.status}]${facts}`)
+      lines.push(`- ${node.handle} [${node.status}]`)
     }
   }
 

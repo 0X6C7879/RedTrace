@@ -32,7 +32,7 @@ export async function dshUpdateRoutes(router: Router, root: string, scheduler: S
   }
   const runningVersion = await version()
   let latest: { version: string; tag: string; url: string } | null = null
-  let job: { state: 'idle' | 'running' | 'succeeded' | 'failed'; message: string; backup?: string } = { state: 'idle', message: '' }
+  let job: { state: 'idle' | 'running' | 'succeeded' | 'failed'; message: string } = { state: 'idle', message: '' }
   let completion: Promise<void> | undefined
   const snapshot = async () => { const installedVersion = await version(); return { runningVersion, installedVersion, latest, ...job, restartRequired: runningVersion !== installedVersion } }
   router.add('GET', '/runtime/dsh', async c => {
@@ -60,7 +60,7 @@ export async function dshUpdateRoutes(router: Router, root: string, scheduler: S
     scheduler.maintenance = true
     job = { state: 'running', message: '正在下载、构建并验证 DSH；调度已暂停' }
     const child = spawn(process.execPath, [path.join(root, 'scripts/update-dsh.mjs'), '--root', root], { cwd: root, env: { ...process.env, PATH: `${path.dirname(process.execPath)}${path.delimiter}${process.env.PATH ?? ''}` }, stdio: ['ignore', 'pipe', 'pipe'] })
-    let result: { changed: boolean; version: string; backup?: string } | undefined, pending = '', lastError = ''
+    let result: { changed: boolean; version: string } | undefined, pending = '', lastError = ''
     child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8')
     child.stdout.on('data', (chunk: string) => {
       pending += chunk
@@ -68,7 +68,7 @@ export async function dshUpdateRoutes(router: Router, root: string, scheduler: S
       for (const line of lines) {
         if (line.startsWith('DSH_UPDATE_RESULT ')) { try { result = JSON.parse(line.slice(18)) } catch { /* A missing result is treated as failure. */ } }
         else {
-          const stages = { Downloading: '正在下载新版 DSH', Preparing: '正在准备运行时并保留本地补丁', Installing: '正在安装依赖', Building: '正在构建新版 DSH', Checking: '正在验证兼容性' }
+          const stages = { Downloading: '正在下载新版 DSH', Preparing: '正在准备运行时并保留本地补丁', Installing: '正在安装依赖', Activating: '正在切换到新版运行时', Building: '正在构建新版 DSH', Checking: '正在验证兼容性' }
           const stage = Object.keys(stages).find(stage => line.startsWith(stage)) as keyof typeof stages | undefined
           if (stage) job.message = stages[stage]
         }
@@ -80,7 +80,7 @@ export async function dshUpdateRoutes(router: Router, root: string, scheduler: S
       const finish = (error?: string) => {
         if (finished) return; finished = true
         job = error ? { state: 'failed', message: `更新失败，当前版本保留：${updateErrorSummary(error)}` }
-          : { state: 'succeeded', message: result!.changed ? `DSH ${result!.version} 已安装，请重启 RedX 后继续任务` : 'DSH 已是最新版本', backup: result!.backup }
+          : { state: 'succeeded', message: result!.changed ? `DSH ${result!.version} 已安装，请重启 RedX 后继续任务` : 'DSH 已是最新版本' }
         scheduler.maintenance = !error && !!result?.changed
         if (!scheduler.maintenance) scheduler.wake()
         resolve()

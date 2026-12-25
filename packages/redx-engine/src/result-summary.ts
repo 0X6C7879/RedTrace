@@ -32,9 +32,9 @@ export function shouldBoundNonExecTool(name: string, args?: unknown): boolean {
 }
 
 function continuationHint(name: string): string {
-  if (name === 'read_graph') return 'Use read_graph with id, kinds, goalId, or smaller offset/limit, or inspect details via evidence_read.'
-  if (name === 'knowledge_search' || name === 'knowledge_read') return 'Continue with offset/limit pagination or knowledge_read(id).'
-  return 'Narrow with taskKey/after/limit/eventId or continue via evidence_read / project_evidence_read.'
+  if (name === 'read_graph') return 'Narrow with id, kinds, goalId or a smaller limit.'
+  if (name === 'knowledge_search' || name === 'knowledge_read') return 'Continue with offset/limit.'
+  return 'Narrow with taskKey, after, limit, query or eventId.'
 }
 
 /** Thin bounded wrapper around extractOutput for oversized non-exec tool text; leaves small outputs untouched. */
@@ -46,7 +46,7 @@ export function boundedToolText(
   const maxChars = Math.max(256, options.maxChars ?? DEFAULT_TOOL_TEXT_LIMIT)
   if (serialized.length <= maxChars) return { text: serialized, truncated: false }
   const summary = extractOutput(serialized, typeof value === 'string' ? '' : 'application/json')
-  const hint = options.hint ?? 'Result truncated; narrow pagination or read raw details via evidence_read.'
+  const hint = options.hint ?? 'Narrow the request.'
   const footer = `\n…[truncated; totalChars=${serialized.length}; summary=${JSON.stringify(summary)}; ${hint}]`
   const headBudget = Math.max(128, maxChars - footer.length)
   return { text: serialized.slice(0, headBudget) + footer, truncated: true }

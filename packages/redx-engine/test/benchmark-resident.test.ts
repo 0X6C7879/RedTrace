@@ -86,15 +86,22 @@ test('Benchmark dispatch is immediate without classification or Scout',async t=>
  assert.equal(unknown.role,'soldier')
 })
 
-test('General/Soldier owns scoped FGS planning and task acceptance; all task outcomes end Benchmark',async t=>{
+test('General owns SubGoals/TodoList while solo Soldier handles manual root acceptance; all task outcomes end Benchmark',async t=>{
  const{store,p,legion}=fixture(t),graphs=['A','B'].map(taskKey=>store.createGraph(p.id,{taskKey,title:taskKey,origin:'local',goal:'verify'}))
  assert.equal(legion.completeBenchmark(p.id),false)
  for(const [i,g] of graphs.entries()){
   const scoped=store.forGraph(p.id,g.id),step=i?store.addPlanner(p.id,g.id,{description:'solve task',sourceIds:[g.originId]}):scoped.addStep(p.id,{role:'soldier',taskKey:g.taskKey!,description:'solve task',sourceIds:[g.originId]}),run=i?scoped.claim(p.id,'plan',worker):store.claim(p.id,'execute',worker,step.id),producer=i?store.claim(p.id,'execute',worker,scoped.addStep(p.id,{description:'collect proof',sourceIds:[g.originId]}).id):run,fact=scoped.addFact(p.id,'verified result',{runId:producer.id,evidence:[{description:'local actual evidence',runId:producer.id,toolCallId:'fixture-proof'}]})
   store.audit({id:producer.id,project_id:p.id,graph_id:g.id},[{kind:'tool.completed',call_id:'fixture-proof',content:'literal local evidence'}])
-  let finished=false;const tools=legionTools(scoped,run.id,p.id,null,()=>{finished=true},config),goal=tools.find(t=>t.name==='legion_goal')!,updateGoal=tools.find(t=>t.name==='legion_update_goal')!
-  await assert.rejects(goal.execute('',{description:'cross',parentId:graphs[1-i].goalId}));assert(!tools.some(t=>t.name==='legion_manage_evidence'));const stage=(await goal.execute('',{description:'verify stage'})).details as any;await updateGoal.execute('',{id:stage.id,expectedVersion:stage.version,status:'achieved',evidenceIds:[fact.id]});assert.equal((store.node(p.id,stage.id,'goal') as import('../src/types.ts').Goal).status,'achieved')
-  await assert.rejects(updateGoal.execute('',{id:g.goalId,status:'achieved',expectedVersion:1,evidenceIds:[g.originId]}));await updateGoal.execute('',{id:g.goalId,status:'achieved',expectedVersion:1,evidenceIds:[fact.id]});assert(finished)
+  let finished=false;const tools=legionTools(scoped,run.id,p.id,null,()=>{finished=true},config),goal=tools.find(t=>t.name==='legion_goal'),updateGoal=tools.find(t=>t.name==='legion_update_goal')!
+  assert(!tools.some(t=>t.name==='legion_manage_evidence'))
+  if(i){
+   await assert.rejects(goal!.execute('',{description:'cross',parentId:graphs[1-i].goalId}))
+   const stage=(await goal!.execute('',{description:'verify stage'})).details as any;await updateGoal.execute('',{id:stage.id,status:'achieved',evidenceIds:[fact.id]});assert.equal((store.node(p.id,stage.id,'goal') as import('../src/types.ts').Goal).status,'achieved')
+  }else{
+   assert.equal(goal,undefined,'Soldier does not create SubGoals')
+   assert(!tools.some(t=>t.name==='TodoWrite'||t.name==='legion_todos'),'Soldier does not manage TodoList')
+  }
+  await assert.rejects(updateGoal.execute('',{id:g.goalId,status:'achieved',evidenceIds:[g.originId]}));await updateGoal.execute('',{id:g.goalId,status:'achieved',evidenceIds:[fact.id]});assert(finished)
   assert.equal(store.projectGraph(p.id,g.id).status,'completed');store.finishRun(run.id,'cancelled')
   assert.equal(legion.completeBenchmark(p.id),i===1)
  }
@@ -125,9 +132,17 @@ test('root Goal update uses acceptance and ends its owner normally without cance
  const fact=s.addFact(p.id,'confirmed',{runId:run.id,evidence:[{description:'local evidence',runId:run.id,toolCallId:'proof'}]})
  let finished=false
  const update=legionTools(s,run.id,p.id,null,()=>{finished=true},config).find(t=>t.name==='legion_update_goal')!
- await assert.rejects(update.execute('invalid',{id:g.goalId,status:'achieved',description:'changed contract',expectedVersion:1,evidenceIds:[fact.id]}),/immutable/)
- const result=await update.execute('accept',{id:g.goalId,status:'achieved',expectedVersion:1,evidenceIds:[fact.id]})
+ await assert.rejects(update.execute('invalid',{id:g.goalId,status:'achieved',description:'changed contract',evidenceIds:[fact.id]}),/additional properties|immutable/)
+ const result=await update.execute('accept',{id:g.goalId,status:'achieved',evidenceIds:[fact.id]})
  assert.equal(result.terminate,true);assert.equal(finished,true);assert.equal(s.node<Step>(p.id,step.id,'step').status,'done');assert.equal(s.node<Goal>(p.id,g.goalId,'goal').status,'achieved')
+ // General also enforces root Goal description immutability
+ const g2=store.createGraph(p.id,{taskKey:'T2',title:'fixture2',origin:'local',goal:'verify2'}),s2=store.forGraph(p.id,g2.id)
+ store.addPlanner(p.id,g2.id,{description:'plan',sourceIds:[g2.originId]})
+ const prun=s2.claim(p.id,'plan',worker),execStep=s2.addStep(p.id,{role:'soldier',taskKey:'T2',description:'proof',sourceIds:[g2.originId]}),execRun=s2.claim(p.id,'execute',worker,execStep.id)
+ const f2=s2.addFact(p.id,'confirmed2',{runId:execRun.id,evidence:[{description:'local evidence',runId:execRun.id,toolCallId:'proof2'}]})
+ store.audit({id:execRun.id,project_id:p.id,graph_id:g2.id},[{kind:'tool.completed',call_id:'proof2',content:'local evidence'}])
+ const genUpdate=legionTools(s2,prun.id,p.id,null,()=>{},config).find(t=>t.name==='legion_update_goal')!
+ await assert.rejects(genUpdate.execute('invalid',{id:g2.goalId,status:'achieved',description:'changed contract',evidenceIds:[f2.id]}),/immutable/)
 })
 
 test('confirmed completion closes its managed instance and accepts the root Goal by code',async t=>{

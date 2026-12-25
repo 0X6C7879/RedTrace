@@ -37,7 +37,7 @@ test('Standard Planner funds a Worker directly without Scout classification; sco
  assert.equal(s.projectGraphs(p.id).length,1);assert.throws(()=>s.createGraph(p.id,{taskKey:'x',title:'x',origin:'o',goal:'g'}))
  const g=s.projectGraphs(p.id)[0],planRun=s.forGraph(p.id,g.id).claim(p.id,'plan',worker)
  const tools=legionTools(s.forGraph(p.id,g.id),planRun.id,p.id,null,()=>{}),spawn=tools.find(t=>t.name==='legion_step')!
- await spawn.execute('',{description:'direct',sourceIds:['origin']})
+ await spawn.execute('',{steps:[{description:'direct',sourceIds:['origin']}]})
  assert.equal(s.graph(p.id).steps.length,1);assert.equal(s.graph(p.id).steps[0].role,'worker')
  assert.throws(()=>s.forProject(p.id).node(other.id,'origin'))
  }finally{s.close()}

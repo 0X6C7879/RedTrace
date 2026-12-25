@@ -1,5 +1,5 @@
 import { normalizeFailureCode, recoverableModelFailure, isPermanentCredentialFailure, modelRecoveryDelay, recoveryRoutes, recoveryWorker } from '../src/model-recovery.ts'
-import { domainTools } from '../../redx-dsh/lib/tool-domains.js'
+import { domainTools, rewriteToolNames } from '../../redx-dsh/lib/tool-domains.js'
 import { coordinatorRole } from '../../redx-dsh/lib/roles.js'
 import { platformToolEnabled } from './console.mjs'
 // Adapted from sapper-v2 7b75e6f docker/commander/{SKILL.md §§2,4.6,5, watchdog.sh}; native DSH replaces tmux.
@@ -142,7 +142,7 @@ export async function runCommander(ctx, engine, worker, signal, projectId) {
         scoped.on('agent/error',({error})=>{resident.cycle.failure=error})
         scoped.tools.restrict({allow:[]})
         if(needsShell)await engine.mountCommanderShell?.(scoped,cwd)
-        scoped.systemPrompt.section({name:'redx:commander',order:0,text:()=>legionMission(role,store.project(projectId).mode)+'\n分配 Project='+projectId+(periodic?'\n用户任务：'+JSON.stringify({scope:store.scopeFact(projectId).description,objective:store.project(projectId).objective}):'；读 FGS 增量/相关节点，按需查 Worker。')})
+        scoped.systemPrompt.section({name:'redx:commander',order:0,text:()=>legionMission(role,store.project(projectId).mode)+'\n分配 Project='+projectId+(periodic?'\n用户任务：'+JSON.stringify({scope:store.scopeFact(projectId).description,objective:store.project(projectId).objective}):'')})
         let domainRegistrations=[],domainSettings=''
         const refreshDomains=()=>{const settings=JSON.stringify(configuration.resolvedSnapshot().raw.tool_settings);if(settings===domainSettings)return;for(const dispose of domainRegistrations)dispose();domainRegistrations=domainTools(originalTools,name=>platformToolEnabled(engine,name,role)).map(tool=>scoped.tools.register({redx:true,name:tool.name,description:tool.description,parameters:JSON.parse(JSON.stringify(tool.parameters)),
           ...(tool.timeoutMs!==undefined?{timeoutMs:tool.timeoutMs}:{}),
@@ -167,21 +167,30 @@ export async function runCommander(ctx, engine, worker, signal, projectId) {
     const inbox=periodic?legion.messages(projectId,'commander').filter(m=>m.status==='pending'):[]
     const currentConfig=configuration.resolvedSnapshot().config
     const planningCapacity=periodic?{...legion.questionCapacity(currentConfig.maxBenchmarkTasks??null),maxSteps:currentConfig.maxSteps}:store.planningCapacity(projectId,currentConfig.maxSteps)
+    let state,folded=false
+    if(periodic){state=legion.commanderState();try{const saved=JSON.parse(state);if(saved.source==='commander-checkpoint')state=saved.notes}catch{}const pendingDirectives=legion.messages(projectId,'commander').filter(m=>m.status!=='pending'&&['human','user','chief','global-assistant'].includes(m.sender)&&(m.eventId?m.eventId>(campaign.cursors[projectId]?.acknowledged??0):m.status!=='admitted')).map(m=>({id:m.id,content:m.content,attachments:m.attachments,createdAt:m.createdAt}));folded=checkpointCommanderPatrol(handle.agent,{...(state?{state}:{}),...(pendingDirectives.length?{instructions:pendingDirectives}:{}),board:legion.boardSummary().lines},message,pendingCalls)}
     const payload=periodic
-      ? {patrol:true,...(campaign.briefed?{}:{startup:'项目开局：读任务与时间预算并设截止时间；无自动适配时登记平台或录题。'}),...(freshActivation?{instruction:'仅首次恢复调度 STATE，再读 Board/未处理消息；丢弃旧攻击计划，保留归属/未完用户指令。',state:legion.commanderState(),...(campaign.stateScope==='scheduling'&&campaign.nativeCompactionSummary?{nativeSummary:campaign.nativeCompactionSummary}:{})}:{}),...(inbox.length?{messages:inbox}:{}),planningCapacity,cursor:campaign.cursors[projectId]?.acknowledged??0}
-      : {main:true,...(freshActivation?(!resume&&campaign.nativeCompactionSummary?{instruction:'接续已压缩 STATE 摘要继续；STATE 全文已归档，按需用 legion_inspect(action=changes/node/roster) 查图进展，不整段重注。',nativeSummary:campaign.nativeCompactionSummary}:{instruction:'仅首次恢复 STATE；看随轮 board 摘要与未处理增量，向用户转达进展、把用户指令写成 Hint 驱动 Planner，不自行规划/派发，默认不复述 Worker Trace。',state:legion.commanderState()}):{}),board:legion.boardSummary().lines,planningCapacity,cursor:campaign.cursors[projectId]?.acknowledged??0}
-    if(periodic){let state=legion.commanderState();try{const saved=JSON.parse(state);if(saved.source==='commander-checkpoint')state=saved.notes}catch{}checkpointCommanderPatrol(handle.agent,{instruction:'处理新消息/异常；派题由引擎完成。旧工具记录/战术 STATE 留审计，不重复注入。',state,instructions:legion.messages(projectId,'commander').filter(m=>['human','user','chief','global-assistant'].includes(m.sender)&&(m.eventId?m.eventId>(campaign.cursors[projectId]?.acknowledged??0):m.status!=='admitted')).map(m=>({id:m.id,content:m.content,attachments:m.attachments,createdAt:m.createdAt})),board:legion.boardSummary().lines,planningCapacity,cursor:campaign.cursors[projectId]?.acknowledged??0},message,pendingCalls)}
+      ? {patrol:true,...(campaign.briefed?{}:{startup:'执行“开局一次”。'}),...(freshActivation&&(campaign.briefed||campaign.stateScope==='scheduling')?{instruction:'恢复调度 STATE；按当前 Board 与未完用户指令继续，不沿用旧攻击计划。',...(folded?{}:{state}),...(campaign.stateScope==='scheduling'&&campaign.nativeCompactionSummary?{nativeSummary:campaign.nativeCompactionSummary}:{})}:{}),...(inbox.length?{messages:inbox.map(({id,sender,type,content})=>({id,sender,type,content}))}:{}),planningCapacity,cursor:campaign.cursors[projectId]?.acknowledged??0}
+      : {main:true,...(freshActivation?(!resume&&campaign.nativeCompactionSummary?{instruction:'接续已压缩 STATE 摘要继续；STATE 全文已归档。',nativeSummary:campaign.nativeCompactionSummary}:{instruction:'恢复 STATE。',state:legion.commanderState()}):{}),board:legion.boardSummary().lines,planningCapacity,cursor:campaign.cursors[projectId]?.acknowledged??0}
     resident.refreshDomains()
     handle.agent.followup(message(JSON.stringify(payload),{redxLegionMessages:inbox.map(m=>m.id)},inbox.flatMap(m=>m.attachments??[])))
     if(!periodic)mailbox=attachLegionMailbox(ctx,legion,{projectId,actor:'commander',sessionId:campaign.sessionId,agent:handle.agent,message,closing:()=>cycle.finished||signal.aborted})
     await handle.agent.whenIdle()
+    if(!cycle.finished&&!cycle.failure&&!signal.aborted){
+      handle.agent.followup(message(periodic
+        ? rewriteToolNames('立即调用 legion_wait({through}) 确认已处理 cursor 并结束本轮。')
+        : '尚未调用 legion_finish({processed,state}) 结束本轮：请立即保存 STATE 并调用 legion_finish 结束本轮。'))
+      await handle.agent.whenIdle()
+    }
     const stopped=cycle.finished&&store.project(projectId).status==='stopped'
     if(!stopped)signal.throwIfAborted()
     if(cycle.failure&&!stopped)throw cycle.failure
     if(!cycle.finished)throw new Error(periodic?'Commander ended without legion_wait':'Commander ended without legion_finish and saved STATE')
   }catch(error){
     const rawFailure=cycle.failure??error
-    legion.saveCampaign({...legion.campaign(),status:'stopped',failureCode:signal.aborted?(signal.reason?.name==='TimeoutError'?'TIMEOUT':'ABORTED'):rawFailure?.code?normalizeFailureCode(rawFailure):(handle?'PROCESS_EXIT':undefined),retryAt:Date.now()+modelRecoveryDelay((legion.campaign().restarts??0)+1),error:error instanceof Error?error.message:String(error)})
+    const failureCode=signal.aborted?(signal.reason?.name==='TimeoutError'?'TIMEOUT':'ABORTED'):rawFailure?.code?normalizeFailureCode(rawFailure):(handle?'PROCESS_EXIT':undefined)
+    const routes=recoveryRoutes(config,worker,worker,role).length
+    legion.saveCampaign({...legion.campaign(),status:'stopped',failureCode,retryAt:Date.now()+modelRecoveryDelay((legion.campaign().restarts??0)+1,isPermanentCredentialFailure(failureCode)?routes:undefined),error:error instanceof Error?error.message:String(error)})
     throw error
   }finally{
     signal.removeEventListener('abort',cancel);mailbox?.()
@@ -209,7 +218,17 @@ export async function recoverLegion(ctx,engine,resumeStopped=false,projectId,inc
   }
   }
   for(const run of store.runsByStatus('unknown').filter(r=>!projectId||r.projectId===projectId)) {
-    if(run.pendingTools.length||run.error!=='Process stopped before run completion'||(!run.stepId&&run.activity!=='plan')||store.project(run.projectId).status!=='active')continue
+    if(store.project(run.projectId).status!=='active')continue
+    // Solved or parked/cancelled Benchmark tasks never replay cancelled tools; once the native session is confirmed stopped, settle unknown so container close can proceed.
+    if(store.project(run.projectId).mode==='benchmark'&&run.graphId){
+      const taskKey=store.projectGraph(run.projectId,run.graphId).taskKey
+      if(taskKey&&(pendingFinishes(store,run.projectId).includes(taskKey)||pendingReleases(store,run.projectId).includes(taskKey))){
+        try{await proveStopped(run.id);store.resolveUnknown(run.id,'Confirmed native session stopped during task finish/release');recovered.push(run.id)}
+        catch(error){unresolved.push({actor:run.id,reason:String(error)})}
+        continue
+      }
+    }
+    if(run.pendingTools.length||run.error!=='Process stopped before run completion'||(!run.stepId&&run.activity!=='plan'))continue
     const step=store.assignment(run);if(!step?.role)continue
     if(run.activity==='plan'){try{await proveStopped(run.id);run.status='paused';run.endedAt=null;store.saveRun(run);step.status='paused';store.savePlanner(step);recovered.push(run.id)}catch(error){unresolved.push({actor:run.id,reason:String(error)})}continue}
     try{await proveStopped(run.id);step.failureCount=(step.failureCount??0)+1;run.status='cancelled';run.cancelReason='confirmed_stopped_session';store.saveRun(run);step.status='parked';step.predecessorRunId=run.id;step.handoffPending=true;step.handoff=JSON.stringify({source:'confirmed-stopped-native-session',confirmedState:step.handoff??'',taskKey:step.taskKey,goalId:step.goalId,sourceIds:step.sourceIds,factIds:step.factIds});store.saveNode(step);legion.completeHandoff(run.projectId,step.id);recovered.push(run.id)}
@@ -341,7 +360,7 @@ export function createCommanderController(ctx, engine, canRun=()=>true) {
           if(!result.unresolved.length){const current=legion.campaign(project.id)
             if(worker){const next=recoveryWorker(config,worker,worker,role),route=configuredConversationModels(config,project.mode).find(r=>r.provider===next.provider&&r.model===next.model);if(route){current.nextWorker=route.name;if(next.provider!==worker.provider||next.model!==worker.model)current.reasoning=undefined}}
             current.restarts=(c.restarts??0)+1;legion.saveCampaign(current);store.event(project.id,project.mode==='standard'?'legion.planner_restarted':'legion.commander_restarted',null,{restarts:current.restarts,model:current.nextWorker,failureCode:c.failureCode})}
-        }else if(c.status==='idle')await recoverLegion(ctx,engine,false,project.id,false)
+        }else if(c.status==='idle'||(project.mode==='benchmark'&&(pendingFinishes(store,project.id).length||pendingReleases(store,project.id).length)))await recoverLegion(ctx,engine,false,project.id,false)
       }
       // Abandoned (goal cancelled) Benchmark tasks keep no agent to release their platform instance; reclaim the slot so the hard concurrency cap is not starved by dead tasks.
       const config=engine.configuration.resolvedSnapshot().config
@@ -349,7 +368,8 @@ export function createCommanderController(ctx, engine, canRun=()=>true) {
         for(const graph of store.projectGraphs(project.id).filter(g=>g.type==='benchmark_task'&&store.node(project.id,g.goalId,'goal').status==='cancelled')) {
           const record=store.db.prepare('SELECT data FROM legion_tasks WHERE project_id=? AND task_key=?').get(project.id,graph.taskKey)
           const instance=record&&JSON.parse(String(record.data)).platformInstance
-          if(!instance||['stopped','unknown'].includes(instance.status))continue
+          const hasHosts=(store.project(project.id).benchmarkHosts?.[graph.taskKey]?.length??0)>0
+          if(!hasHosts&&(!instance||['stopped','unknown'].includes(instance.status)))continue
           try{await benchmarkInstance(store,config,project.id,graph.taskKey,'close')}
           catch(error){ctx.logger.warn('reclaim '+graph.taskKey+' instance: '+String(error))}
         }

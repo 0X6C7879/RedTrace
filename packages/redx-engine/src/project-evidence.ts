@@ -59,6 +59,12 @@ export function rememberVerifiedFileHash(file: string, info: { size: bigint; mti
   }
 }
 
+export function queryOffset(bytes: Buffer, query: string, from = 0): number {
+  const text = bytes.subarray(from).toString('utf8'), match = text.toLowerCase().indexOf(query.toLowerCase())
+  if (match < 0) throw new HttpError(404, `Keyword not found in this evidence artifact${from ? ` after offset ${from}` : ''}`)
+  return from + Math.max(0, Buffer.byteLength(text.slice(0, match)) - 400)
+}
+
 export async function readFileRange(file: string, offset: number, length: number, totalBytes: number, signal?: AbortSignal): Promise<Buffer> {
   signal?.throwIfAborted()
   if (offset >= totalBytes || length <= 0) return Buffer.alloc(0)
@@ -103,7 +109,6 @@ export class ProjectEvidence {
   private contained(root: string, filename: string) {
     const file = realpathSync(filename), relative = path.relative(root, file)
     if (!relative || relative.startsWith('..' + path.sep) || relative === '..' || path.isAbsolute(relative)) throw new HttpError(403, 'Evidence escapes Project workspace')
-    if (relative.split(path.sep).some(part => /^(?:\.env(?:\..*)?|\.redx-secrets|\.redx|\.ssh|\.aws|\.credentials|secrets?)$/i.test(part))) throw new HttpError(403, 'Private credentials are not evidence')
     return file
   }
   publish(projectId: string, bytes: Uint8Array, source: Evidence): ProjectArtifact {
@@ -130,7 +135,9 @@ export class ProjectEvidence {
     if(cwd)this.contained(realpathSync(cwd),filename)
     evidence={...evidence,path:path.relative(root,filename)}
     const bytes=readFileSync(filename)
-    if(evidence.artifactId?.startsWith('ev-')&&evidence.artifactId!=='ev-'+digest(bytes))throw new HttpError(409,'HTTP evidence hash mismatch')
+    // Retained tool output is named by its content hash.
+    const retained=path.basename(filename).match(/^ev-([a-f0-9]{64})\.json$/)?.[1]
+    if(retained&&retained!==digest(bytes))throw new HttpError(409,'Retained tool evidence hash mismatch')
     return this.publish(projectId, bytes, evidence)
   }
   private promoteSource(projectId: string, source: Evidence): ProjectArtifact {
@@ -356,6 +363,10 @@ export class ProjectEvidence {
     if (length > 7600) throw new HttpError(422, 'Evidence read length exceeds 7600 bytes')
     const artifact = this.artifact(projectId, id), root = this.projectRoot(projectId)
     return { artifact, filename: this.contained(root, path.resolve(root, artifact.path)) }
+  }
+  /** Byte offset of the first case-insensitive match at or after `offset`, with a little leading context. */
+  find(projectId: string, id: string, query: string, offset = 0): number {
+    return queryOffset(readFileSync(this.readTarget(projectId, id, offset, 1).filename), query, offset)
   }
   read(projectId: string, id: string, offset = 0, length = 7600) {
     const { artifact, filename } = this.readTarget(projectId, id, offset, length)

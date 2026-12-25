@@ -35,17 +35,17 @@ test('legacy Worker/config migration preserves Benchmark and adds only mapped St
   } finally {rmSync(root,{recursive:true,force:true})}
 })
 
-test('Planner is sole planner; Worker and custom Executor inherit execution identity without planning tools',async()=>{
+test('Planner is sole planner; Worker has execution identity without planning tools',async()=>{
  const store=new Store(':memory:');try{
  const p=store.createProject({mode:'standard',title:'roles',origin:'local',goal:'verify'}).project,g=store.projectGraphs(p.id)[0]
  assert.deepEqual(MODE_ROLES.standard,['main','planner','worker']);assert.equal(store.nodeCount(p.id,'step'),0)
  for(const role of ['general','main','planner','commander','scout','leader','operator'])assert.throws(()=>store.addStep(p.id,{role:role as any,taskKey:role,description:role,sourceIds:['origin']}),/Invalid standard role/)
  const plan=store.forGraph(p.id,g.id).claim(p.id,'plan',worker);const tools=legionTools(store,plan.id,p.id,null,()=>{})
  assert(tools.some(t=>t.name==='TodoWrite'));assert(tools.some(t=>t.name==='legion_experience_search'));assert(tools.some(t=>t.name==='legion_experience_capture'))
- const create=tools.find(t=>t.name==='legion_step')!,specialist={name:'CodeAudit',responsibilities:'audit',capabilities:['local code'],scope:'local'}
- for(const custom of [false,true]){
- const step=(await create.execute('create',{description:custom?'custom audit':'local work',sourceIds:['origin'],...(custom?{specialist}:{})})).details as Step
- assert.equal(step.role,'worker');assert.deepEqual(step.specialist,custom?specialist:undefined)
+ const create=tools.find(t=>t.name==='legion_step')!
+ for(const attempt of [1,2]){
+ const step=((await create.execute('create',{steps:[{description:'local work '+attempt,sourceIds:['origin']}]})).details as {steps:Step[]}).steps[0]
+ assert.equal(step.role,'worker');
  const run=store.claim(p.id,'execute',worker,step.id),names=legionTools(store,run.id,p.id,null,()=>{}).map(t=>t.name)
  for(const name of ['TodoWrite','legion_todos','legion_goal','legion_accept','legion_spawn','legion_step','legion_roster','legion_experience_search','legion_experience_capture'])assert(!names.includes(name),name)
  assert.match(legionMission('planner','standard'),/不执行任务/);assert.match(legionMission('worker','standard',false),/你是 WORKER/)

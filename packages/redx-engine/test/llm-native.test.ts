@@ -44,7 +44,7 @@ test('only the native llm-pi-ai adapter probes all three protocols and projects 
   const c = new Configuration(root); c.initialize()
   c.commit(c.read().revision, raw => {
     raw.providers = Object.fromEntries((['openai-completions', 'openai-responses', 'anthropic-messages'] as const).map(api => [api, { api, base_url: `http://127.0.0.1:${(model.address() as any).port}${api === 'anthropic-messages' ? '' : '/v1'}`, api_key: 'native-secret', models: [{ id: 'fixture', context_window: 20000, max_tokens: 1000, reasoning_efforts: false }] }]))
-    raw.workers = Object.keys(raw.providers!).map(provider => ({ name: provider, provider, model: 'fixture', backend: 'pi' }))
+    raw.workers = Object.keys(raw.providers!).map(provider => ({ name: provider, provider, model: 'fixture', backend: 'dsh' }))
   })
   const ctx = new Context(), config = c.resolve(c.read().raw)
   try {

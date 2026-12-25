@@ -31,7 +31,7 @@ if not exist "%ROOT%\vendor\deepseek-harness\package.json" (
   echo error: vendor\deepseek-harness is missing from the checkout 1>&2
   exit /b 1
 )
-if not exist "%ROOT%\vendor\deepseek-harness\packages\boot\app-boot\lib\index.js" goto :buildDsh
+node "%ROOT%\scripts\dsh-runtime.mjs" check || goto :buildDsh
 if not exist "%ROOT%\packages\redx-dsh\lib\index.js" goto :buildDsh
 rem Rebuild when the adapter sources are newer than the compiled lib; stale lib
 rem output crashes startup at import time (same as a missing build).
@@ -40,7 +40,7 @@ if not errorlevel 1 goto :buildDsh
 goto :run
 
 :buildDsh
-echo ==^> first run: installing and building the Cordis compatibility runtime 1>&2
+echo ==^> installing and building the Cordis compatibility runtime 1>&2
 call "%ROOT%\install\build-dsh.cmd" || exit /b 1
 
 :run

@@ -24,10 +24,10 @@ const model=createServer(async(req,res)=>{try{
  }else if(system.includes('你是 GENERAL')){
   assert(!names.some(n=>/^(bash|shell|http_|browser|mcp__|submit_fact|submit_finding|resource_)/.test(n)));assert(names.includes('read'),'retained native Spill must remain readable')
   const children=fgs.steps.filter(s=>s.plannerId),proofs=children.flatMap(s=>s.factIds),ready=proofs.length===2&&children.every(s=>s.status==='done')
-  if(children.length<2){name='legion_step';args={description:children.length===0?'proof A':'proof B',sourceIds:[graph.originId]};plannerBatched=children.length===1}
+  if(children.length<2){name='legion_step';args={steps:[{description:children.length===0?'proof A':'proof B',sourceIds:[graph.originId],goalId:graph.goalId}]};plannerBatched=children.length===1}
   else if(ready&&!calls.includes('legion_read_run')){const runs=await get('/v2/projects/'+projectId+'/runs');name='legion_read_run';args={runId:runs.find(r=>r.stepId===children[0].id).id};plannerRead=true}
-  else if(ready&&!calls.includes('TodoWrite')){name='TodoWrite';args={todos:[{content:'local objective',status:'completed',acceptance:'two retained native proof files',stepIds:children.map(s=>s.id),factIds:proofs}]}}
-  else if(ready){name='legion_update_goal';args={id:graph.goalId,status:'achieved',expectedVersion:fgs.goals.find(g=>g.id===graph.goalId).version,evidenceIds:proofs}}
+  else if(ready&&!calls.includes('TodoWrite')){name='TodoWrite';args={todos:[{content:'local objective',status:'completed',acceptance:'two retained native proof files',factIds:proofs}]}}
+  else if(ready){name='legion_update_goal';args={id:graph.goalId,status:'achieved',evidenceIds:proofs}}
   else{name='legion_plan_done';args={state:'two Workers dispatched; review their retained proof and actual trace'}}
  }else{
   assert(system.includes('你是 SOLDIER'));assert(names.includes('bash'));assert(!names.includes('TodoWrite'));assert(!names.includes('legion_todos'));assert(!names.includes('legion_step'));workerExecution=true

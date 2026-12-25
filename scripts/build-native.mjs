@@ -27,7 +27,7 @@ if (!existsSync(binary) || !existsSync(stamp) || readFileSync(stamp, 'utf8') !==
     } finally { rmSync(staging, { force: true }) }
   }
   const native = createRequire(import.meta.url)(binary)
-  const exports = ['projectAuditEvents', 'compactToolTexts', 'rebuildKnowledgeIndex', 'readKnowledgeArtifact', 'rewriteToolNames', 'legionMission', 'activityPrompt', 'NativePlanGuard', 'NativeGraphNotice']
+  const exports = ['projectAuditEvents', 'compactToolTexts', 'rebuildKnowledgeIndex', 'readKnowledgeArtifact', 'rewriteToolNames', 'legionMission', 'NativePlanGuard', 'NativeGraphNotice']
   if (exports.some(name => typeof native[name] !== 'function') || native.projectAuditEvents([]) !== '[]' || JSON.stringify(native.compactToolTexts([])) !== '[]') throw new Error('Native runtime self-check failed')
   writeFileSync(stamp, fingerprint)
 }

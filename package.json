@@ -9,7 +9,7 @@
     "bench:runtime": "node scripts/bench-runtime.mjs",
     "bench:agent": "node scripts/bench-agent-run.mjs",
     "bench:graph": "node scripts/bench-graph.mjs",
-    "dsh:install": "node scripts/dsh-pnpm.mjs install --frozen-lockfile",
+    "dsh:install": "node scripts/dsh-runtime.mjs install",
     "dsh:update": "node scripts/update-dsh.mjs",
     "dsh:build:upstream": "node scripts/dsh-runtime.mjs build",
     "dsh:build:redx": "npm run native:build && node scripts/dsh-pnpm.mjs exec tsc -p ../../packages/redx-dsh/tsconfig.json",

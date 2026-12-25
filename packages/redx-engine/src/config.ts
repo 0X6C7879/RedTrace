@@ -9,7 +9,7 @@ import type { EngineConfig, Provider, Worker } from './types.ts'
 
 type RawModel = { id: string; context_window?: number; max_tokens?: number; reasoning?: Worker['reasoning']; reasoning_efforts?: Record<string, string | null> | boolean | null; thinking_format?: string; api?: Provider['api']; base_url?: string; compat?: Record<string, unknown> }
 type RawProvider = { api: Provider['api']; base_url: string; api_key?: string; api_key_env?: string; models: RawModel[] }
-type RawWorker = { roles?: Worker['roles']; name: string; provider: string; model?: string; reasoning?: Worker['reasoning']; enabled?: boolean; bootstrap?: boolean; reason?: boolean; explore?: boolean; max_running?: number; priority?: number; backend?: Worker['backend'] | 'pi' }
+type RawWorker = { roles?: Worker['roles']; name: string; provider: string; model?: string; reasoning?: Worker['reasoning']; enabled?: boolean; bootstrap?: boolean; reason?: boolean; explore?: boolean; max_running?: number; priority?: number; backend?: Worker['backend'] }
 export interface RawConfig { providers?: Record<string, RawProvider>; workers: RawWorker[]; tool_settings?: Record<string, { enabled: boolean; roles?: Worker['roles']; workers?: string[]; actions?: Record<string,{enabled:boolean;roles?:Worker['roles']}> }>; runtime?: Record<string, unknown>; tasks?: Record<string, { timeout: number; conclude_timeout: number; max_intents?: number; max_benchmark_tasks?: number; tactical_minutes?:number; second_angle_minutes?:number; general_minutes?:number; park_minutes?:number }>; common_env?: Record<string, string>; llm_polling?: { enabled?: boolean; models?: Record<string, string[]> }; [key: string]: unknown }
 const secretPattern = /^\$\{REDX_SECRET:([a-f0-9]{32})\}$/
 const sensitiveEnvironment = /(?:^|_)(?:KEY|TOKEN|SECRET|PASSWORD)$/
@@ -80,7 +80,7 @@ export class Configuration {
       const sourceSecrets = path.join(path.dirname(path.resolve(source)), '.redx-secrets')
       // Copy keys before publishing a configuration that refers to them.
       for (const file of ['master.key', 'worker-config.enc']) if (existsSync(path.join(sourceSecrets, file))) {
-        mkdirSync(this.secretRoot, { recursive: true }); copyFileSync(path.join(sourceSecrets, file), path.join(this.secretRoot, file))
+        mkdirSync(this.secretRoot, { recursive: true, mode: 0o700 }); copyFileSync(path.join(sourceSecrets, file), path.join(this.secretRoot, file))
       }
       atomicWrite(this.filename, readFileSync(source))
     } else atomicWrite(this.filename, stringify({ providers: {}, workers: [], runtime: { max_project_workers: 4, max_running_projects: 1 }, tasks: { commander: { timeout: 300, conclude_timeout: 30, max_intents: 4 }, general: { timeout: 900, conclude_timeout: 30 }, soldier: { timeout: 900, conclude_timeout: 30 } } } satisfies RawConfig))
@@ -93,7 +93,7 @@ export class Configuration {
     try { raw = parse(content.toString('utf8')) } catch { throw new HttpError(503, 'Invalid configuration YAML') }
     if (!raw || !Array.isArray(raw.workers)) throw new HttpError(503, 'Configuration workers must be an array')
     const version = typeof raw.role_version === 'number' ? raw.role_version : 0
-    if (raw.role_version !== 2 && raw.role_version !== 3 && raw.role_version !== 4) {
+    if (version < 2) {
       const mapped = Object.fromEntries(['commander','general','soldier'].map(r=>[r,LEGACY_ROLE_ALIASES[r]]))
       for (const worker of raw.workers) {
         const roles = worker.roles ?? MODE_ROLES.benchmark
@@ -172,7 +172,7 @@ export class Configuration {
     const workers = raw.workers.map(w => {
       if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(w.name)) throw new HttpError(422, 'Invalid worker name')
       if (w.provider !== 'mock' && !providers[w.provider]?.models.some(m => m.id === w.model)) throw new HttpError(422, 'Worker references missing provider or model')
-      if (w.backend && !['pi', 'dsh', 'mock'].includes(w.backend)) throw new HttpError(422, 'Invalid backend')
+      if (w.backend && !['dsh', 'mock'].includes(w.backend)) throw new HttpError(422, 'Invalid backend')
       if (w.roles !== undefined && (!Array.isArray(w.roles) || new Set(w.roles).size !== w.roles.length || w.roles.some(role => !FIXED_ROLES.includes(role)))) throw new HttpError(422, 'Invalid Legion roles')
       const reasoning = w.reasoning ?? providers[w.provider]?.models.find(m => m.id === w.model)?.reasoning
       if (reasoning !== undefined && !['auto_max', 'max', 'xhigh', 'high', 'medium', 'low', 'minimal', 'off'].includes(reasoning)) throw new HttpError(422, 'Invalid reasoning policy')

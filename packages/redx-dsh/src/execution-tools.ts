@@ -1,7 +1,6 @@
 /**
  * The execution toolchain mounted into every Execute agent's scoped context:
- * shell, filesystem, skills, and (for the isolated execution profile) the
- * sandbox stack — restricted to the assigned workspace — plus the DSH
+ * shell, filesystem and skills, plus the DSH
  * native capability stacks (web, background jobs, terminal, file search,
  * spill, guards, LSP) gated by the plugin manager.
  * Shared by every Execute vocabulary the engine host dispatches.
@@ -169,7 +168,7 @@ export function toolsSectionText(toolsDir: string): string {
   return `离线安全资产，优先复用：\n${lines.join('\n')}`
 }
 
-/** The existing filesystem, shell, Skill and isolation stack, shared by every
+/** The existing filesystem, shell, and Skill stack, shared by every
  * Execute agent regardless of its declared capabilities, followed by the
  * plugin-gated DSH native capability stacks. Services mounted per session
  * are isolated first: two concurrent Execute agents each publishing e.g.
@@ -181,35 +180,19 @@ export async function mountExecutionTools(scoped: ScopedContext, config: Executi
   const available = config.available ?? (() => false)
   const active = new Map<string, CordisFiber[]>()
   const jobs = available('redx-jobs')
-  const services = ['shell', 'shellEnv', 'fs', 'skills', 'sandbox', 'sandboxPolicy', 'approval', 'jobs', 'spillStore']
+  const services = ['shell', 'shellEnv', 'fs', 'skills', 'sandboxPolicy', 'jobs', 'spillStore']
   for (const service of services) {
     scoped = scoped.isolate(service)
   }
-  scoped.systemPrompt.section({
-    name: 'redx:workspace',
-    order: 1,
-    interpolate: false,
-    text: `任务产物统一保存至 ${config.cwd}，不随交互 Shell 或工作目录切换改变。`,
-  })
   if (config.toolsDir) {
     const toolsText = toolsSectionText(config.toolsDir)
     if (toolsText) scoped.systemPrompt.section({ name: 'redx:tools', order: 2, interpolate: false, text: toolsText })
   }
-  if (config.task.executionProfile === 'isolated') {
-    await mount(scoped, `${VENDOR}/sandbox/sandbox-local/lib/index.js`)
-    await mount(scoped, `${VENDOR}/sandbox/sandbox-policy/lib/index.js`, { mode: 'workspace-write', workspaceRoot: config.cwd })
-    await mount(scoped, process.platform === 'win32'
-      ? `${VENDOR}/shell/pwsh-sandbox/lib/index.js`
-      : `${VENDOR}/shell/bash-sandbox/lib/index.js`)
-    await mount(scoped, `${VENDOR}/interaction/user-approval/lib/index.js`, { policy: 'never' })
-    await mount(scoped, `${VENDOR}/fs/fs-sandbox/lib/index.js`)
-  } else {
-    await mount(scoped, `${VENDOR}/sandbox/sandbox-policy/lib/index.js`, { mode: 'danger-full-access', workspaceRoot: config.cwd })
-    await mount(scoped, process.platform === 'win32'
-      ? `${VENDOR}/shell/pwsh-local/lib/index.js`
-      : `${VENDOR}/shell/bash-local/lib/index.js`, { cwd: config.cwd })
-    await mount(scoped, `${VENDOR}/fs/fs-local/lib/index.js`, { cwd: config.cwd })
-  }
+  await mount(scoped, `${VENDOR}/sandbox/sandbox-policy/lib/index.js`, { mode: 'danger-full-access', workspaceRoot: config.cwd })
+  await mount(scoped, process.platform === 'win32'
+    ? `${VENDOR}/shell/pwsh-local/lib/index.js`
+    : `${VENDOR}/shell/bash-local/lib/index.js`, { cwd: config.cwd })
+  await mount(scoped, `${VENDOR}/fs/fs-local/lib/index.js`, { cwd: config.cwd })
   if (jobs) active.set('redx-jobs', [await mount(scoped, `${VENDOR}/jobs/jobs-local/lib/index.js`)])
   await mount(scoped, `${VENDOR}/shell/shell-env/lib/index.js`)
   const shellTool = process.platform === 'win32'

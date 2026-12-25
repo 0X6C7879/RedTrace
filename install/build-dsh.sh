@@ -5,7 +5,7 @@
 # Run this once after cloning, and again after pulling changes that touch
 # vendor/deepseek-harness or packages/redx-dsh.
 #
-#   ./install/build-dsh.sh            full install + build
+#   ./install/build-dsh.sh            build; reinstalls dependencies when they do not match this checkout
 #   ./install/build-dsh.sh --rebuild  delete node_modules and reinstall before building
 
 set -Eeuo pipefail
@@ -39,16 +39,9 @@ command -v npm >/dev/null 2>&1 || {
 printf '==> installing locked root CLI dependencies\n' >&2
 (cd "$ROOT" && npm ci) || exit 1
 
-REBUILD=0
-[[ "${1:-}" == "--rebuild" ]] && REBUILD=1
-[[ ! -x "$DSH_ROOT/node_modules/.bin/tsx" ]] && REBUILD=1
-[[ ! -x "$DSH_ROOT/node_modules/.bin/tsc" ]] && REBUILD=1
-[[ ! -d "$DSH_ROOT/node_modules/@types/node" ]] && REBUILD=1
-
-if [[ "$REBUILD" -eq 1 ]]; then
+if [[ "${1:-}" == "--rebuild" ]]; then
   printf '==> installing DSH dependencies\n' >&2
-  rm -rf "$DSH_ROOT/node_modules"
-  (cd "$DSH_ROOT" && REDX_DSH_PACKAGE_ROOT="$DSH_ROOT" node "$ROOT/scripts/dsh-pnpm.mjs" install --frozen-lockfile) || exit 1
+  (cd "$DSH_ROOT" && REDX_DSH_PACKAGE_ROOT="$DSH_ROOT" node "$ROOT/scripts/dsh-runtime.mjs" install) || exit 1
 fi
 
 printf '==> building DSH runtime\n' >&2

@@ -48,7 +48,7 @@ test('idle tool page lists real role/native Schemas, including disabled tools, w
     assert.deepEqual(query.contexts, ['assistant'])
     assert.equal(query.schemas.length, 2)
     for (const schema of query.schemas) {
-      const hasPlan = schema.parameters.properties.kind.anyOf.some((k: any) => k.const === 'plan')
+      const hasPlan = schema.parameters.properties.kind.enum.includes('plan')
       assert.deepEqual(schema.assistants, [hasPlan ? 'global' : 'chief'])
       assert.deepEqual(schema.roles, [])
     }

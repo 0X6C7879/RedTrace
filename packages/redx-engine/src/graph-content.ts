@@ -20,15 +20,38 @@ export function nodeContent(node: GraphNode, detail: 'title' | 'summary' | 'doc'
   const title = { ...index, id: node.id, kind: node.kind, hasDoc: node.kind === 'fact' && !!node.doc, ...(node.kind === 'finding' ? { factCount: node.factIds.length, hasReport: !!node.report } : {}) }
   return detail === 'doc' ? { ...node } : detail === 'summary' ? { ...title, description } : title
 }
+const STORE_FIELDS = new Set(['projectId', 'graphId', 'creator', 'createdAt', 'taskKey', 'plannerId', 'deleted'])
+/** What the model reads of a node: no storage identity, no empty fields. A Finding keeps its version, which saving its report requires. */
+export function nodeView(node: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(node).filter(([key, value]) => !STORE_FIELDS.has(key) && !(key === 'version' && node.kind !== 'finding')
+    && value !== null && value !== undefined && value !== false && !(key === 'failureCount' && value === 0) && !(Array.isArray(value) && !value.length)))
+}
+const SELF_EVENTS = new Set(['project.created', 'graph.created', 'planner.created', 'planner.started', 'planner.succeeded'])
+const STORE_PAYLOAD = new Set(['graphId', 'evidenceSeq', 'hintSeq', 'version'])
+/** Events as the model reads them: consecutive bare events of one type share an entry. Paging uses the returned cursor, so ids and a round's own lifecycle are left out. */
+export function eventViews(events: { type: string; nodeId: unknown; payload: unknown; message?: unknown }[]) {
+  const views: { type: string; nodeIds?: string[]; payload?: Record<string, unknown>; message?: Record<string, unknown> }[] = []
+  for (const { type, nodeId, payload, message } of events) {
+    if (SELF_EVENTS.has(type)) continue
+    const nodeIds = nodeId ? [String(nodeId)] : undefined, last = views.at(-1)
+    const rest = message ? {} : Object.fromEntries(Object.entries((payload ?? {}) as Record<string, unknown>).filter(([key]) => !STORE_PAYLOAD.has(key)))
+    const { id, sender, type: kind, content } = (message ? JSON.parse(String(message)) : {}) as Record<string, unknown>
+    const bare = !message && !Object.keys(rest).length
+    if (bare && nodeIds && last?.type === type && last.nodeIds && !last.payload) last.nodeIds.push(...nodeIds)
+    else views.push({ type, ...(nodeIds ? { nodeIds } : {}), ...(bare || message ? {} : { payload: rest }), ...(message ? { message: { id, sender, type: kind, content } } : {}) })
+  }
+  return views
+}
 export function graphContent(graph: Graph, fold = true) {
   const folded = fold ? foldedFactIds(graph) : new Set<string>()
   return { ...graph, facts: graph.facts.filter(f => !folded.has(f.id)).map(f => nodeContent(f)), findings: graph.findings.map(f => nodeContent(f)) }
 }
 
 export const INERT_SCAN_CREATOR = 'ingest_scan_inert'
+export const SCAN_SUMMARY_CREATOR = 'ingest_scan'
 
 /** Events (alias e, node alias n) the Planner never reacts to: passive-ingest Facts and its own report-request Hints. */
-export const PLANNER_IGNORED_EVENT_SQL = `(e.type='fact.added' AND COALESCE(json_extract(n.data,'$.creator'),'')='${INERT_SCAN_CREATOR}'
+export const PLANNER_IGNORED_EVENT_SQL = `(e.type='fact.added' AND COALESCE(json_extract(n.data,'$.creator'),'') IN ('${INERT_SCAN_CREATOR}','${SCAN_SUMMARY_CREATOR}')
   OR e.type='hint.added' AND COALESCE(json_extract(n.data,'$.creator'),'')='planner')`
 
 // Project-local IN sets are materialized once, not scanned once per Fact. IDs are Project-unique.

@@ -274,6 +274,12 @@ export async function benchmarkInstance(store:Store,config:EngineConfig,projectI
   if(action==='start') {
     if(response.unique_code!==code||!Array.isArray(response.container_addr)||!response.container_addr.length)throw new HttpError(502,'Platform returned an invalid challenge or target list')
     store.setBenchmarkHosts(projectId,code,targetHosts(response.container_addr))
+    const instance={status:'available',hosts:response.container_addr}
+    store.transaction(()=>{
+      const data=taskData(store,projectId,code),previousInstance=JSON.stringify(data.platformInstance)
+      saveTaskData(store,projectId,code,{...data,platformInstance:instance,platformObservedAt:now()})
+      if(previousInstance!==JSON.stringify(instance))store.event(projectId,'legion.instance_updated',null,{taskKey:code,...instance})
+    })
     const graph=taskGraph(store,projectId,code)
     const scoped=graph?store.forGraph(projectId,graph.id):store
     scoped.addInput(projectId,'observation','Platform started '+code+'; authorized targets: '+response.container_addr.join(', '),exceptRun??'platform')
@@ -364,6 +370,7 @@ export async function releaseParkedInstance(store:Store,config:EngineConfig,proj
       // A resume during the close lost its container.
       if(!data.releasePending)data.startPending=true
       delete data.releasePending;delete data.closeFailures;delete data.closeError
+      data.platformObservedAt=now()
       saveTaskData(store,projectId,taskKey,data);legion.resolveNotice(projectId,'close:'+taskKey)
     })
     store.changes.emit('change',projectId)
@@ -378,25 +385,54 @@ export async function startReactivatedInstance(store:Store,config:EngineConfig,p
   if(starting.has(key)||releasing.has(key)||finishing.has(key)||store.project(projectId).status!=='active')return
   starting.add(key)
   try {
-    const legion=new LegionStore(store,projectId)
-    if(!taskData(store,projectId,taskKey).startPending)return
+    const legion=new LegionStore(store,projectId),current=taskData(store,projectId,taskKey)
+    if(!current.startPending)return
     if(!benchmarkAdapter(store,projectId).instanceApi){
-      store.transaction(()=>{const data=taskData(store,projectId,taskKey);delete data.startPending;saveTaskData(store,projectId,taskKey,data)})
+      store.transaction(()=>{const data=taskData(store,projectId,taskKey);delete data.startPending;delete data.startRetryAt;saveTaskData(store,projectId,taskKey,data)})
       return
     }
-    if(taskData(store,projectId,taskKey).startFailures&&!retry)return
+    if(current.startFailures&&(!retry||Date.now()<(current.startRetryAt??0)))return
     try {
       await benchmarkInstance(store,config,projectId,taskKey,'start',signal)
     } catch(error) {
-      if(!signal?.aborted)store.transaction(()=>{
-        const data=taskData(store,projectId,taskKey),startFailures=(data.startFailures??0)+1,startError=(error as Error).message
-        saveTaskData(store,projectId,taskKey,{...data,startFailures,startError})
-        if(startFailures>=3)legion.notify(projectId,'start:'+taskKey,'题目 '+taskKey+' 恢复后实例启动连续失败：'+startError)
-      })
+      if(!signal?.aborted) {
+        // Reconcile via list before recording a failure: a prior timed-out start may have already launched the container.
+        try {
+          await discoverBenchmarkTasks(store,config,projectId,signal)
+          const reconciled=taskData(store,projectId,taskKey)
+          if(reconciled.platformCompleted===true) {
+            store.transaction(()=>{
+              const data=taskData(store,projectId,taskKey)
+              delete data.startPending;delete data.startFailures;delete data.startError;delete data.startRetryAt
+              pendFinish(store,projectId,data,taskGraph(store,projectId,taskKey))
+              saveTaskData(store,projectId,taskKey,data);legion.resolveNotice(projectId,'start:'+taskKey)
+            })
+            store.changes.emit('change',projectId)
+            return
+          }
+          const hosts=reconciled.platformInstance?.hosts
+          if(['available','running'].includes(reconciled.platformInstance?.status)) {
+            if(Array.isArray(hosts)&&hosts.length)store.setBenchmarkHosts(projectId,taskKey,targetHosts(hosts))
+            store.transaction(()=>{
+              const data=taskData(store,projectId,taskKey)
+              delete data.startPending;delete data.startFailures;delete data.startError;delete data.startRetryAt
+              saveTaskData(store,projectId,taskKey,data);legion.resolveNotice(projectId,'start:'+taskKey)
+            })
+            store.changes.emit('change',projectId)
+            return
+          }
+        } catch { /* Reconcile failure falls through to record the start error. */ }
+        store.transaction(()=>{
+          const data=taskData(store,projectId,taskKey),startFailures=(data.startFailures??0)+1,startError=(error as Error).message
+          const startRetryAt=Date.now()+Math.min(120_000,15_000*2**Math.min(3,startFailures-1))
+          saveTaskData(store,projectId,taskKey,{...data,startFailures,startError,startRetryAt})
+          if(startFailures>=3)legion.notify(projectId,'start:'+taskKey,'题目 '+taskKey+' 恢复后实例启动连续失败：'+startError)
+        })
+      }
       throw error
     }
     store.transaction(()=>{
-      const data=taskData(store,projectId,taskKey);delete data.startPending;delete data.startFailures;delete data.startError
+      const data=taskData(store,projectId,taskKey);delete data.startPending;delete data.startFailures;delete data.startError;delete data.startRetryAt
       saveTaskData(store,projectId,taskKey,data);legion.resolveNotice(projectId,'start:'+taskKey)
     })
     store.changes.emit('change',projectId)

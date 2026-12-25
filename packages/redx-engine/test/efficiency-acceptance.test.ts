@@ -91,7 +91,7 @@ test('large graph SQL pages and active Run query do not load full graph or histo
   const tools=graphTools({store,run,worker,config:{} as EngineConfig,signal:new AbortController().signal},()=>{})
   const result=await tools.find(tool=>tool.name==='read_graph')!.execute('read',{kinds:['fact'],offset:500,limit:10}) as any
   assert.equal(result.details.facts.length,10);assert.equal(result.details.nextOffsets.fact,510)
-  assert.deepEqual(result.details.steps,[])
+  assert(!('steps' in result.details),'unselected kinds are left out')
  } finally {store.close()}
 })
 

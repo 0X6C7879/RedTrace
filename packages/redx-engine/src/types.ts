@@ -28,7 +28,7 @@ export interface ProjectGraph {
 /** Graph-owned planning actor, never an FGS execution node. */
 export interface GraphPlanner {
   id: string; projectId: string; graphId: string; role: 'general' | 'planner'; taskKey: string; description: string
-  goalId: string; sourceIds: string[]; executionProfile: 'direct' | 'isolated'; priority: number
+  goalId: string; sourceIds: string[]; priority: number
   status: StepStatus; handoff?: string; handoffPending?: boolean; nextWorker?: string; retryAfter?: number | null; failureCount?: number
   handoffRequest?: {summary:string;nextWorker?:string}
   cursor: { delivered: number; acknowledged: number }; createdAt: string; legacyAssignments?: Step[]; challengedAt?: string
@@ -36,34 +36,31 @@ export interface GraphPlanner {
 export type TaskAssignment = Step | GraphPlanner
 export type LegionRole = Exclude<FixedRole, 'commander' | 'main'>
 export interface Evidence { path?: string; artifactId?: string; runId?: string; toolCallId?: string; description: string }
-export interface Specialist { name: string; responsibilities: string; capabilities: string[]; scope: string }
 export interface LegionAssignment {
-  specialist?: Specialist
   /** Planner-chosen key for the tested target and method; repeats need new evidence. */
   coverage?: string
+  /** Optional Attack Surface handles owned by this Step; claim/finish auto-track in_progress. */
+  surfaceHandles?: string[]
   reportFindingId?: string
   reportFindingVersion?: number
-  role?: LegionRole | 'scout' | 'reporter'; taskKey?: string; parentStepId?: string; plannerId?: string // Scout/Reporter may occur in legacy stored Steps only.
+  role?: LegionRole | 'scout' | 'reporter'; taskKey?: string; plannerId?: string // Scout/Reporter may occur in legacy stored Steps only.
   parkReason?: string; resumeCondition?: string
   predecessorRunId?: string; handoff?: string; handoffPending?: boolean; nextWorker?: string
   handoffRequest?: { summary: string; nextWorker?: string }
 }
 export interface NodeBase { graphId?: string | null; id: string; projectId: string; createdAt: string; creator: string; version?: number }
-export const SURFACE_STATUSES = ['discovered', 'in_progress', 'done', 'hit'] as const
+export const SURFACE_STATUSES = ['discovered', 'in_progress', 'done', 'hit', 'invalid'] as const
 export type SurfaceStatus = typeof SURFACE_STATUSES[number]
-export interface SurfaceFactRef { id: string; title: string }
 export interface SurfaceNode {
   handle: string
   status: SurfaceStatus
   prefix: string
-  factIds: string[]
-  facts: SurfaceFactRef[]
   createdAt: number
   updatedAt: number
 }
 export interface SurfaceEdge { src: string; dst: string; rel: string; createdAt: number }
 export interface SurfaceGraph { nodes: SurfaceNode[]; edges: SurfaceEdge[] }
-export interface SurfaceMarkItem { handle: string; status?: SurfaceStatus; factIds?: string[] }
+export interface SurfaceMarkItem { handle: string; status?: SurfaceStatus }
 export interface SurfaceMarkEdge { src: string; dst: string; rel: string }
 export interface SurfaceMarkInput { items?: SurfaceMarkItem[]; edges?: SurfaceMarkEdge[] }
 export interface SurfaceReadFilter { status?: SurfaceStatus[]; prefix?: string }
@@ -72,7 +69,7 @@ export interface Fact extends NodeBase { producerRunId?:string; kind: 'fact'; ti
 export interface Goal extends NodeBase { kind: 'goal'; description: string; parentId: string | null; status: 'open' | 'achieved' | 'cancelled'; evidenceIds: string[] }
 export interface Step extends NodeBase, LegionAssignment {
   kind: 'step'; description: string; goalId: string; sourceIds: string[]; dependsOn?: string[]; factIds: string[]
-  status: StepStatus; priority: number; worker: string | null; executionProfile: 'direct' | 'isolated'
+  status: StepStatus; priority: number; worker: string | null
   attempts: number; endedAt: string | null; failure: string | null
   scoutVerdict?: {difficulty:'easy'|'medium'|'hard'|'unclear';family?:string}
   bootstrap: boolean; deleted?: boolean; resultGoalId?: string; sourceGoalId?: string

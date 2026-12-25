@@ -39,12 +39,12 @@ const server=createServer(async(req,res)=>{try{
   if(role==='GENERAL'){
    assert(!names.includes('submit_fact'));assert(!names.includes('http_request'));assert(!names.includes('bash'));assert(!names.includes('submit_flag'))
    const child=store.nodes(p.id,['step']).find(s=>s.plannerId===step.id),childRun=child&&store.latestRun(p.id,child.id)
-   if(!child){name='legion_step';args={description:'verify target objective',sourceIds:step.sourceIds}}
+   if(!child){name='legion_step';args={steps:[{description:'verify target objective',sourceIds:step.sourceIds,goalId:step.goalId}]}}
    else if(childRun&&!calls.includes('legion_read_run')){name='legion_read_run';args={runId:childRun.id}}
-   else{name='legion_plan_done';args={state:'Worker dispatched; the engine finishes on platform confirmation',through:store.projectGraph(p.id,run.graphId).planner.cursor.delivered}}
+   else{name='legion_plan_done';args={state:'Worker dispatched; the engine finishes on platform confirmation'}}
   }else if(ownerRole==='general'){const sent=calls.filter(c=>c==='submit_flag').length;name='submit_flag';args={flag:['a','b'][sent]}}
   else if(!step.factIds.length){mkdirSync(run.workspaceRoot,{recursive:true});writeFileSync(path.join(run.workspaceRoot,'proof.txt'),'actual deterministic local protocol stdout');name='submit_fact';args={title:'task result verified',description:'Local deterministic protocol evidence',evidence:[{description:'actual local fixture result',path:'proof.txt'}]}}
-  else{name='legion_update_goal';args={id:step.goalId,status:'achieved',expectedVersion:store.node(p.id,step.goalId,'goal').version,evidenceIds:step.factIds}}
+  else{name='legion_update_goal';args={id:step.goalId,status:'achieved',evidenceIds:step.factIds}}
  }
  if(process.env.REDX_INVALID_ACTION_PROBE&&role==='COMMANDER'&&!invalidCommander){invalidCommander=true;name='legion_board';args={taskKey:17}}
  if(process.env.REDX_INVALID_ACTION_PROBE&&role==='SOLDIER'&&!invalidWorker){invalidWorker=true;name='submit_fact';args={title:'fixture invalid call',description:'must retain validation',evidence:[]}}

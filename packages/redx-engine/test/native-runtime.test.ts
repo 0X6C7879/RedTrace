@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { domainTools, rewriteToolNames, actionParameters } from '../../redx-dsh/src/tool-domains.ts'
+import { domainTools, rewriteToolNames } from '../../redx-dsh/src/tool-domains.ts'
 import { FIXED_ROLES, MODE_ROLES } from '../../redx-dsh/src/roles.ts'
 import { providerProfiles } from '../src/models.ts'
 import { Store } from '../src/store.ts'
@@ -13,7 +13,7 @@ const native = createRequire(import.meta.url)('../src/native/redx_native.node') 
   legionMission: (role: string, mode: string, planning: boolean, platform: string, assets: string[]) => string
   NativeGraphNotice: new (cursor: number, step: string | null, critical: boolean, stopped: boolean, version: number, bound: number, hasStep: boolean, seq: number) => {ingest(events: unknown[]): number; finish(cursor?: number): string}
 }
-const missionAssets = ['sapper-fact-layers','benchmark-commander','standard-planner','reporter','standard-main'].map(name => readFileSync(new URL(`../prompts/${name}.md`, import.meta.url), 'utf8'))
+const missionAssets = ['benchmark-commander','standard-main','surface-graph'].map(name => readFileSync(new URL(`../prompts/${name}.md`, import.meta.url), 'utf8'))
 
 test('native Mission accepts the DSH mode-role contract and rejects legacy roles', () => {
   for (const [mode, roles] of Object.entries(MODE_ROLES)) {
@@ -27,7 +27,7 @@ test('native Mission accepts the DSH mode-role contract and rejects legacy roles
   }
 })
 
-test('domain schemas keep mutable branches and original action references isolated across registrations', async () => {
+test('domain schemas and original action references isolated across registrations', async () => {
   const calls: unknown[] = []
   const source = (name: string, parameters: any) => ({name, description: name, parameters, execute: (...args: unknown[]) => calls.push(args)})
   const list = {type:'object', properties:{kind:{type:'string'}}, required:['kind']}
@@ -36,15 +36,9 @@ test('domain schemas keep mutable branches and original action references isolat
   const first = domainTools(tools)[0], second = domainTools(tools)[0]
   assert.equal(first.parameters.properties.kind.anyOf[0], list.properties.kind)
   first.parameters.properties.action.enum.push('injected')
-  first.parameters.anyOf[0].properties.action.const = 'injected'
   first.parameters.required.push('injected')
   assert.deepEqual(second.parameters.properties.action.enum, ['list','register'])
-  assert.equal(second.parameters.anyOf[0].properties.action.const, 'list')
   assert.deepEqual(second.parameters.required, ['action','kind'])
-  assert.deepEqual(actionParameters(second.parameters, {}).anyOf, second.parameters.anyOf)
-  const params = actionParameters(second.parameters, {action:'register'})
-  assert.equal(params.properties.kind.type, 'integer')
-  assert.deepEqual(params.required, ['action','kind','name'])
   await second.execute('call', {action:'list',kind:'fixture'})
   assert.deepEqual(calls, [['call',{kind:'fixture'}]])
   const third = domainTools(tools, name => name !== 'resource_register')[0]
@@ -61,10 +55,7 @@ test('schema property keys, required names and opaque JSON strings keep lone UTF
   ])
   const parameters = tools[0].parameters
   assert.equal(parameters.properties[key], raw)
-  const branch = actionParameters(parameters, {action:'list'})
-  assert.deepEqual(branch.required, ['action',key])
-  assert.equal(branch.properties[key].description, 'description\udfff')
-  assert.deepEqual(branch.properties[key].enum, ['value\ud800'])
+  assert.throws(() => tools[0].execute({action:'list'}), new RegExp('required: '+key))
   await tools[0].execute({action:'list',[key]:'value\ud800'})
   assert.deepEqual(calls,[{[key]:'value\ud800'}])
 })

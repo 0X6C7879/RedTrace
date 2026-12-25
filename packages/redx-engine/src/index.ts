@@ -44,7 +44,7 @@ export async function createEngine(options: { root: string; database?: string; c
   configuration.initialize()
   // Reject an invalid configuration before the scheduler starts.
   const config = configuration.resolvedSnapshot().config
-  const store = new Store(options.database ?? path.join(root, '.redx/engine.db'))
+  const store = new Store(options.database ?? path.join(managed, 'engine.db'))
   const legion = new LegionStore(store), evidence = new ProjectEvidence(store, configuration.workspaceRoot)
   const adapterGate = options.adapterAvailability?.()
   const runTask: RunTask = async context => {
@@ -56,7 +56,7 @@ export async function createEngine(options: { root: string; database?: string; c
       throw new Error('DSH execution requires the DSH host; no alternate Agent executor is available')
     } finally { operations.releaseRunLeases(context.run.id) }
   }
-  const coldCompactor = new ColdCompactor(createOpenAISummarizer(() => config))
+  const coldCompactor = new ColdCompactor(createOpenAISummarizer(() => configuration.resolvedSnapshot().config))
   const scheduler = new Scheduler(store,config,runTask,options.selectWorker,coldCompactor), router = new Router()
   store.stepLimit = () => configuration.resolvedSnapshot().config.maxSteps
   store.tactics = () => configuration.resolvedSnapshot().config.tactics!
@@ -102,10 +102,10 @@ export async function createEngine(options: { root: string; database?: string; c
   capabilities.initialize(root)
   capabilityRoutes(router, capabilities)
   consoleRoutes(router, store, configuration, options.runtimeCatalog)
-  const operations = new Operations(store, root, adapterGate)
+  const operations = new Operations(store, root, adapterGate, managed)
   operationRoutes(router, operations)
   verbRoutes(router, operations, adapterGate)
-  const deletion = new ProjectDeletion(store, operations, root, configuration.workspaceRoot)
+  const deletion = new ProjectDeletion(store, operations, root, configuration.workspaceRoot, managed)
   deletion.stopRuntime=id=>scheduler.stopProject(id)
   deletionRoutes(router, deletion)
   const watcher = watch(path.dirname(configuration.filename), (_event, filename) => {

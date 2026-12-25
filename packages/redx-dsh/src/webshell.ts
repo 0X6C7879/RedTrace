@@ -20,7 +20,7 @@ export function apply(ctx: ToolContext, config: { types?: TaskType[]; toolEnable
   const types: TaskType[] = config.types ?? [executorRole('benchmark'), executorRole('standard')]
   definitions.push({
     name: 'webshell_register',
-    description: "注册已建立的 WebShell 供 remote.command/remote.file.* 复用。target 为 URL，password/parameters 匹配实际连接；先 webshell_test 验证。仅注册有配置/凭据证据的端点，不猜端点/批量密码。注册≠连通；复用匹配资源，改名/重注册不能修复认证或协议失败。",
+    description: "注册已验证 WebShell 供 remote_command/remote_files 复用（先 webshell_test）；不猜端点/批量密码，注册≠连通，改名重注册不修失败。",
     parameters: {
       type: 'object',
       properties: {
@@ -70,7 +70,7 @@ export function apply(ctx: ToolContext, config: { types?: TaskType[]; toolEnable
   })
   definitions.push({
     name: 'webshell_test',
-    description: "注册前探测 WebShell；成功配置可交 webshell_register 复用。失败先查详情、端点、协议、参数及凭据证据，不盲重试同一失败、不将失败项注册为可用会话。",
+    description: "注册前探测 WebShell；成功配置交 webshell_register 复用，失败先查协议/参数/凭据，不盲重试或注册失败项。",
     parameters: {
       type: 'object',
       properties: {

@@ -51,7 +51,9 @@ test('O2: oversized non-exec tool outputs truncate content text with continuatio
     assert.ok(text.length <= DEFAULT_TOOL_TEXT_LIMIT, `${name} text length ${text.length} should be bounded`)
     assert.match(text, /truncated; totalChars=/)
     assert.match(text, /summary=/)
-    assert.match(text, /evidence_read|pagination|knowledge_read|read_graph/)
+    assert.match(text, /Narrow with|Continue with/)
+    // Names the model cannot call are no way to continue.
+    assert.doesNotMatch(text, /evidence_read|knowledge_read|read_graph/)
     assert.deepEqual(wrapped.details, largePayload, `${name} details must stay intact`)
   }
 })

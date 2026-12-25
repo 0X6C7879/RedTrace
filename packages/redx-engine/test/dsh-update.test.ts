@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { access, mkdtemp, mkdir, readFile, readlink, writeFile, rm, symlink } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
@@ -119,7 +120,7 @@ console.log('DSH_UPDATE_RESULT ' + JSON.stringify({changed, version: changed ? '
 
 test('updater includes RC releases, detects source edits and leaves the runtime intact on failure', async () => {
   const url = pathToFileURL(path.resolve(import.meta.dirname, '../../../scripts/update-dsh.mjs')).href
-  const { latestRelease, pristineDigest, sourceDigest, updateDsh } = await import(url)
+  const { compareVersions, latestRelease, pristineDigest, sourceDigest, updateDsh } = await import(url)
   const root = await mkdtemp(path.join(os.tmpdir(), 'redx-dsh-source-'))
   const vendor = path.join(root, 'vendor/deepseek-harness')
   await mkdir(vendor, { recursive: true }); await mkdir(path.join(vendor, 'lib'))
@@ -133,9 +134,21 @@ test('updater includes RC releases, detects source edits and leaves the runtime 
     globalThis.fetch = async () => new Response(JSON.stringify([
       { draft: true, tag_name: 'dsh-v0.3.0', html_url: 'draft' },
       { draft: false, tag_name: 'desktop-v1', html_url: 'desktop' },
+      { draft: false, prerelease: true, tag_name: 'dsh-v0.1.9-rc.5', html_url: 'backport published later' },
       { draft: false, prerelease: true, tag_name: 'dsh-v0.2.0-rc.2', html_url: 'release' },
     ]))
     assert.equal((await latestRelease()).version, '0.2.0-rc.2')
+    assert.deepEqual(['0.2.0', '0.10.0-alpha.1', '0.2.0-rc.10', '0.2.0-rc.2', '0.2.0-alpha.3'].sort(compareVersions), ['0.2.0-alpha.3', '0.2.0-rc.2', '0.2.0-rc.10', '0.2.0', '0.10.0-alpha.1'])
+    const cache = path.join(root, '.redx/dsh-updates'), lock = path.join(cache, 'lock')
+    await writeFile(path.join(vendor, 'package.json'), JSON.stringify({ version: '0.3.0' }))
+    await mkdir(path.join(cache, 'update-killed'), { recursive: true })
+    await writeFile(lock, String(process.pid))
+    await assert.rejects(updateDsh({ root }), /Another DSH update is running/)
+    // A finished child leaves a PID that no longer runs, like an update killed before its cleanup.
+    await writeFile(lock, String(spawnSync(process.execPath, ['-e', '']).pid))
+    assert.deepEqual(await updateDsh({ root }), { version: '0.3.0', changed: false }, 'an older published release must not downgrade')
+    for (const name of [lock, path.join(cache, 'update-killed')]) await assert.rejects(access(name), { code: 'ENOENT' })
+    await writeFile(path.join(vendor, 'package.json'), JSON.stringify({ version: '0.1.0' }))
     const digest = await pristineDigest(vendor, patch)
     assert.equal(digest, upstream)
     await writeFile(path.join(vendor, 'upstream.json'), JSON.stringify({ digest }))

@@ -32,7 +32,7 @@ test('Commander dispatches without classification but cannot manipulate task pla
  for(const action of ['platform','run','node'])assert(inspectActions.includes(action),action)
  // The model only sees the merged text: contracts written on the member tools must survive the merge.
  const task=tools.find(t=>t.name==='legion_task')!
- for(const rule of [/换角度增援/,/unique_code/,/submit CODE --flag=/,/start CODE \/ close CODE/,/省略=no_unstarted_tasks/])assert.match(task.description,rule)
+ for(const rule of [/换方向增援/,/unique_code/,/submit CODE --flag=/,/start CODE 与 close CODE→/,/默认 no_unstarted_tasks/])assert.match(task.description,rule)
  assert.doesNotMatch(JSON.stringify(task.parameters),/specialist|escalationReason/)
  assert.equal(l.spawn(p.id,{role:'soldier',taskKey:'T',description:'direct dispatch',sourceIds:[g.originId]}).role,'soldier')
  assert.throws(()=>l.spawn(p.id,{role:'scout' as never,taskKey:'T',description:'retired role',sourceIds:[g.originId]}),/Scout is retired/)

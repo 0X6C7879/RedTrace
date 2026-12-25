@@ -15,7 +15,6 @@ venv/
 env/
 .workbuddy/
 .codegraph/
-.fast/
 datas/
 workspaces/
 proj_002/

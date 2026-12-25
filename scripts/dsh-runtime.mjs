@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, globSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, relative, resolve } from 'node:path'
@@ -106,17 +107,39 @@ function pnpm(vendorRoot, args) {
     stdio: 'inherit',
   })
   if (result.error) throw result.error
-  if (result.status !== 0) process.exit(result.status ?? 1)
+  if (result.status !== 0) throw new Error(`pnpm ${args[0]} failed (${result.signal ?? result.status})`)
+}
+
+// Installed dependencies embed absolute paths and native binaries, so they are valid only for this location, platform and DSH source.
+function fingerprint(vendorRoot) {
+  const hash = createHash('sha256').update(`${vendorRoot}\0${process.platform}-${process.arch}\0`)
+  for (const filename of ['vendor/deepseek-harness/upstream.json', 'scripts/dsh-local.patch']) hash.update(readFileSync(join(repositoryRoot, filename)))
+  return hash.digest('hex')
+}
+const stampFile = (vendorRoot, name) => join(vendorRoot, 'node_modules', `.redx-${name}`)
+const stamped = (vendorRoot, name) => existsSync(stampFile(vendorRoot, name)) && readFileSync(stampFile(vendorRoot, name), 'utf8') === fingerprint(vendorRoot)
+export const stampDsh = (vendorRoot, name) => writeFileSync(stampFile(vendorRoot, name), fingerprint(vendorRoot))
+
+export function installDsh(plan, lockfile = '--frozen-lockfile') {
+  for (const directory of ['.', ...plan.buildPackages]) rmSync(join(plan.vendorRoot, directory, 'node_modules'), { recursive: true, force: true })
+  pnpm(plan.vendorRoot, ['install', lockfile])
+  stampDsh(plan.vendorRoot, 'install')
 }
 
 async function main() {
   const [command, ...args] = process.argv.slice(2)
-  if (!['plan', 'build'].includes(command) || args.length) throw new Error('Usage: node scripts/dsh-runtime.mjs plan|build')
+  if (!['plan', 'check', 'install', 'build'].includes(command) || args.length) throw new Error('Usage: node scripts/dsh-runtime.mjs plan|check|install|build')
   const plan = planDshRuntime()
+  if (command === 'check') {
+    process.exitCode = stamped(plan.vendorRoot, 'build') && existsSync(join(plan.vendorRoot, 'packages/boot/app-boot/lib/index.js')) ? 0 : 1
+    return
+  }
+  if (command === 'install') return installDsh(plan)
   if (command === 'plan') {
     console.log(JSON.stringify(plan, null, 2))
     return
   }
+  if (!stamped(plan.vendorRoot, 'install')) installDsh(plan)
   pnpm(plan.vendorRoot, ['run', 'build:native-system'])
   pnpm(plan.vendorRoot, ['exec', 'node', '--max-old-space-size=4096', 'node_modules/typescript/bin/tsc', '-b', 'tsconfig.host.json'])
   const require = createRequire(join(plan.vendorRoot, 'package.json'))
@@ -126,6 +149,7 @@ async function main() {
     workspace: { include: plan.bundlePackages },
     env: { DSH_BUILD_FACE: 'host' },
   })
+  stampDsh(plan.vendorRoot, 'build')
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) await main()
+if (import.meta.main) await main()

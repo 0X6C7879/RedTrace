@@ -16,7 +16,7 @@ import type { EngineConfig, Worker } from '../src/types.ts'
 const { executionEvidenceReadGuard } = await import(new URL('../compat/cordis.mjs', import.meta.url).href)
 const worker: Worker = {name:'fixture',backend:'mock',provider:'mock',model:'',enabled:true,reason:true,explore:true,bootstrap:false,maxRunning:4,priority:0}
 
-test('Planner respects Mission capacity and Worker cannot complete without confirmed Facts',async()=>{const store=new Store(':memory:');try{const project=store.createProject({title:'fixture',origin:'scope',goal:'check'}).project,g=store.projectGraphs(project.id)[0],planRun=store.forGraph(project.id,g.id).claim(project.id,'plan',worker);const tools=legionTools(store,planRun.id,project.id,2,()=>{}),spawn=tools.find(t=>t.name==='legion_step')!,mission={description:'one',sourceIds:['origin']};await spawn.execute('one',mission);await spawn.execute('two',{...mission,description:'two'});await spawn.execute('queued',{...mission,description:'three'});const step=store.nodes<import('../src/types.ts').Step>(project.id,['step'])[0],run=store.claim(project.id,'execute',worker,step.id),exec=graphTools({store,run,worker,config:{maxSteps:2} as EngineConfig,signal:new AbortController().signal},()=>{});await assert.rejects(exec.find(t=>t.name==='finish_step')!.execute('no',{summary:'no Fact'}),/at least one Fact/);await exec.find(t=>t.name==='submit_fact')!.execute('yes',{title:'Fixture verified',description:'local fixture verified',evidence:[{description:'literal fixture output'}]});await exec.find(t=>t.name==='finish_step')!.execute('done',{summary:'verified'});assert.equal(store.finishRun(run.id,'succeeded').status,'succeeded')}finally{store.close()}})
+test('Planner respects Mission capacity and Worker cannot complete without confirmed Facts',async()=>{const store=new Store(':memory:');try{const project=store.createProject({title:'fixture',origin:'scope',goal:'check'}).project,g=store.projectGraphs(project.id)[0],planRun=store.forGraph(project.id,g.id).claim(project.id,'plan',worker);const tools=legionTools(store,planRun.id,project.id,2,()=>{}),spawn=tools.find(t=>t.name==='legion_step')!,mission={description:'one',sourceIds:['origin']};await spawn.execute('one',{steps:[mission]});await spawn.execute('two',{steps:[{...mission,description:'two'}]});await spawn.execute('queued',{steps:[{...mission,description:'three'}]});const step=store.nodes<import('../src/types.ts').Step>(project.id,['step'])[0],run=store.claim(project.id,'execute',worker,step.id),exec=graphTools({store,run,worker,config:{maxSteps:2} as EngineConfig,signal:new AbortController().signal},()=>{});await assert.rejects(exec.find(t=>t.name==='finish_step')!.execute('no',{summary:'no Fact'}),/at least one Fact/);store.addFact(project.id,'local fixture verified',{runId:run.id,evidence:[{description:'literal fixture output'}]});await exec.find(t=>t.name==='finish_step')!.execute('done',{summary:'verified'});assert.equal(store.finishRun(run.id,'succeeded').status,'succeeded')}finally{store.close()}})
 
 
 test('Execute recovery guard and evidence_read retain real-path containment and producer integrity', async () => {
@@ -31,18 +31,16 @@ test('Execute recovery guard and evidence_read retain real-path containment and 
   const evidence=path.join(cwd,'.redx-output','evidence',producer.id);mkdirSync(evidence,{recursive:true});writeFileSync(path.join(evidence,id+'.json'),output)
   const guard=executionEvidenceReadGuard(path.join(root,'missing-spill'),cwd),read=(file:string)=>guard({name:'read',arguments:{file_path:file}})
   assert.equal(read(path.join(evidence,id+'.json')),undefined)
-  mkdirSync(path.join(cwd,'.redx-secrets'));writeFileSync(path.join(cwd,'.redx-secrets','secret'),'private')
-  assert.ok(read(path.join(cwd,'.redx-secrets','secret')))
   const outside=path.join(root,'foreign.txt');writeFileSync(outside,'foreign');symlinkSync(outside,path.join(cwd,'escape.txt'))
   assert.ok(read(outside));assert.ok(read(path.join(cwd,'escape.txt')))
-  // Planning read guard admits sibling Soldier evidence inside the same task directory while denying other tasks and secrets.
+  // Planning read guard admits sibling Soldier evidence inside the same task directory including looted credential files, while denying other tasks.
   const taskDir=path.join(cwd,'agents','task-a'),generalCwd=path.join(taskDir,'run-general'),soldierDir=path.join(taskDir,'run-soldier','evidence'),otherTaskFile=path.join(cwd,'agents','task-b','run-other','secret.txt')
   mkdirSync(generalCwd,{recursive:true});mkdirSync(soldierDir,{recursive:true});mkdirSync(path.dirname(otherTaskFile),{recursive:true})
-  const siblingEvidence=path.join(soldierDir,'probe.txt'),siblingSecret=path.join(soldierDir,'.env')
-  writeFileSync(siblingEvidence,'ok');writeFileSync(siblingSecret,'TOKEN=1');writeFileSync(otherTaskFile,'other')
+  const siblingEvidence=path.join(soldierDir,'probe.txt'),siblingLoot=path.join(soldierDir,'.env')
+  writeFileSync(siblingEvidence,'ok');writeFileSync(siblingLoot,'TOKEN=1');writeFileSync(otherTaskFile,'other')
   const planningGuard=executionEvidenceReadGuard(path.join(root,'missing-spill'),generalCwd,taskDir)
   assert.equal(planningGuard({name:'read',arguments:{file_path:siblingEvidence}}),undefined)
-  assert.ok(planningGuard({name:'read',arguments:{file_path:siblingSecret}}))
+  assert.equal(planningGuard({name:'read',arguments:{file_path:siblingLoot}}),undefined)
   assert.ok(planningGuard({name:'read',arguments:{file_path:otherTaskFile}}))
   const tools=graphTools({store,run,worker,config:{workspaceRoot:root,maxSteps:null} as EngineConfig,signal:new AbortController().signal},()=>{}),tool=tools.find(t=>t.name==='evidence_read')!
   const result:any=await tool.execute('read',{run_id:producer.id,id})

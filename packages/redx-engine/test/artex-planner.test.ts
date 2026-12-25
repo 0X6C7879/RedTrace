@@ -33,7 +33,7 @@ function fixture(t:any) {
 
 test('Planner owns durable Todo acceptance; unsupported completion and forged/cross-task Facts are rejected',async t=>{
   const f=fixture(t),general=f.add(),ctx=f.context(general),tools=graphTools(ctx,()=>{}),write=tools.find(t=>t.name==='TodoWrite')!
-  const plan=[{content:'entry',status:'in_progress',acceptance:'literal proof of entry',stepIds:[]},{content:'objective',status:'pending',acceptance:'objective proof'}]
+  const plan=[{content:'entry',status:'in_progress',acceptance:'literal proof of entry'},{content:'objective',status:'pending',acceptance:'objective proof'}]
   await write.execute('plan',{todos:plan})
   for(const invalid of [
     [{content:'entry',status:'completed'}],
@@ -41,12 +41,12 @@ test('Planner owns durable Todo acceptance; unsupported completion and forged/cr
   ])await assert.rejects(write.execute('claim',{todos:invalid}))
   const claimed=f.scoped.addFact(f.p.id,'Worker said done',{evidence:[{description:'unverified text'}]})
   await assert.rejects(write.execute('claim',{todos:[{...plan[0],status:'completed',factIds:[claimed.id]}]}),/real tool result/)
-  const child=(await tools.find(t=>t.name==='legion_step')!.execute('dispatch',{description:'collect entry proof',sourceIds:[f.graph.originId]})).details as Step
+  const child=((await tools.find(t=>t.name==='legion_step')!.execute('dispatch',{steps:[{description:'collect entry proof',sourceIds:[f.graph.originId],goalId:f.graph.goalId}]})).details as {steps:Step[]}).steps[0]
   const childCtx=f.context(child),childTools=graphTools(childCtx,()=>{})
   assert(!childTools.some(t=>['TodoWrite','legion_todos','legion_step','legion_steps','legion_goal','legion_accept'].includes(t.name)))
   const proof=f.fact(childCtx.run.id);f.store.finishRun(childCtx.run.id,'succeeded')
   assert.equal(f.legion.planningTodos(f.p.id).list(f.graph.id)[0].status,'in_progress','Worker termination cannot check Todo')
-  const accepted=[{...plan[0],status:'completed',stepIds:[child.id],factIds:[proof.id]},plan[1]]
+  const accepted=[{...plan[0],status:'completed',factIds:[proof.id]},plan[1]]
   await write.execute('accept',{todos:accepted});assert.deepEqual(f.legion.planningTodos(f.p.id).list(f.graph.id),accepted)
   const foreign=f.store.createGraph(f.p.id,{taskKey:'B',title:'B',origin:'local',goal:'B'}),bad=f.store.forGraph(f.p.id,foreign.id).addFact(f.p.id,'foreign fact',{evidence:[{description:'foreign'}]})
   await assert.rejects(write.execute('cross',{todos:[{...accepted[0],factIds:[bad.id]}]}),/not found|Graph/)
@@ -58,16 +58,16 @@ test('Planner owns durable Todo acceptance; unsupported completion and forged/cr
   try{assert.deepEqual(new CommanderTodos(reopened,f.p.id).list(f.graph.id),accepted)}finally{reopened.close()}
 })
 
-test('upgrade preserves FGS, evidence, TodoList, runs and one planning owner; duplicate direct creation is rejected',async t=>{
+test('upgrade preserves FGS, evidence, runs and transfers ownership to General who initializes TodoList and SubGoals; duplicate direct creation is rejected',async t=>{
   const f=fixture(t),soldier=f.add('soldier'),ctx=f.context(soldier),oldTools=graphTools(ctx,()=>{}),proof=f.fact(ctx.run.id)
   const finding=f.scoped.addFinding(f.p.id,{title:'local evidence finding',description:'fixture',factIds:[proof.id],runId:ctx.run.id})
-  const plan=[{content:'entry',status:'completed',acceptance:'entry proof',stepIds:[soldier.id],factIds:[proof.id]},{content:'next stage',status:'pending'}]
-  await oldTools.find(t=>t.name==='TodoWrite')!.execute('save',{todos:plan})
+  assert(!oldTools.some(t=>['TodoWrite','legion_todos','legion_goal'].includes(t.name)),'Soldier does not manage TodoList or SubGoals')
+  assert.deepEqual(f.legion.planningTodos(f.p.id).list(f.graph.id),[],'TodoList is not created before General')
   const before=f.scoped.graph(f.p.id),general=f.add(),planner=f.context(general),snapshot=launchContext(f.scoped,planner.run.id)
-  assert.deepEqual(snapshot.planningTodos,plan);assert.deepEqual(f.scoped.graph(f.p.id).facts,before.facts);assert.deepEqual(f.scoped.graph(f.p.id).findings,before.findings)
+  assert.equal(snapshot.planningTodos?.length,1);assert.deepEqual(f.scoped.graph(f.p.id).facts,before.facts);assert.deepEqual(f.scoped.graph(f.p.id).findings,before.findings)
   assert.equal(f.store.run(ctx.run.id).status,'running');assert.equal(f.store.node<Fact>(f.p.id,proof.id).id,proof.id);assert.equal(f.store.node(f.p.id,finding.id).id,finding.id)
   assert(taskTodoOwner(general,f.store));assert(!taskTodoOwner(soldier,f.store))
-  await assert.rejects(oldTools.find(t=>t.name==='TodoWrite')!.execute('stale',{todos:[]}),/ownership transferred/)
+  await assert.rejects(oldTools.find(t=>t.name==='legion_task_stop')!.execute('stale',{reason:'stale',state:'stale'}),/ownership transferred/)
   assert.throws(()=>f.scoped.addStep(f.p.id,{role:'general',taskKey:'A',description:'duplicate',sourceIds:[f.graph.originId]}),/Invalid benchmark role/)
   assert(!graphTools(planner,()=>{}).some(t=>/^(submit_|http_|knowledge_|resource_|bash|shell|browser|mcp__)/.test(t.name)))
   assert('plannerRound' in snapshot)
@@ -78,18 +78,18 @@ test('Max Step counts claimed executions, never Planner or Pending; parallel Ste
   const tools=legionTools(f.scoped,ctx.run.id,f.p.id,3,()=>{},f.config),queue=tools.find(t=>t.name==='legion_step')!
   assert.equal(tools.find(t=>t.name==='legion_steps'),undefined)
   const children:Step[]=[]
-  for(let i=0;i<10;i++)children.push((await queue.execute('queue-'+i,{description:'angle '+i,sourceIds:[f.graph.originId]})).details as Step)
+  for(let i=0;i<10;i++)children.push(((await queue.execute('queue-'+i,{steps:[{description:'angle '+i,sourceIds:[f.graph.originId],goalId:f.graph.goalId}]})).details as {steps:Step[]}).steps[0])
   assert.equal(f.scoped.nodeCount(f.p.id,'step'),10);assert.equal(f.scoped.planningCapacity(f.p.id).activeSteps,0)
   for(const step of children.slice(0,3))f.context(step)
   assert.equal(f.scoped.planningCapacity(f.p.id).activeSteps,3);assert.throws(()=>f.context(children[3]),/Step limit/)
-  await assert.rejects(queue.execute('invalid',{description:'invalid',sourceIds:['missing']}));assert.equal(f.scoped.nodeCount(f.p.id,'step'),10)
+  await assert.rejects(queue.execute('invalid',{steps:[{description:'invalid',sourceIds:['missing'],goalId:f.graph.goalId}]}));assert.equal(f.scoped.nodeCount(f.p.id,'step'),10)
   const first=f.store.latestRun(f.p.id,children[0].id)!;f.fact(first.id);f.store.finishRun(first.id,'succeeded');f.context(children[3]);assert.equal(f.scoped.planningCapacity(f.p.id).activeSteps,3)
 })
 
 test('Planner and three Workers overlap, event processing commits only on success and quiet heartbeat never wakes LLM',async t=>{
  const f=fixture(t),general=f.add();f.config.maxSteps=3
  const launched:Run[]=[],held=new Map<string,()=>void>()
- const scheduler=new Scheduler(f.store,f.config,async ctx=>{launched.push(ctx.run);if(ctx.run.activity==='plan'){const payload=launchContext(ctx.store,ctx.run.id) as any;const tools=graphTools(ctx,()=>{});if(!ctx.store.nodeCount(f.p.id,'step'))for(const description of ['A','B','C','D'])await tools.find(t=>t.name==='legion_step')!.execute('dispatch-'+description,{description,sourceIds:[f.graph.originId]});await tools.find(t=>t.name==='legion_plan_done')!.execute('done',{state:'queued four independent directions',through:payload.plannerRound.triggers.cursor})}else await new Promise<void>(r=>{held.set(ctx.run.id,r);ctx.signal.addEventListener('abort',()=>r(),{once:true})})})
+ const scheduler=new Scheduler(f.store,f.config,async ctx=>{launched.push(ctx.run);if(ctx.run.activity==='plan'){const payload=launchContext(ctx.store,ctx.run.id) as any;const tools=graphTools(ctx,()=>{});if(!ctx.store.nodeCount(f.p.id,'step'))for(const description of ['A','B','C','D'])await tools.find(t=>t.name==='legion_step')!.execute('dispatch-'+description,{steps:[{description,sourceIds:[f.graph.originId],goalId:f.graph.goalId}]});await tools.find(t=>t.name==='legion_plan_done')!.execute('done',{state:'queued four independent directions'})}else await new Promise<void>(r=>{held.set(ctx.run.id,r);ctx.signal.addEventListener('abort',()=>r(),{once:true})})})
  try{scheduler.start();await settle();assert.equal(launched.filter(r=>r.activity==='execute').length,3);assert.equal(f.scoped.planningCapacity(f.p.id).activeSteps,3);assert.equal(f.scoped.nodeCount(f.p.id,'step'),4)
  await new Promise(r=>setTimeout(r,950));await settle();const rounds=launched.filter(r=>r.activity==='plan').length
  await new Promise(r=>setTimeout(r,950));await settle();assert.equal(launched.filter(r=>r.activity==='plan').length,rounds,'quiet Planner stays asleep')
@@ -98,30 +98,30 @@ test('Planner and three Workers overlap, event processing commits only on succes
  }finally{await scheduler.close()}
 })
 
-test('Planner wait commits only processed delivered events and does not spin on the same trigger',async t=>{
+test('Planner round end commits its new STATE and only processed delivered events and does not spin on the same trigger',async t=>{
  const f=fixture(t),general=f.add(),ctx=f.context(general)
  let finished=false
- const tools=legionTools(f.scoped,ctx.run.id,f.p.id,null,()=>{finished=true},f.config),wait=tools.find(t=>t.name==='legion_wait')!
- const child=(await tools.find(t=>t.name==='legion_step')!.execute('queue',{description:'local fixture work',sourceIds:[f.graph.originId]})).details as Step
+ const tools=legionTools(f.scoped,ctx.run.id,f.p.id,null,()=>{finished=true},f.config),done=tools.find(t=>t.name==='legion_plan_done')!
+ assert(!tools.some(t=>t.name==='legion_wait'),'no way to end a round on stale STATE')
+ const child=((await tools.find(t=>t.name==='legion_step')!.execute('queue',{steps:[{description:'local fixture work',sourceIds:[f.graph.originId],goalId:f.graph.goalId}]})).details as {steps:Step[]}).steps[0]
  const planner=()=>f.store.projectGraph(f.p.id,f.graph.id).planner!
  const delivered=f.store.plannerEvents(planner()).cursor
- await assert.rejects(wait.execute('future',{after:delivered+1}),/exceeds delivered/);assert.equal(finished,false)
- await wait.execute('processed',{after:delivered});assert.equal(finished,true)
+ await done.execute('processed',{state:'round STATE'});assert.equal(finished,true);assert.equal(planner().handoff,'round STATE')
  assert.equal(planner().cursor.acknowledged,0,'acknowledgement commits only when the round succeeds')
  f.store.finishRun(ctx.run.id,'succeeded');assert.equal(planner().cursor.acknowledged,delivered)
  assert.equal(f.store.plannerWakeAt(planner()),Infinity,'quiet round must not replay its old Step trigger')
  const worker=f.context(child);f.fact(worker.run.id);f.store.finishRun(worker.run.id,'succeeded')
  assert(Number.isFinite(f.store.plannerWakeAt(planner())),'completed Worker still wakes Planner')
- const next=f.store.plannerEvents(planner()).cursor,paused=planner();paused.retryAfter=0;f.store.savePlanner(paused)
+ f.store.plannerEvents(planner());const paused=planner();paused.retryAfter=0;f.store.savePlanner(paused)
  f.store.db.prepare("UPDATE events SET created_at='2000-01-01T00:00:00Z' WHERE project_id=?").run(f.p.id)
- const second=f.context(paused),again=legionTools(f.scoped,second.run.id,f.p.id,null,()=>{},f.config).find(t=>t.name==='legion_wait')!
- f.store.plannerEvents(planner());await again.execute('paused',{after:next});f.store.finishRun(second.run.id,'paused')
+ const second=f.context(paused),again=legionTools(f.scoped,second.run.id,f.p.id,null,()=>{},f.config).find(t=>t.name==='legion_plan_done')!
+ f.store.plannerEvents(planner());await again.execute('paused',{state:'paused STATE'});f.store.finishRun(second.run.id,'paused')
  assert.equal(planner().cursor.acknowledged,delivered,'paused rounds never acknowledge pending evidence')
 })
 
 test('failed Worker retains literal Trace/Output and partial progress for the next Planner round',async t=>{
   const f=fixture(t),general=f.add(),planner=f.context(general),tools=graphTools(planner,()=>{})
-  const child=(await tools.find(t=>t.name==='legion_step')!.execute('dispatch',{description:'inspect local service',sourceIds:[f.graph.originId]})).details as Step
+  const child=((await tools.find(t=>t.name==='legion_step')!.execute('dispatch',{steps:[{description:'inspect local service',sourceIds:[f.graph.originId],goalId:f.graph.goalId}]})).details as {steps:Step[]}).steps[0]
   const ctx=f.context(child),proof=f.fact(ctx.run.id),run=f.store.run(ctx.run.id);run.failureCode='TRANSPORT';f.store.saveRun(run)
   f.store.audit({id:run.id,project_id:f.p.id,graph_id:f.graph.id},[{kind:'tool.completed',call_id:'probe',content:'literal stdout: partial progress'},{kind:'error',content:'transport interrupted'}])
   f.store.finishRun(run.id,'failed','transport interrupted')
@@ -199,16 +199,15 @@ test('Planner wake ignores its own actions and inert Facts, while Worker Facts w
   const first=scoped.claim(p.id,'plan',w),initial=launchContext(scoped,first.id) as any
   const tools=legionTools(scoped,first.id,p.id,null,()=>{},{workers:[w],providers:{},maxProjectWorkers:4,maxRunningProjects:1,maxSteps:null,workspaceRoot:root} as EngineConfig)
   const call=async(name:string,args:object)=>(await tools.find(t=>t.name===name)!.execute(name,args)).details as any
-  const version=(id:string)=>scoped.node<Step>(p.id,id,'step').version
   const [a,b]=(await call('legion_step',{steps:[{description:'a',sourceIds:[graph.originId]},{description:'b',sourceIds:[graph.originId]}]})).steps as Step[]
   const ra=store.claim(p.id,'execute',w,a.id),rb=store.claim(p.id,'execute',w,b.id)
   const goal=await call('legion_goal',{description:'sub'})
-  await call('legion_update_goal',{id:goal.id,expectedVersion:goal.version,status:'cancelled'})
+  await call('legion_update_goal',{id:goal.id,status:'cancelled'})
   await call('legion_message',{receiver:ra.id,type:'MESSAGE',content:'extra context'})
-  await call('legion_update_step',{id:a.id,expectedVersion:version(a.id),status:'cancelled'})
+  await call('legion_update_step',{id:a.id,op:'cancel'})
   store.finishRun(ra.id,'cancelled')
   store.finishRun(rb.id,'paused')
-  await call('legion_update_step',{id:b.id,expectedVersion:version(b.id),description:'b2',mode:'replace'})
+  await call('legion_update_step',{id:b.id,op:'replace',description:'b2'})
   store.completePlanning(first.id,initial.plannerRound.triggers.cursor,'handoff');store.finishRun(first.id,'succeeded')
   assert.equal(wake(),Infinity,'goal/message/cancel/replace done by the Planner itself must not wake it')
   for(const creator of [INERT_SCAN_CREATOR]){scoped.addFact(p.id,'noise from '+creator,{creator,evidence:[]});assert.equal(wake(),Infinity,creator+' Facts must not wake the Planner')}
@@ -246,8 +245,8 @@ test('events read through legion_triggers are acknowledged by legion_plan_done a
   const step=scoped.addStep(p.id,{description:'probe',sourceIds:[graph.originId]})
   store.finishRun(store.claim(p.id,'execute',w,step.id).id,'failed','boom')
   scoped.addFact(p.id,'mid-round proof',{evidence:[]})
-  const {cursor}=await call('legion_triggers',{})
-  await call('legion_plan_done',{state:'handoff',through:cursor})
+  await call('legion_triggers',{after:999999})
+  await call('legion_plan_done',{state:'handoff'})
   store.finishRun(first.id,'succeeded')
   assert.equal(wake(),Infinity,'events delivered and acknowledged in the round must not wake the next one')
   scoped.addFact(p.id,'after the round',{evidence:[]})
@@ -307,4 +306,67 @@ test('standard mode Planner uses ARTEX-style fresh Session, batch legion_step, c
   assert(afterCompact.plannerRound.overview.coldDigest.digests[0].summary.includes('语义摘要'))
   assert.equal(afterCompact.plannerRound.overview.coldDigest.uncoveredStepIds,undefined,'covered cold steps are no longer listed as uncovered')
   assert.equal(scoped.readNode(p.id,afterCompact.plannerRound.overview.coldDigest.digests[0].memberIds[0]).kind,'step','digested cold step remains readable by memberId on demand')
+})
+
+test('completePlanning rejects stale cursor with delivered wake events, NO_COMPLETION trips 3-failure fuse, Benchmark skips recoverable execute.failed, and ColdCompactor obeys failure cooldown', async t => {
+  const f = fixture(t), general = f.add(), first = f.context(general)
+  const initial = launchContext(f.scoped, first.run.id) as any
+  f.store.completePlanning(first.run.id, initial.plannerRound.triggers.cursor, 'round 1')
+  f.store.finishRun(first.run.id, 'succeeded')
+
+  // Trigger a wake event, deliver it, then try to acknowledge the old cursor -> rejected instead of spinning at 0ms.
+  f.scoped.addFact(f.p.id, 'new fact', { evidence: [] })
+  f.store.db.prepare("UPDATE events SET created_at='2000-01-01T00:00:00Z' WHERE project_id=?").run(f.p.id)
+  const second = f.context(f.store.projectGraph(f.p.id, f.graph.id).planner!)
+  const round2 = launchContext(f.scoped, second.run.id) as any
+  const prevAck = f.store.projectGraph(f.p.id, f.graph.id).planner!.cursor.acknowledged
+  assert.throws(() => f.store.completePlanning(second.run.id, prevAck, 'forgot cursor'), /already-delivered wake events/)
+  f.store.completePlanning(second.run.id, round2.plannerRound.triggers.cursor, 'acknowledged properly')
+  f.store.finishRun(second.run.id, 'succeeded')
+
+  // Benchmark Planner ignores recoverable execute.failed waiting for Watchdog, while waking on non-recoverable failure.
+  const step = f.scoped.addStep(f.p.id, { role: 'soldier', taskKey: 'T', description: 'probe', sourceIds: [f.graph.originId], goalId: f.graph.goalId })
+  const wr = f.store.claim(f.p.id, 'execute', worker, step.id)
+  wr.failureCode = 'RATE_LIMIT'; f.store.saveRun(wr)
+  f.store.finishRun(wr.id, 'failed', '429 rate limited')
+  assert.equal(f.store.plannerWakeAt(f.store.projectGraph(f.p.id, f.graph.id).planner!), Infinity, 'recoverable execute.failed awaiting Watchdog must not wake Benchmark General')
+
+  // 3 consecutive NO_COMPLETION failures block the Planner instead of looping forever.
+  f.scoped.addInput(f.p.id, 'hint', 'wake for fuse test')
+  f.store.db.prepare("UPDATE events SET created_at='2000-01-01T00:00:00Z' WHERE project_id=?").run(f.p.id)
+  for (let i = 0; i < 3; i++) {
+    const p = f.store.projectGraph(f.p.id, f.graph.id).planner!; p.retryAfter = 0; f.store.savePlanner(p)
+    const run = f.scoped.claim(f.p.id, 'plan', worker)
+    run.failureCode = 'NO_COMPLETION'; f.store.saveRun(run)
+    f.store.finishRun(run.id, 'failed', 'Activity ended without a structured completion')
+  }
+  assert.equal(f.store.projectGraph(f.p.id, f.graph.id).planner!.status, 'blocked')
+
+  // ColdCompactor applies cooldown even after a failed summarize call.
+  for (let i = 0; i < 12; i++) {
+    const s = f.scoped.addStep(f.p.id, { role: 'soldier', taskKey: 'T', description: 'cold ' + i, sourceIds: [f.graph.originId], goalId: f.graph.goalId })
+    const r = f.store.claim(f.p.id, 'execute', worker, s.id)
+    f.scoped.addFact(f.p.id, 'fact ' + i, { runId: r.id, evidence: [] })
+    f.store.finishRun(r.id, 'succeeded')
+  }
+  let calls = 0
+  const compactor = new ColdCompactor(async () => { calls++; return null }, { hotCount: 8, minBatch: 3, cooldownMs: 60_000 })
+  assert.equal(await compactor.maybeCompact(f.store, f.p.id, f.graph.id), false)
+  assert.equal(compactor.maybeCompact(f.store, f.p.id, f.graph.id), null, 'failed compaction still respects cooldown')
+  assert.equal(calls, 1)
+})
+
+test('only messages addressed to the Planner wake it; Commander notices and Commander-to-Worker messages do not', async t => {
+  const f = fixture(t), first = f.context(f.add())
+  f.store.completePlanning(first.run.id, (launchContext(f.scoped, first.run.id) as any).plannerRound.triggers.cursor, 'round 1')
+  f.store.finishRun(first.run.id, 'succeeded')
+  const step = f.scoped.addStep(f.p.id, { role: 'soldier', taskKey: 'T', description: 'probe', sourceIds: [f.graph.originId], goalId: f.graph.goalId })
+  const run = f.store.claim(f.p.id, 'execute', worker, step.id), legion = new LegionStore(f.store, f.p.id)
+  const wake = () => f.store.plannerWakeAt(f.store.projectGraph(f.p.id, f.graph.id).planner!)
+  legion.message(f.p.id, 'commander', 'commander', 'REPORT', 'notice about another task')
+  legion.message(f.p.id, 'commander', run.id, 'MESSAGE', 'steer the Worker')
+  legion.message(f.p.id, run.id, 'commander', 'REPORT', 'status')
+  assert.equal(wake(), Infinity)
+  legion.message(f.p.id, run.id, first.run.id, 'MESSAGE', 'evidence for the Planner')
+  assert(Number.isFinite(wake()))
 })

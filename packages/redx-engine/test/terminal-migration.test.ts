@@ -18,7 +18,7 @@ test('legacy tool declarations do not rewrite Step contracts or restart unconfir
   try {
     projectId = store.createProject({ title: 'Legacy terminals', origin: 'Fixture', goal: 'Keep task contracts', bootstrap: false }).project.id
     for (const status of ['pending', 'running', 'paused', 'blocked', 'done', 'cancelled', 'deleted'] as const) {
-      const step = store.addStep(projectId, { description: `Legacy ${status}`, sourceIds: ['origin'], executionProfile: 'isolated' })
+      const step = store.addStep(projectId, { description: `Legacy ${status}`, sourceIds: ['origin'] })
       if (status === 'running') {
         const run = store.claim(projectId, 'execute', { name: 'fixture', backend: 'mock' }, step.id)
         run.pendingTools = ['old-terminal-write']; run.status = 'unknown'

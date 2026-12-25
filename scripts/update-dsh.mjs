@@ -6,7 +6,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { existsSync, lstatSync } from 'node:fs'
-import { prepareDshRuntime, planDshRuntime } from './dsh-runtime.mjs'
+import { installDsh, prepareDshRuntime, planDshRuntime, stampDsh } from './dsh-runtime.mjs'
 
 const repository = fileURLToPath(new URL('../', import.meta.url))
 const ignored = new Set(['node_modules', 'lib', '.git', 'dist', 'bin'])
@@ -38,11 +38,20 @@ export async function pristineDigest(vendor, patch) {
   } finally { await rm(copy, { recursive: true, force: true }) }
 }
 
+/** Numeric version order; `~` keeps a final release above its alpha/beta/rc builds. */
+export function compareVersions(a, b) {
+  const parts = version => version.match(/^(\d+)\.(\d+)\.(\d+)(?:-([a-z]+)\.(\d+))?$/).slice(1).map((part, index) => index === 3 ? part ?? '~' : Number(part ?? 0))
+  const left = parts(a), right = parts(b), index = left.findIndex((part, i) => part !== right[i])
+  return index < 0 ? 0 : left[index] < right[index] ? -1 : 1
+}
+
 export async function latestRelease() {
   // GitHub's /releases/latest excludes prereleases; DSH currently publishes RCs.
   const response = await fetch('https://api.github.com/repos/deepseek-ai/deepseek-harness/releases?per_page=30', { signal: AbortSignal.timeout(30000), headers: { Accept: 'application/vnd.github+json' } })
   if (!response.ok) throw new Error(`GitHub release check failed (${response.status})`)
-  const release = (await response.json()).find(item => !item.draft && /^dsh-v\d+\.\d+\.\d+(?:-[a-z]+\.\d+)?$/.test(item.tag_name))
+  // GitHub orders by publish date, so a backport can precede a higher version.
+  const release = (await response.json()).filter(item => !item.draft && /^dsh-v\d+\.\d+\.\d+(?:-[a-z]+\.\d+)?$/.test(item.tag_name))
+    .sort((a, b) => compareVersions(b.tag_name.slice(5), a.tag_name.slice(5)))[0]
   if (!release) throw new Error('No DSH release found')
   return { version: release.tag_name.slice(5), tag: release.tag_name, url: release.html_url }
 }
@@ -83,16 +92,31 @@ export async function prepareRuntime(source, destination) {
   await run('git', ['apply', path.join(repository, 'scripts/dsh-local.patch')], destination)
 }
 
+/** The lock records its owner so that a killed update cannot block every later one. */
+async function acquireLock(lock) {
+  try { return await writeFile(lock, String(process.pid), { flag: 'wx' }) } catch (error) { if (error.code !== 'EEXIST') throw error }
+  try { process.kill(Number(await readFile(lock, 'utf8')), 0) }
+  catch (error) {
+    if (error.code !== 'ESRCH') throw error
+    await rm(lock)
+    return writeFile(lock, String(process.pid), { flag: 'wx' })
+  }
+  throw new Error('Another DSH update is running')
+}
+
 export async function updateDsh({ root = repository, source, release = undefined } = {}) {
   const vendor = path.join(root, 'vendor/deepseek-harness'), patch = path.join(root, 'scripts/dsh-local.patch'), cache = path.join(root, '.redx/dsh-updates')
   await mkdir(cache, { recursive: true })
   const lock = path.join(cache, 'lock')
-  try { await mkdir(lock) } catch (error) { if (error.code === 'EEXIST') throw new Error('Another DSH update is running'); throw error }
-  let work, keepWork = false
+  await acquireLock(lock)
+  let work
   try {
     const current = await json(path.join(vendor, 'package.json'))
+    // Holding the lock with an intact runtime means any staging directory belongs to a killed update.
+    for (const name of await readdir(cache)) if (name.startsWith('update-')) await rm(path.join(cache, name), { recursive: true, force: true })
+    const requested = release
     release ??= await latestRelease()
-    if (current.version === release.version) return { version: current.version, changed: false }
+    if (requested ? current.version === release.version : compareVersions(current.version, release.version) >= 0) return { version: current.version, changed: false }
     const originalDigest = await sourceDigest(vendor)
     let recorded
     try { recorded = await json(path.join(vendor, 'upstream.json')) } catch (error) { if (error.code !== 'ENOENT') throw error }
@@ -100,10 +124,9 @@ export async function updateDsh({ root = repository, source, release = undefined
     work = await mkdtemp(path.join(cache, 'update-'))
     if (!source) {
       console.log('Downloading ' + release.tag)
-      const response = await fetch(`https://api.github.com/repos/deepseek-ai/deepseek-harness/tarball/${release.tag}`, { signal: AbortSignal.timeout(120000) })
-      if (!response.ok) throw new Error(`DSH download failed (${response.status})`)
       const archive = path.join(work, 'upstream.tgz')
-      await writeFile(archive, Buffer.from(await response.arrayBuffer()))
+      // Give up on a stalled connection, not on a slow one: a total deadline rejected healthy downloads.
+      await run('curl', ['-fsSL', '--connect-timeout', '30', '--speed-limit', '1024', '--speed-time', '30', '--retry', '3', '-o', archive, `https://api.github.com/repos/deepseek-ai/deepseek-harness/tarball/${release.tag}`], root)
       source = path.join(work, 'source'); await mkdir(source)
       await run('tar', ['-xzf', archive, '-C', source, '--strip-components=1'], root)
     }
@@ -119,44 +142,44 @@ export async function updateDsh({ root = repository, source, release = undefined
     for (const [name, type] of [['static', 'junction'], ['skills', 'junction'], ['.dockerignore', 'file']]) {
       if (existsSync(path.join(root, name))) await symlink(path.join(root, name), path.join(stage, name), type)
     }
-    const pnpm = args => run(process.execPath, [path.join(root, 'scripts/dsh-pnpm.mjs'), ...args], candidate, { REDX_DSH_PACKAGE_ROOT: candidate })
     console.log('Installing dependencies')
-    await pnpm(['install', '--no-frozen-lockfile'])
+    installDsh(planDshRuntime(candidate), '--no-frozen-lockfile')
     console.log('Building DSH and RedX')
     await run(process.execPath, [path.join(root, 'scripts/dsh-runtime.mjs'), 'build'], candidate, { REDX_DSH_PACKAGE_ROOT: candidate })
     await run(process.execPath, [path.join(candidate, 'node_modules/typescript/bin/tsc'), '-p', path.join(stage, 'packages/redx-dsh/tsconfig.json')], stage)
     console.log('Checking runtime compatibility')
     await run(process.execPath, ['--test', ...((await readdir(path.join(stage, 'packages/redx-dsh/test'))).filter(name => name.endsWith('.test.mjs')).map(name => path.join(stage, 'packages/redx-dsh/test', name)))], root, { REDX_SOURCE_ROOT: root, REDX_DSH_ROOT: stage })
-    // Engine tests load the candidate runtime through REDX_DSH_ROOT; dsh-update.test.ts covers this script and the installed version instead.
+    // Engine tests load the candidate runtime through REDX_DSH_ROOT; dsh-update.test.ts covers this script instead, and knowledge-offline.test.ts only needs the optional Python runtime.
     const engineTests = path.join(root, 'packages/redx-engine/test')
-    await run(process.execPath, ['--test', ...(await readdir(engineTests)).filter(name => name.endsWith('.test.ts') && name !== 'dsh-update.test.ts').map(name => path.join(engineTests, name))], root, { REDX_DSH_ROOT: stage })
+    await run(process.execPath, ['--test', ...(await readdir(engineTests)).filter(name => name.endsWith('.test.ts') && !['dsh-update.test.ts', 'knowledge-offline.test.ts'].includes(name)).map(name => path.join(engineTests, name))], root, { REDX_DSH_ROOT: stage })
     await run(process.execPath, [path.join(root, 'scripts/check-dsh-runtime.mjs'), stage], root)
     await save(path.join(candidate, 'upstream.json'), { ...release, digest: await pristineDigest(candidate, path.join(repository, 'scripts/dsh-local.patch')) })
     if (await sourceDigest(vendor) !== originalDigest) throw new Error('DSH source changed during the update; current version retained')
-    console.log('Installing verified runtime; previous version retained in ' + work)
+    console.log('Activating verified runtime')
     const lib = path.join(root, 'packages/redx-dsh/lib'), previousLib = path.join(work, 'previous-lib')
     await rename(vendor, path.join(work, 'previous-dsh'))
     let installed = false, libSaved = false
-    keepWork = true
     try {
       await rename(candidate, vendor); installed = true
       await rename(lib, previousLib); libSaved = true
       await rename(path.join(stage, 'packages/redx-dsh/lib'), lib)
+      // Shims and Windows junctions still point into the staging directory; relink them at the final path.
+      const plan = planDshRuntime(vendor)
+      installDsh(plan); stampDsh(plan.vendorRoot, 'build')
     } catch (error) {
-      if (libSaved) await rename(previousLib, lib)
+      if (libSaved) { await rm(lib, { recursive: true, force: true }); await rename(previousLib, lib) }
       if (installed) await rename(vendor, candidate)
       await rename(path.join(work, 'previous-dsh'), vendor)
-      keepWork = false
       throw error
     }
-    return { version: release.version, changed: true, backup: path.relative(root, work) }
+    return { version: release.version, changed: true }
   } finally {
-    if (work && !keepWork) await rm(work, { recursive: true, force: true })
-    await rm(lock, { recursive: true, force: true })
+    if (work) await rm(work, { recursive: true, force: true })
+    await rm(lock, { force: true })
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (import.meta.main) {
   const { values } = parseArgs({ options: { root: { type: 'string' }, source: { type: 'string' }, version: { type: 'string' } } })
   try {
     const release = values.version ? { version: values.version, tag: 'dsh-v' + values.version, url: `https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v${values.version}` } : undefined

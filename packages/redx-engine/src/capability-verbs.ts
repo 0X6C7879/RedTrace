@@ -64,19 +64,19 @@ const fileVerbs = ['remote.command']
 const VERBS: readonly VerbDefinition[] = [
   {
     id: 'remote.task', action: 'task', risk: 'low',
-    description: "查询仍在运行的 operation task：状态、输出、结果引用。",
+    description: "查运行中 operation task 状态/输出/引用。",
     parameters: Type.Object({ task_id: Type.String({ minLength: 1, maxLength: 64 }) }),
     arguments: () => ({}),
   },
   {
     id: 'remote.command', action: 'command', risk: 'medium',
-    description: "通过已建立通道执行远程命令；自动复用可用通道，via 指定 resource ID，target 按 host 选取。无通道先建立。",
+    description: "经已建立通道执行远程命令（自动复用，via 指定 resource ID，target 按 host 选）。",
     parameters: Type.Object({ command: Type.String({ minLength: 1 }), cwd: Type.Optional(pathSchema), timeout: timeoutSchema, target: targetSchema, via: viaSchema }),
     arguments: args => ({ command: args.command, cwd: args.cwd, timeout: args.timeout }),
   },
   {
     id: 'remote.session.probe', action: 'probe_info', risk: 'low',
-    description: "探测已注册通道的 host/identity/cwd/arch，仅成功实测才提升能力；注册≠验证。AUTH_FAILED 后停止该凭据分支，新证据才重试，不猜密码/改名重注册；传输/协议失败先查连接配置。",
+    description: "探测已注册通道 host/identity/cwd/arch（注册≠验证）；AUTH_FAILED 停该凭据分支，不猜密码/改名重注册。",
     parameters: Type.Object({ timeout: timeoutSchema, target: targetSchema, via: viaSchema }),
     arguments: args => ({ timeout: args.timeout }),
   },
@@ -417,7 +417,7 @@ export function resourceTools(context: TaskContext, runtime: VerbRuntime): Agent
   const ops = runtime.operations, worker = { actor_type: 'worker', actor: context.worker.name, worker: context.worker.name, intent_id: context.run.stepId }
   const tools = [
     verbTool('resource_register',
-      '注册跨 Step 共享通道/材料：webshell/c2_listener/c2_session/c2_payload/c2_profile/credential_ref/proxy/host/entry/file。secret 留服务端，c2_session 可能返回 secret_once；优先专用工具，遵循其验证/复用规则。注册≠连通，不批量注册猜测端点/凭据。',
+      '注册共享通道/材料（webshell/c2_*/credential_ref/proxy/host/entry/file，secret 留服务端）；优先专用工具，注册≠连通，不批量猜凭据。',
       Type.Object({
         kind: Type.Union(registerableKinds.map(kind => Type.Literal(kind))),
         name: Type.String({ minLength: 1, maxLength: 160 }),

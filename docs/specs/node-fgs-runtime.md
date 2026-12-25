@@ -56,7 +56,7 @@ Worker 用 `sync_step({planVersion})` 接收当前 Step、祖先 Goal 和有效�
 
 交互终端仅保留 DSH 原生实现：Linux/macOS 使用 bash，Windows 使用 pwsh；同一 Agent 内保留 cwd/env 与交互进程，所属 Agent 销毁或插件停止后由 DSH 清理，不跨 Step、Run 或重启恢复。旧版未完成 Step 的 `remote.terminal.*` 声明在启动时自动移除，其它依赖和历史记录保留；旧 terminal Resource 仅保留离线历史，不再新建。
 
-前六项默认开启;LSP 默认关闭,在插件页开启；PTC 已移除，所有工具均使用原生调用。direct 档案下 terminal 挂非受限 sandbox-policy(danger-full-access),isolated 档案继承 workspace-write。Commander 会话不挂执行工具链,能力栈同样仅限 Execute。
+前六项默认开启;LSP 默认关闭,在插件页开启；PTC 已移除，所有工具均使用原生调用。Execute 会话统一直接执行,terminal 挂非受限 sandbox-policy(danger-full-access)。Commander 会话不挂执行工具链,能力栈同样仅限 Execute。
 
 **宿主层服务插件**——由插件管理器作为子 Fiber 挂载、对全局生效,按服务生命周期管理:
 
@@ -88,7 +88,7 @@ manifest 语义:默认开启的插件用 `disabled` 记录停用;默认关闭的
 ./install/start-redx.sh
 ```
 
-所有入口（启动脚本、`node scripts/run-redx-node.mjs`、引擎 CLI）均启动同一 DSH 原生 Cordis 组合；旧 `--compat` 为无操作兼容参数，不再存在精简 Pi 入口。Provider 测试也走独立 DSH LLM 服务，不修改配置修订或共享适配器。密钥只在适配器私有凭据作用域中解析，不写入进程环境、运行时快照或明文存储。
+所有入口（启动脚本、`node scripts/run-redx-node.mjs`、引擎 CLI）均启动同一 DSH 原生 Cordis 组合，不再存在精简 Pi 入口。Provider 测试也走独立 DSH LLM 服务，不修改配置修订或共享适配器。密钥只在适配器私有凭据作用域中解析，不写入进程环境、运行时快照或明文存储。
 
 ## 验证
 
@@ -98,7 +98,7 @@ manifest 语义:默认开启的插件用 `disabled` 记录停用;默认关闭的
 
 Reason owns objectives, FGS and coordination, not Explore tool selection. Legacy Step `requires/plugins` values are ignored by admission and tool registration; goal/isolation changes still require a versioned replacement. LeanREA is default-on and lazy; explicit administrator stop remains authoritative.
 
-`planningCapacity` exposes `maxSteps/activeSteps/remainingSteps` using the admission configuration and pending/running/paused counts. The legacy `tasks.reason.max_intents` key remains compatible; the settings UI calls it 最大 Step. `acknowledgementBoundary` is a delivered boundary, not an automatic acknowledgement.
+`planningCapacity` exposes `maxSteps/activeSteps/remainingSteps` using the admission configuration and pending/running/paused counts. The legacy `tasks.reason.max_intents` key remains compatible; the settings UI calls it 最大 Step. Messages address the aliases `commander` and `taskPlanner`; the engine resolves them to the current Run, so no receiver IDs are injected.
 
 Reason uses a scoped UTF-8 `read` returning the entire file by default, with optional offset/limit and no application-level path, line, character or byte caps. Reason has no Spill service or retention policy and cannot execute shell/write; OS permissions still apply, so readable private/foreign paths are accessible. Execute retains its existing evidence-recovery containment guard. `evidence_read` accepts a same-Project producer `run_id`. Explore must explicitly submit an evidence-backed Fact before `finish_step`; conclude-only mode permits existing evidence reads and native handoff tools, never new external actions.
 

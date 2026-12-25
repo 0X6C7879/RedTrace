@@ -145,3 +145,39 @@ test('omitted context_window and max_tokens inherit DSH catalog capacities and f
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('example configurations load at role_version 5 without legacy role or timeout mutation', () => {
+  const repo = path.resolve(import.meta.dirname, '../../..')
+  const localRoot = mkdtempSync(path.join(os.tmpdir(), 'redx-example-local-'))
+  const mockRoot = mkdtempSync(path.join(os.tmpdir(), 'redx-example-mock-'))
+  try {
+    const local = new Configuration(localRoot)
+    local.initialize(path.join(repo, 'redx.local.example.yaml'))
+    const localResolved = local.resolvedSnapshot()
+    assert.equal(localResolved.raw.role_version, 5)
+    assert.equal(localResolved.config.taskLimits?.general.timeout, 1800)
+    assert.equal(localResolved.config.taskLimits?.planner.timeout, 300)
+    assert.deepEqual(localResolved.config.workers.find(w => w.name === 'local-commander')?.roles, ['commander', 'planner'])
+    assert.deepEqual(localResolved.config.workers.find(w => w.name === 'local-workers')?.roles, ['general', 'soldier', 'worker'])
+
+    const mock = new Configuration(mockRoot)
+    mock.initialize(path.join(repo, 'redx.mock.example.yaml'))
+    const mockResolved = mock.resolvedSnapshot()
+    assert.equal(mockResolved.raw.role_version, 5)
+    assert.deepEqual(mockResolved.config.workers.find(w => w.name === 'mock-observer-2')?.roles, [...MODE_ROLES.benchmark, ...MODE_ROLES.standard])
+  } finally {
+    rmSync(localRoot, { recursive: true, force: true })
+    rmSync(mockRoot, { recursive: true, force: true })
+  }
+})
+
+test('models below a 1M window get their own native compaction threshold on the route DSH uses', async () => {
+  const { compactionPolicies } = await import('../src/models.ts')
+  const model = (id: string, contextWindow?: number, api?: string) => ({ id, ...(contextWindow ? { contextWindow } : {}), ...(api ? { api } : {}) })
+  const config = { providers: { gw: { api: 'anthropic-messages', baseUrl: 'http://127.0.0.1:1', models: [model('big', 1_000_000), model('half', 500_000), model('small', 272_000, 'openai-completions'), model('unset')] } } } as any
+  assert.deepEqual(compactionPolicies(config), [
+    { provider: 'gw', model: 'half', thresholdRatio: 0.5 },
+    { provider: 'gw~openai-completions', model: 'small', thresholdRatio: 0.65 },
+    { provider: 'gw', model: 'unset', thresholdRatio: 0.65 },
+  ])
+})

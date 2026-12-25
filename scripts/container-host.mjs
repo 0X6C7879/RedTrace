@@ -1,6 +1,4 @@
 import { networkInterfaces } from 'node:os'
-import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 
 export function containerHost(interfaces = networkInterfaces()) {
   // shortcut: Docker bridge uses IPv4; add scoped IPv6 selection if deployment requires it.
@@ -9,4 +7,4 @@ export function containerHost(interfaces = networkInterfaces()) {
   return host
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) console.log(containerHost())
+if (import.meta.main) console.log(containerHost())

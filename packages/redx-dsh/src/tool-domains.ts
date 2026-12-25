@@ -21,23 +21,23 @@ export const rewriteToolNames = (text: string): string => native().rewriteToolNa
 type Tool = {name:string;description:string;parameters:any;timeoutMs?:number;isConcurrencySafe?:(args:any)=>boolean;execute:(...args:any[])=>any}
 /** Short per-action texts; an action absent here shows its own tool description, for contracts that must reach the model or differ by role. */
 const actionDescriptions: Record<string, Record<string, string>> = {
-  webshell_manage: { test: 'test 探测已知端点', register: 'register 共享已验证配置' },
-  c2_manage: { listener: 'listener 创建监听', session: 'session 注册直连', credential: 'credential 存共享凭据', profile: 'profile 存通信配置', kinds: 'kinds 列监听类型' },
-  c2_payload: { oneliner: 'oneliner 生成命令', build: 'build 编译 Go beacon', external: 'external 生成外部 adapter Payload' },
-  fgs_query: { overview: 'overview 分页索引/单节点(detail=doc 展开证据)', changes: 'changes 增量元数据', surface: 'surface 中性读取完整攻击面结构图（四态全景，联表带出 Fact 标题）' },
-  fgs_publish: { fact: 'fact 增量确证(含实测否定，非 API/工具故障；可选 surfaces 同事务锚定攻击面)', finding: 'finding 本目标已验证且有 Fact 支撑漏洞', surface: 'surface 幂等记录/更新攻击面节点与有向边（无 note，不触发唤醒）' },
-  evidence_query: { run: 'run 读 Run 大结果(ev-*)', project: 'project 分页读校验 Artifact(artifact-*)', legion: 'legion 分页读 Project Artifact', execution: 'execution 查本 Graph producer Run/Trace(run_id+event_id 核对原文)' },
-  legion_inspect: { board: 'board 精简全局板', roster: 'roster 活动 Run/性能', run: 'run 查 Run Trace(先摘要/搜索)', changes: 'changes 增量事件', node: 'node 读 FGS 节点(detail=doc 展开)', triggers: 'triggers 未处理 Graph 事件', platform: 'platform 立即刷新平台清单(引擎定期刷新，仅排查用)' },
-  legion_task: { adjust: 'adjust 永久取消整题(让槽用 park)/按用户要求调优先级', reassign: 'reassign 结清后换模型', reactivate: 'reactivate 结清旧执行后恢复', set_tasks: 'set_tasks 录入题目' },
-  legion_plan: { update_step: 'update_step 修订/重试/取消', goal: 'goal 建阶段 Goal', update_goal: 'update_goal 修订/验收阶段或根 Goal', done: 'done 存 STATE/确认事件结束本轮', stop: 'stop 仅攻击面耗尽永久取消整题(临时阻塞发 HELP)', report: 'report 按需交付报告' },
-  legion_todo: { read: 'read 读任务 TodoList', write: 'write 替换完整 TodoList(完成须 Fact 验收)' },
-  legion_messages: { read: 'read 持久收件箱', send: 'send 向授权 actor 发 HELP/REPORT/MESSAGE' },
-  legion_models_manage: { list: 'list 配置内模型', select: 'select 选下轮协调模型' },
-  legion_experience: { search: 'search 查确证源经验(非目标 Fact)', capture: 'capture 以确证 Fact 保存经验' },
-  knowledge_query: { search: 'search 查离线 CVE/模板或按 id/candidate_id 核对版本与前提', read: 'read 分页读原文' },
-  resource_manage: { list: 'list 列共享资源', get: 'get 读单资源/任务/审计', register: 'register 注册已验证通道/材料(secret 留服务端)' },
-  remote_files: { read: 'read 读文件', write: 'write 写文本', upload: 'upload SFTP 上传 Artifact', download: 'download SFTP 下载为 Artifact' },
-  pivot_manage: { socks: 'socks 建隧道', validate: 'validate 验路径', paths: 'paths 列路由', close: 'close 停路由' },
+  webshell_manage: { test: '探测端点', register: '共享已验证配置' },
+  c2_manage: { listener: '建监听', session: '建直连会话', credential: '存凭据', profile: '存流量配置', kinds: '列监听类型' },
+  c2_payload: { oneliner: '生成命令', build: '编译 Go beacon', external: '生成外部 Payload' },
+  fgs_query: { overview: '无 id 读 title 索引，有 id 读摘要(detail=doc 展开引用)', changes: '节点增量', surface: '卡住时回看攻击面图(五态)' },
+  fgs_publish: { fact: '增量确证(含带条件否定，非工具故障)', finding: '本目标已验证漏洞', surface: '记攻击面节点 <prefix>:<identifier> 与边，省略 status 保留原态' },
+  evidence_query: { run: '读 Run 大结果(ev-*)', project: '分页读 Artifact(artifact-*)', legion: '读 Project Artifact', execution: '查本 Graph Trace(run_id+event_id 核对原文)' },
+  legion_inspect: { board: '全局板；taskKey+detail=true 看单题 Fact/攻击面/Todo/Run', roster: '活动 Run', run: '查 Run Trace', changes: '调度增量', node: '读 FGS 节点(detail=doc 展开)', triggers: '未处理事件', platform: '刷新平台清单(排查用)' },
+  legion_task: { adjust: 'cancel=true 永久取消整题（让槽用 park）；missionId+priority 调优先级', reassign: '结清后换模型', reactivate: '结清后恢复', set_tasks: '录入题目' },
+  legion_plan: { update_step: 'amend 修订、replace 重做、retry 重试(先查 Trace)、cancel 取消', done: '存 STATE 结束本轮', stop: '仅攻击面耗尽永久取消整题(临时阻塞发 HELP)' },
+  legion_todo: { read: '读 TodoList', write: '替换完整 TodoList(完成须 Fact 验收)' },
+  legion_messages: { read: '收件箱' },
+  legion_models_manage: { list: '配置内模型', select: '选下轮协调模型' },
+  legion_experience: { search: '查源经验(非目标 Fact)', capture: '以确证 Fact 存经验' },
+  knowledge_query: { search: '查离线 CVE/模板或核对版本前提', read: '分页读原文' },
+  resource_manage: { list: '列资源', get: '读资源/任务/审计', register: '注册已验证通道/材料(secret 留服务端)' },
+  remote_files: { read: '读文件', write: '写文本', upload: 'SFTP 上传 Artifact', download: 'SFTP 下载为 Artifact' },
+  pivot_manage: { socks: '建隧道', validate: '验路径', paths: '列路由', close: '停路由' },
 }
 const domainNotes: Record<string, string> = {
   webshell_manage: '注册≠连通，不猜凭据。',
@@ -51,53 +51,60 @@ const domainNotes: Record<string, string> = {
   remote_files: '经已建立授权通道操作。',
   pivot_manage: '复用授权会话。',
 }
-function domainDescription(name: string, members: Array<{ action: string; tool: Tool }>, common: string[]): string {
-  const byAction = actionDescriptions[name] ?? {}
-  const summary = members.map(m => byAction[m.action] ?? m.action + ' ' + rewriteToolNames(m.tool.description).replace(/。$/, '')).join('；')
-  const note = domainNotes[name]
-  const head = summary + (note ? (summary ? '。' : '') + note : '')
-  if (members.length <= 1) return head
-  return head + members.map(({ action, tool }) => {
-    const required = new Set(tool.parameters.required ?? [])
-    const fields = Object.keys(tool.parameters.properties ?? {}).filter(key => !common.includes(key)).map(key => key + (required.has(key) ? '' : '?')).join(',')
-    return fields ? '\n' + action + '(' + fields + ')' : ''
-  }).join('')
+/** One line per action: its signature (`?` marks optional fields) and purpose. A single action needs no signature; its schema says it all. */
+function domainDescription(name: string, members: Array<{ action: string; tool: Tool }>): string {
+  const describe = ({ action, tool }: { action: string; tool: Tool }) => actionDescriptions[name]?.[action] ?? rewriteToolNames(tool.description).replace(/。$/, '')
+  const note = domainNotes[name] ?? ''
+  if (members.length === 1) return describe(members[0]) + (note && '。' + note)
+  return [...(note ? [note] : []), ...members.map(member => {
+    const { properties = {}, required = [] } = member.tool.parameters
+    return `${member.action}(${Object.keys(properties).map(key => key + (required.includes(key) ? '' : '?')).join(',')})：${describe(member)}`
+  })].join('\n')
 }
-/** Validate only the selected action; unrelated union branches are not repair instructions. */
-export function actionParameters(parameters: any, input: any): any {
-  const branch = parameters.anyOf?.find((schema: any) => schema.properties?.action?.const === input?.action || schema.properties?.action?.enum?.includes(input?.action))
-  if (!branch) return parameters
-  const { anyOf, ...root } = parameters
-  return { ...root, properties: Object.fromEntries(Object.entries(branch.properties).map(([key, value]) => [key, { ...parameters.properties[key], ...value as object }])), required: [...new Set([...(parameters.required ?? []), ...(branch.required ?? [])])] }
+const withIgnoredFields = (result: any, action: string, ignored: string[]) => {
+  const text = `Ignored fields not used by ${action}: ${ignored.join(',')}`
+  return Array.isArray(result?.content) ? { ...result, content: [...result.content, { type: 'text', text }] } : result
 }
-/** Shared fields are serialized once; branches retain action-specific required fields and types. */
+/** Model-facing schema: literal unions become enums; `minLength: 1` and `uniqueItems` stay enforced by the original schema at execution. Unchanged nodes keep their identity. */
+function compactSchema(node: any): any {
+  if (!node || typeof node !== 'object') return node
+  if (Array.isArray(node)) {
+    let changed = false
+    const next = node.map(item => { const folded = compactSchema(item); if (folded !== item) changed = true; return folded })
+    return changed ? next : node
+  }
+  if (Array.isArray(node.anyOf) && node.anyOf.length > 0 && node.anyOf.every((x: any) => x && typeof x === 'object' && 'const' in x && typeof x.type === 'string' && x.type === node.anyOf[0].type && Object.keys(x).every(k => k === 'const' || k === 'type'))) {
+    const { anyOf, ...rest } = node
+    return { ...rest, type: anyOf[0].type, enum: anyOf.map((x: any) => x.const) }
+  }
+  let changed = false
+  const entries = Object.entries(node).filter(([k, v]) => { const drop = k === 'minLength' && v === 1 || k === 'uniqueItems'; changed ||= drop; return !drop }).map(([k, v]) => { const folded = compactSchema(v); if (folded !== v) changed = true; return [k, folded] as const })
+  return changed ? Object.fromEntries(entries) : node
+}
+/** Fields are serialized once; the description carries each action's own fields, and execute enforces them. */
 export function domainTools<T extends Tool>(tools:T[], allowed:(name:string)=>boolean=()=>true):T[] {
   const remaining=new Map(tools.map(t=>[t.name,t])),result:T[]=[]
   for(const [name,actions] of Object.entries(TOOL_DOMAINS)) {
     const members=Object.entries(actions).flatMap(([action,original])=>{const tool=remaining.get(original);if(!tool)return[];remaining.delete(original);return allowed(original)?[{action,tool}]:[]})
     if(!members.length)continue
     const properties:Record<string,any>={action:{type:'string',enum:members.map(m=>m.action)}},conflicts=new Set<string>()
-    for(const {tool} of members)for(const [key,value] of Object.entries(tool.parameters.properties??{})) {
+    for(const {tool} of members)for(const [key,rawValue] of Object.entries(tool.parameters.properties??{})) {
       if(key==='action')throw new Error('Domain action conflicts with '+tool.name)
+      const value=compactSchema(rawValue)
       if(properties[key]&&JSON.stringify(properties[key])!==JSON.stringify(value))conflicts.add(key)
       else properties[key]=value
     }
     for(const key of conflicts) {
-      const variants=[...new Map(members.filter(m=>m.tool.parameters.properties?.[key]).map(m=>{const schema=m.tool.parameters.properties[key];return[JSON.stringify(schema),schema]})).values()]
+      const variants=[...new Map(members.filter(m=>m.tool.parameters.properties?.[key]).map(m=>{const schema=compactSchema(m.tool.parameters.properties[key]);return[JSON.stringify(schema),schema]})).values()]
       properties[key]={anyOf:variants}
     }
     const common=(members[0].tool.parameters.required??[]).filter((key:string)=>members.every(m=>(m.tool.parameters.required??[]).includes(key)))
-    const branches=new Map<string,{actions:string[];properties:Record<string,any>;required:string[]}>()
-    for(const {action,tool} of members){const fields=Object.fromEntries(Object.entries(tool.parameters.properties??{}).map(([k,v])=>[k,conflicts.has(k)?v:{}])),required=(tool.parameters.required??[]).filter((key:string)=>!common.includes(key)),key=JSON.stringify([fields,required]);const branch=branches.get(key);if(branch)branch.actions.push(action);else branches.set(key,{actions:[action],properties:fields,required})}
-    const anyOf=[...branches.values()].map(branch=>({type:'object',additionalProperties:false,properties:{action:branch.actions.length===1?{const:branch.actions[0]}:{enum:branch.actions},...branch.properties},...(branch.required.length?{required:branch.required}:{})}))
-    const parameters={type:'object',properties,required:['action',...common],additionalProperties:false,...(branches.size>1||conflicts.size?{anyOf}:{})}
+    const parameters={type:'object',properties,required:['action',...common],additionalProperties:false}
     const timeouts=members.map(m=>m.tool.timeoutMs).filter((ms):ms is number=>typeof ms==='number')
     const timeoutMs=timeouts.length?Math.max(...timeouts):undefined
     result.push({...members[0].tool,name,label:name,parameters,...(timeoutMs!==undefined?{timeoutMs}:{}),
-      // Build descriptions only from enabled members so subset roles never see
-      // unauthorized actions; fields hoisted into common top-level required are
-      // omitted from branch signatures.
-      description: domainDescription(name, members, common),
+      // Only enabled members, so subset roles never see unauthorized actions.
+      description: domainDescription(name, members),
       isConcurrencySafe(input: unknown) {
         if (!input || typeof input !== 'object' || Array.isArray(input)) return false
         const { action, ...values } = input as Record<string, unknown>
@@ -111,12 +118,16 @@ export function domainTools<T extends Tool>(tools:T[], allowed:(name:string)=>bo
         const member=members.find(m=>m.action===action)
         if(!member||!allowed(member.tool.name))throw new Error('Tool action is disabled or unavailable: '+name+'.'+action)
         const memberProps=member.tool.parameters.properties??{}
-        // Models filling a merged flat domain schema often emit empty strings for unused sibling-action fields; drop only those empty sibling placeholders while still rejecting any non-empty or unknown key.
-        const values=Object.fromEntries(Object.entries(rawValues).filter(([k,v])=>Object.hasOwn(memberProps,k)||!(Object.hasOwn(properties,k)&&(v===''||v===undefined||v===null))))
+        // Models filling a merged flat domain schema also fill sibling-action fields. Empty ones are dropped; bookkeeping domains
+        // also leave out non-empty ones and name them in the result, while domains acting on targets and unknown keys stay strict.
+        const empty=(v:unknown)=>v===''||v===undefined||v===null||Array.isArray(v)&&!v.length
+        const siblings=Object.keys(rawValues).filter(k=>!Object.hasOwn(memberProps,k)&&Object.hasOwn(properties,k))
+        const ignored=/^(fgs|evidence|legion)_/.test(name)?siblings.filter(k=>!empty(rawValues[k])):[]
+        const values=Object.fromEntries(Object.entries(rawValues).filter(([k,v])=>!siblings.includes(k)||!empty(v)&&!ignored.includes(k)))
         if(Object.keys(values).some(k=>!Object.hasOwn(memberProps,k))||(member.tool.parameters.required??[]).some((k:string)=>values[k]===undefined))throw new Error('Invalid arguments for '+name+'.'+action+'; required: '+(member.tool.parameters.required??[]).join(',')+'; allowed: '+Object.keys(memberProps).join(','))
-        if(typeof args[0]==='string')return member.tool.execute(args[0],values,...args.slice(2))
-        return member.tool.execute(values,...args.slice(1))
+        const result=typeof args[0]==='string'?member.tool.execute(args[0],values,...args.slice(2)):member.tool.execute(values,...args.slice(1))
+        return ignored.length?Promise.resolve(result).then(value=>withIgnoredFields(value,action,ignored)):result
       }} as T)
   }
-  return [...[...remaining.values()].filter(t=>allowed(t.name)).map(t=>({...t,description:rewriteToolNames(t.description)})),...result]
+  return [...[...remaining.values()].filter(t=>allowed(t.name)).map(t=>({...t,description:rewriteToolNames(t.description),parameters:compactSchema(t.parameters)})),...result]
 }

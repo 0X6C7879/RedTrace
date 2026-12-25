@@ -301,11 +301,7 @@ export class PluginManager {
   }
 
   get manifestPath(): string {
-    const configured = this.config.pluginsManifest
-      ?? (process.env.REDX_DSH_SETTINGS !== undefined
-        ? path.join(path.dirname(process.env.REDX_DSH_SETTINGS), 'plugins.json')
-        : undefined)
-    return configured ?? path.join(this.config.sessionRoot ?? this.root, 'plugins.json')
+    return this.config.pluginsManifest ?? path.join(this.config.sessionRoot ?? this.root, 'plugins.json')
   }
 
   get userPluginsDir(): string {

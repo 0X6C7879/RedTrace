@@ -43,9 +43,9 @@ export class Operations {
   private diskWrites = new Set<Promise<void>>()
   private readonly isAdapterAvailable: (plugin: string) => boolean
   readonly pivots: PivotRuntime
-  constructor(store: Store, root: string, isAdapterAvailable: (plugin: string) => boolean = () => true) {
+  constructor(store: Store, root: string, isAdapterAvailable: (plugin: string) => boolean = () => true, dataRoot = path.join(root, '.redx')) {
     this.isAdapterAvailable = isAdapterAvailable
-    this.store = store; this.outputRoot = path.join(root, '.redx/output')
+    this.store = store; this.outputRoot = path.join(dataRoot, 'output')
     this.pivots = new PivotRuntime(this, root)
     const oldColumns = store.db.prepare('PRAGMA table_info(operation_tasks)').all() as any[]
     const file = (store.db.prepare('PRAGMA database_list').all() as any[]).find(row => row.name === 'main')?.file

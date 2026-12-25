@@ -47,8 +47,8 @@ export function graphRoutes(router: Router, store: Store, planningTodos?: (proje
     const fgsEdges = [...projection.edges, ...live.edges]
     const rawSurface = scoped.readSurface(p(c))
     const surface = {
-      nodes: rawSurface.nodes.map(({ handle, status, prefix, factIds, facts, updatedAt }) => ({
-        handle, status, prefix, factIds, facts, updatedAt,
+      nodes: rawSurface.nodes.map(({ handle, status, prefix, updatedAt }) => ({
+        handle, status, prefix, updatedAt,
       })),
       edges: rawSurface.edges.map(({ src, dst, rel }) => ({ src, dst, rel })),
     }

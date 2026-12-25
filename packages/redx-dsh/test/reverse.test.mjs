@@ -38,7 +38,7 @@ async function session(ctx, available, type = 'soldier') {
   ctx.get('sessions').announce(agent.session)
   let refresh
   const scoped = await mountExecutionTools(scope.ctx, { cwd, sessionRoot: cwd, skillsDir: path.join(cwd, 'skills'),
-    task: { type, executionProfile: 'direct' }, available,
+    task: { type }, available,
     onRefresh: fn => { refresh = fn } })
   let id = 0
   return { cwd, agent, scope, scoped, refresh: () => refresh(), schemas: () => ctx.tools.getAll(agent),

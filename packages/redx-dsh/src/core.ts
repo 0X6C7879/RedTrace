@@ -5,7 +5,7 @@
  * loop's provider adapters expect), and since DSH 0.2.1-alpha.2 the host-plane
  * filesystem, working-directory services and native file recovery tools. Everything
  * else in a RedX deployment is a separately mounted plugin; the scheduler
- * mounts shell, filesystem, skill, sandbox, and contract plugins per agent.
+ * mounts shell, filesystem, skill, and contract plugins per agent.
  * @module redx-core
  */
 

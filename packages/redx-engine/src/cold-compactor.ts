@@ -42,16 +42,43 @@ export function buildColdDigestPrompt(store: Store, projectId: string, graphId: 
 export function createOpenAISummarizer(getConfig: () => EngineConfig): ColdSummarizer {
   return async (prompt: string) => {
     const cfg = getConfig()
-    const plannerWorker = cfg.workers.find(w => w.enabled && w.roles?.includes('planner')) ?? cfg.workers.find(w => w.enabled)
+    const plannerWorker = cfg.workers.find(w => w.enabled && (w.roles?.includes('planner') || w.roles?.includes('general'))) ?? cfg.workers.find(w => w.enabled)
     const provider = plannerWorker ? cfg.providers?.[plannerWorker.provider] : undefined
-    if (!provider?.baseUrl || !provider.apiKey || !plannerWorker?.model) return null
-    const base = provider.baseUrl.replace(/\/+$/, '')
+    const model = plannerWorker ? provider?.models.find(m => m.id === plannerWorker.model) : undefined
+    const apiKey = provider?.apiKey ?? (provider?.apiKeyEnv ? process.env[provider.apiKeyEnv] : undefined)
+    const rawBaseUrl = model?.baseUrl ?? provider?.baseUrl
+    if (!rawBaseUrl || !apiKey || !plannerWorker?.model) return null
+    const base = rawBaseUrl.replace(/\/+$/, '')
+    const api = model?.api ?? provider?.api ?? 'openai-completions'
+    if (api === 'anthropic-messages') {
+      const url = base.endsWith('/v1/messages') ? base : base.endsWith('/v1') ? `${base}/messages` : `${base}/v1/messages`
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-api-key': apiKey,
+          'anthropic-version': '2023-06-01',
+        },
+        body: JSON.stringify({
+          model: plannerWorker.model,
+          temperature: 0.2,
+          max_tokens: 700,
+          system: SYSTEM_PROMPT,
+          messages: [{ role: 'user', content: prompt }],
+        }),
+        signal: AbortSignal.timeout(45_000),
+      })
+      if (!response.ok) return null
+      const data = await response.json() as { content?: Array<{ type?: string; text?: string }> }
+      const content = data.content?.filter(b => b.type === 'text' && typeof b.text === 'string').map(b => b.text).join('\n').trim()
+      return content || null
+    }
     const url = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`
     const response = await fetch(url, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        authorization: `Bearer ${provider.apiKey}`,
+        authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
         model: plannerWorker.model,
@@ -117,11 +144,11 @@ export class ColdCompactor {
         if (prompt !== buildColdDigestPrompt(store, projectId, graphId, batch)) return false
         // Re-check liveness before commit so deleted projects don't throw
         store.saveColdDigest(projectId, graphId, { memberIds, signature, summary })
-        this.lastRun.set(key, Date.now())
         return true
       } catch {
         return false
       } finally {
+        this.lastRun.set(key, Date.now())
         this.running.delete(key)
       }
     })()

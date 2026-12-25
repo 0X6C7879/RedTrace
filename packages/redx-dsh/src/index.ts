@@ -23,7 +23,7 @@
  */
 
 export type {
-  Agent, AgentHandle, CordisFiber, ExecutionProfile, Json, LlmService,
+  Agent, AgentHandle, CordisFiber, Json, LlmService,
   ReasoningPolicy, RuntimeConfig, RuntimeContext, RuntimeSnapshot,
   RuntimeTask, ScopedContext, SessionEvent, TaskLimits, TaskType, TaskUsage, WorkerRoute, WorkerSpec,
 } from './types.js'

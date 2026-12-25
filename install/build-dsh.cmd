@@ -4,7 +4,7 @@ rem
 rem Installs DSH dependencies and compiles all artifacts.
 rem Run this once after cloning, and again after pulling upstream changes.
 rem
-rem   install\build-dsh.cmd          full install + build
+rem   install\build-dsh.cmd          build; reinstalls dependencies when they do not match this checkout
 rem   install\build-dsh.cmd --rebuild  delete node_modules and reinstall before building
 
 setlocal EnableExtensions EnableDelayedExpansion
@@ -24,16 +24,9 @@ pushd "%ROOT%" || exit /b 1
 echo ==^> installing locked root CLI dependencies 1>&2
 call npm ci || (popd & exit /b 1)
 
-rem -- Install dependencies if missing or --rebuild requested ---------------
-set "REBUILD=0"
-if "%~1"=="--rebuild" set "REBUILD=1"
-if not exist "%ROOT%\vendor\deepseek-harness\node_modules\.bin\tsx.cmd" set "REBUILD=1"
-if "!REBUILD!"=="1" (
+if "%~1"=="--rebuild" (
   echo ==^> installing DSH dependencies 1>&2
-  if exist "%ROOT%\vendor\deepseek-harness\node_modules" (
-    rmdir /s /q "%ROOT%\vendor\deepseek-harness\node_modules"
-  )
-  node scripts/dsh-pnpm.mjs install --frozen-lockfile || (popd & exit /b 1)
+  node scripts/dsh-runtime.mjs install || (popd & exit /b 1)
 )
 
 rem -- Build ----------------------------------------------------------------

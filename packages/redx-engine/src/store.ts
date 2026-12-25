@@ -1,9 +1,9 @@
-import { recoverableModelFailure, modelRecoveryDelay } from './model-recovery.ts'
+import { RECOVERABLE_MODEL_FAILURES, isPermanentCredentialFailure, recoverableModelFailure, modelRecoveryDelay } from './model-recovery.ts'
 import { executorRole, plannerRole, isReportStep, isGraphPlannerRole, LEGACY_ROLE_ALIASES } from '../../redx-dsh/src/roles.ts'
 import { TOOL_DOMAINS } from '../../redx-dsh/src/tool-domains.ts'
 import { parseExitStatus } from '../../../vendor/deepseek-harness/packages/shell/shell/src/render.ts'
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
-import { CommanderTodos, taskTodoPlanner } from './legion-todos.ts'
+import { CommanderTodos } from './legion-todos.ts'
 import { mkdirSync } from 'node:fs'
 import { lstat, readdir, readFile, readlink } from 'node:fs/promises'
 import path from 'node:path'
@@ -11,11 +11,11 @@ import { createHash, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { promisify } from 'node:util'
-import { CONTEXT_FACT_SQL, PLANNER_IGNORED_EVENT_SQL, factTitle, nodeContent } from './graph-content.ts'
+import { CONTEXT_FACT_SQL, INERT_SCAN_CREATOR, PLANNER_IGNORED_EVENT_SQL, factTitle, nodeContent } from './graph-content.ts'
 import { assertSurfaceStatus, normalizeSurfaceHandle, surfacePrefix } from './surface.ts'
 import { cacheHitRate } from './token-usage.ts'
 import { activeEvidence, DEFAULT_TACTICS, HttpError, integer, now, requiredText, isScopeId } from './types.ts'
-import type { Activity, Evidence, Fact, Finding, Goal, Graph, GraphEvent, GraphNode, Input, Json, LegionAssignment, Project, ProjectGraph, Run, Step, Worker, GraphPlanner, TaskAssignment, EngineConfig, Tactics, SurfaceEdge, SurfaceFactRef, SurfaceGraph, SurfaceMarkInput, SurfaceNode, SurfaceReadFilter, SurfaceStatus, SurfaceUpsertResult } from './types.ts'
+import type { Activity, Evidence, Fact, Finding, Goal, Graph, GraphEvent, GraphNode, Input, Json, LegionAssignment, Project, ProjectGraph, Run, Step, Worker, GraphPlanner, TaskAssignment, EngineConfig, Tactics, SurfaceEdge, SurfaceGraph, SurfaceMarkInput, SurfaceNode, SurfaceReadFilter, SurfaceStatus, SurfaceUpsertResult } from './types.ts'
 import { auditRole, conversationAuditEvents, HISTORICAL_STANDARD_ROLES } from './audit-projection.ts'
 
 export const ACTIVE_NODE_SQL = "COALESCE(json_extract(data,'$.deleted'),0)=0"
@@ -39,7 +39,7 @@ function commandOutcome(content: unknown, background: unknown) {
   if(typeof content!=='string'||background||/\[still running after \d+ms; moved to background job [^\]\n]+\]$/.test(content))return undefined
   return parseExitStatus(content)
 }
-export interface StepUpdate { description?: string; sourceIds?: string[]; goalId?: string; priority?: number; status?: 'cancelled' | 'pending'; executionProfile?: Step['executionProfile']; expectedVersion?: number; mode?: 'amend' | 'replace' }
+export interface StepUpdate { description?: string; sourceIds?: string[]; goalId?: string; priority?: number; status?: 'cancelled' | 'pending'; expectedVersion?: number; mode?: 'amend' | 'replace' }
 
 // Graph events carry delivery metadata, never a second copy of graph state.
 function graphEventPayload(payload: unknown, observation = false): Record<string, Json> {
@@ -179,7 +179,7 @@ export class Store {
           watchedPaths.add(path.join(sourceRoot, 'profiles/redx'))
         } else {
           // Hash source files, excluding installed dependencies and generated runtime state.
-          const excluded = new Set(['.git', 'node_modules', '.redx', '.redx-secrets', '.codegraph', '.fast', 'workspaces', 'datas', 'logs', 'output', '__pycache__', '.venv', 'venv'])
+          const excluded = new Set(['.git', 'node_modules', '.redx', '.redx-secrets', '.codegraph', 'workspaces', 'datas', 'logs', 'output', '__pycache__', '.venv', 'venv'])
           const files: string[] = [], directories = [sourceRoot]
           for (const directory of directories) {
             watchedPaths.add(directory)
@@ -260,7 +260,7 @@ export class Store {
         graph_id    TEXT    NOT NULL,
         handle      TEXT    NOT NULL,
         status      TEXT    NOT NULL DEFAULT 'discovered'
-                    CHECK (status IN ('discovered', 'in_progress', 'done', 'hit')),
+                    CHECK (status IN ('discovered', 'in_progress', 'done', 'hit', 'invalid')),
         created_at  INTEGER NOT NULL,
         updated_at  INTEGER NOT NULL,
         PRIMARY KEY (project_id, graph_id, handle),
@@ -279,24 +279,10 @@ export class Store {
         FOREIGN KEY (project_id, graph_id, dst)
           REFERENCES surface_nodes(project_id, graph_id, handle) ON DELETE CASCADE
       );
-      CREATE TABLE IF NOT EXISTS surface_anchors (
-        project_id      TEXT    NOT NULL,
-        graph_id        TEXT    NOT NULL,
-        surface_handle  TEXT    NOT NULL,
-        fact_id         TEXT    NOT NULL,
-        created_at      INTEGER NOT NULL,
-        PRIMARY KEY (project_id, graph_id, surface_handle, fact_id),
-        FOREIGN KEY (project_id, graph_id, surface_handle)
-          REFERENCES surface_nodes(project_id, graph_id, handle) ON DELETE CASCADE,
-        FOREIGN KEY (project_id, fact_id)
-          REFERENCES nodes(project_id, id) ON DELETE CASCADE
-      );
       CREATE INDEX IF NOT EXISTS idx_surface_nodes_status
         ON surface_nodes(project_id, graph_id, status);
       CREATE INDEX IF NOT EXISTS idx_surface_edges_dst
         ON surface_edges(project_id, graph_id, dst);
-      CREATE INDEX IF NOT EXISTS idx_surface_anchors_fact
-        ON surface_anchors(project_id, fact_id);
       CREATE TABLE IF NOT EXISTS cold_digests (
         id              TEXT    NOT NULL,
         project_id      TEXT    NOT NULL,
@@ -339,7 +325,39 @@ export class Store {
     this.migrateGraphPlanners()
     this.migrateToolCalls()
     this.migrateCommandOutcomes()
+    this.migrateSurfaceTables()
     this.changes.setMaxListeners(0)
+  }
+  private migrateSurfaceTables() {
+    this.db.exec('DROP TABLE IF EXISTS surface_anchors; DROP INDEX IF EXISTS idx_surface_anchors_fact;')
+    const row = this.db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='surface_nodes'").get() as { sql?: string } | undefined
+    if (!row?.sql || row.sql.includes("'invalid'")) return
+    this.db.exec('PRAGMA foreign_keys = OFF')
+    try {
+      this.transaction(() => {
+        this.db.exec(`
+          CREATE TABLE surface_nodes_next (
+            project_id  TEXT    NOT NULL,
+            graph_id    TEXT    NOT NULL,
+            handle      TEXT    NOT NULL,
+            status      TEXT    NOT NULL DEFAULT 'discovered'
+                        CHECK (status IN ('discovered', 'in_progress', 'done', 'hit', 'invalid')),
+            created_at  INTEGER NOT NULL,
+            updated_at  INTEGER NOT NULL,
+            PRIMARY KEY (project_id, graph_id, handle),
+            FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+          );
+          INSERT INTO surface_nodes_next(project_id,graph_id,handle,status,created_at,updated_at)
+          SELECT project_id,graph_id,handle,status,created_at,updated_at FROM surface_nodes;
+          DROP TABLE surface_nodes;
+          ALTER TABLE surface_nodes_next RENAME TO surface_nodes;
+          CREATE INDEX IF NOT EXISTS idx_surface_nodes_status
+            ON surface_nodes(project_id, graph_id, status);
+        `)
+      })
+    } finally {
+      this.db.exec('PRAGMA foreign_keys = ON')
+    }
   }
   private migrateCommandOutcomes() {
     if(this.db.prepare("SELECT 1 FROM metadata WHERE key='tool-command-outcomes' AND value='2'").get())return
@@ -417,7 +435,7 @@ export class Store {
         const step=JSON.parse(String(row.data)) as Step
         if(step.role==='reporter') { step.reportFindingId=step.sourceIds[0]; if(this.project(step.projectId).mode==='benchmark'&&step.status==='pending'&&!step.attempts&&step.creator==='report_finding')step.status='cancelled' }
         step.role=executorRole(this.project(step.projectId).mode)
-        delete step.parentStepId; this.saveNode(step)
+        this.saveNode(step)
         this.event(step.projectId,'legion.role_migrated',step,{reason:'Legacy step role migrated to project executor, native history preserved'})
       }
     })
@@ -549,30 +567,39 @@ export class Store {
     if (kind && value.kind !== kind) throw new HttpError(404, `${kind} not found`)
     return value
   }
-  /** Goal ids of the subtree rooted at goalId (the goal itself and every descendant), for SubGoal-scoped reads. */
-  private goalSubtree(projectId: string, goalId: string): string[] {
-    const goals = this.nodes<Goal>(projectId, ['goal']), subtree = new Set([goalId])
+  /** Goal ids on the lineage path of goalId (ancestors up to root + goalId and every descendant), excluding sibling branches, for path-scoped reads. */
+  goalPath(projectId: string, goalId: string): string[] {
+    const goals = this.nodes<Goal>(projectId, ['goal'])
+    const byId = new Map(goals.map(g => [g.id, g]))
+    const path = new Set([goalId])
+    let parentId = byId.get(goalId)?.parentId ?? null
+    while (parentId && !path.has(parentId)) {
+      path.add(parentId)
+      parentId = byId.get(parentId)?.parentId ?? null
+    }
+    const subtree = new Set([goalId])
     for (const parent of subtree) for (const child of goals) if (child.parentId === parent) subtree.add(child.id)
-    return [...subtree]
+    for (const id of subtree) path.add(id)
+    return [...path]
   }
-  /** SQL + params restricting step/fact/finding rows to a SubGoal subtree: steps by goalId, facts/findings by their producing step's goal (producer-less project-level nodes stay visible). Other kinds are untouched. */
-  private goalScopeClause(projectId: string, goalScope?: string): { sql: string; params: string[] } {
-    if (!goalScope) return { sql: '', params: [] }
-    const subtree = this.goalSubtree(projectId, goalScope), inList = subtree.map(() => '?').join(',')
-    return { sql: ` AND (kind NOT IN ('step','fact','finding') OR (kind='step' AND goal_id IN (${inList})) OR (kind IN ('fact','finding') AND (json_extract(data,'$.stepId') IS NULL OR json_extract(data,'$.stepId') IN (SELECT id FROM nodes WHERE project_id=? AND kind='step' AND goal_id IN (${inList})))))`, params: [...subtree, projectId, ...subtree] }
+  /** SQL + params restricting goal/step/fact/finding rows to the Goal ids of a `goalPath`: steps by goalId, facts/findings by their producing step's goal (producer-less project-level nodes stay visible). Other kinds are untouched. */
+  private goalScopeClause(projectId: string, scope?: string[]): { sql: string; params: string[] } {
+    if (!scope) return { sql: '', params: [] }
+    const inList = scope.map(() => '?').join(',')
+    return { sql: ` AND (kind NOT IN ('goal','step','fact','finding') OR (kind='goal' AND id IN (${inList})) OR (kind='step' AND goal_id IN (${inList})) OR (kind IN ('fact','finding') AND (json_extract(data,'$.stepId') IS NULL OR json_extract(data,'$.stepId') IN (SELECT id FROM nodes WHERE project_id=? AND kind='step' AND goal_id IN (${inList})))))`, params: [...scope, ...scope, projectId, ...scope] }
   }
-  nodes<T extends GraphNode = GraphNode>(projectId: string, kinds: T['kind'][], page?: { offset?: number; limit?: number; context?: boolean; order?: 'oldest'|'newest'; statuses?: string[]; goalScope?: string }): T[] {
+  nodes<T extends GraphNode = GraphNode>(projectId: string, kinds: T['kind'][], page?: { offset?: number; limit?: number; context?: boolean; order?: 'oldest'|'newest'; statuses?: string[]; goalScope?: string[]; excludeInert?: boolean }): T[] {
     this.project(projectId)
     if (!kinds.length) return []
     const placeholders = kinds.map(() => '?').join(',')
     const offset = integer(page?.offset ?? 0, 'node offset'), limit = page?.limit === undefined ? undefined : integer(page.limit, 'node limit', 1)
     const scope = this.goalScopeClause(projectId, page?.goalScope)
-    const sql = `SELECT data FROM nodes WHERE project_id=? AND kind IN (${placeholders}) AND ${ACTIVE_NODE_SQL}${this.graphFilter()}${page?.context ? ' AND '+CONTEXT_FACT_SQL : ''}${page?.statuses?.length ? " AND status IN ("+page.statuses.map(()=>'?').join(',')+")" : ''}${scope.sql} ORDER BY rowid ${page?.order==='newest'?'DESC':'ASC'}${limit === undefined ? '' : ' LIMIT ? OFFSET ?'}`
+    const sql = `SELECT data FROM nodes WHERE project_id=? AND kind IN (${placeholders}) AND ${ACTIVE_NODE_SQL}${this.graphFilter()}${page?.context ? ' AND '+CONTEXT_FACT_SQL : ''}${page?.statuses?.length ? " AND status IN ("+page.statuses.map(()=>'?').join(',')+")" : ''}${page?.excludeInert ? ` AND COALESCE(json_extract(data,'$.creator'),'')!='${INERT_SCAN_CREATOR}'` : ''}${scope.sql} ORDER BY rowid ${page?.order==='newest'?'DESC':'ASC'}${limit === undefined ? '' : ' LIMIT ? OFFSET ?'}`
     const params = [projectId, ...kinds, ...(page?.context ? [projectId, projectId] : []),...(page?.statuses??[]), ...scope.params]
     return (this.db.prepare(sql).all(...(limit === undefined ? params : [...params, limit, offset])) as { data: string }[])
       .map(row => ({ version: 1, ...JSON.parse(row.data) }))
   }
-  nodeCount(projectId: string, kind: GraphNode['kind'], context = false, statuses: string[] = [], goalScope?: string): number {
+  nodeCount(projectId: string, kind: GraphNode['kind'], context = false, statuses: string[] = [], goalScope?: string[]): number {
     this.project(projectId)
     const scope = this.goalScopeClause(projectId, goalScope)
     return Number((this.db.prepare(`SELECT COUNT(*) AS value FROM nodes WHERE project_id=? AND kind=? AND ${ACTIVE_NODE_SQL}${this.graphFilter()}${context ? ' AND '+CONTEXT_FACT_SQL : ''}${statuses.length ? " AND status IN ("+statuses.map(()=>'?').join(',')+")" : ''}${scope.sql}`).get(projectId, kind, ...(context ? [projectId, projectId] : []),...statuses, ...scope.params) as { value: number }).value)
@@ -602,7 +629,7 @@ export class Store {
     }
     const prior = this.stmt('SELECT data FROM nodes WHERE project_id=? AND id=?').get(node.projectId, node.id)
     const previous = prior ? JSON.parse(String(prior.data)) as GraphNode : undefined
-    const refs = node.kind === 'step' ? [node.goalId, ...node.sourceIds, ...node.factIds, ...(node.parentStepId ? [node.parentStepId] : [])] : node.kind === 'goal' ? [...(node.parentId ? [node.parentId] : []), ...node.evidenceIds] : node.kind === 'finding' ? node.factIds : node.kind !== 'fact' && node.stepId ? [node.stepId] : []
+    const refs = node.kind === 'step' ? [node.goalId, ...node.sourceIds, ...node.factIds] : node.kind === 'goal' ? [...(node.parentId ? [node.parentId] : []), ...node.evidenceIds] : node.kind === 'finding' ? node.factIds : node.kind !== 'fact' && node.stepId ? [node.stepId] : []
     const producerIds = node.kind === 'fact' || node.kind === 'finding' ? new Set([...(node.producerStepIds ?? []), ...(node.stepId ? [node.stepId] : [])]) : []
     const referenced = [...refs.map(id => this.node(node.projectId, id)), ...[...producerIds].map(id => this.nodeWithArchivedProducer(node.projectId, id))]
     const main = this.projectGraphs(node.projectId).find(g => g.type === 'main')
@@ -802,7 +829,14 @@ export class Store {
         const completed=previousStatus!==goal.status&&goal.status!=='open'
         if(goal.status==='cancelled'&&task.planner&&!['done','cancelled'].includes(task.planner.status))task.planner.status='cancelled'
         task.status=goal.status==='achieved'?'completed':'active';this.db.prepare('UPDATE project_graphs SET data=? WHERE project_id=? AND id=?').run(JSON.stringify(task),id,task.id)
-        if(goal.status==='cancelled'&&task.taskKey)this.db.prepare("UPDATE legion_tasks SET data=json_remove(data,'$.park','$.startPending','$.startFailures','$.startError') WHERE project_id=? AND task_key=?").run(id,task.taskKey)
+        if(goal.status==='cancelled'&&task.taskKey){
+          const row=this.db.prepare('SELECT data FROM legion_tasks WHERE project_id=? AND task_key=?').get(id,task.taskKey)
+          const data=row?JSON.parse(String(row.data)):{}
+          const hasInstance=this.holdsInstance(id,task)
+          delete data.park;delete data.startPending;delete data.startFailures;delete data.startError;delete data.startRetryAt
+          if(hasInstance)data.releasePending=true
+          if(row||hasInstance)this.db.prepare('INSERT INTO legion_tasks VALUES (?,?,?) ON CONFLICT(project_id,task_key) DO UPDATE SET data=excluded.data').run(id,task.taskKey,JSON.stringify(data))
+        }
         if(completed)this.event(id,'task.completed',null,{projectId:id,graphId:task.id,taskKey:task.taskKey,accepted:null,observedAt:now()})
       }}
       if (goal.status !== 'open') {
@@ -833,53 +867,31 @@ export class Store {
     const run = this.run(runId)
     return { throughEvidenceSeq: run.deliveredEvidenceSeq ?? run.planningEvidenceSeq ?? 0, throughHintSeq: run.deliveredHintSeq ?? run.planningHintSeq ?? 0 }
   }
-  addStep(id: string, input: { description: string; sourceIds: string[]; goalId?: string; creator?: string; priority?: number; executionProfile?: Step['executionProfile']; bootstrap?: boolean; dependsOn?: string[] } & Pick<LegionAssignment, 'role' | 'taskKey' | 'parentStepId' | 'specialist' | 'coverage' | 'reportFindingId' | 'plannerId'>): Step {
+  addStep(id: string, input: { description: string; sourceIds: string[]; goalId?: string; creator?: string; priority?: number; bootstrap?: boolean; dependsOn?: string[] } & Pick<LegionAssignment, 'role' | 'taskKey' | 'coverage' | 'surfaceHandles' | 'reportFindingId' | 'plannerId'>): Step {
     return this.transaction(() => {
       if (isReportStep(input)) this.project(id); else this.writable(id)
       const goal = this.node<Goal>(id, input.goalId ?? this.rootGoalId(id), 'goal')
       const graphId = goal.graphId ?? undefined, goalId = goal.id
       if (!isReportStep(input) && goal.status !== 'open') throw new HttpError(409, 'Goal is closed')
-      const profile = input.executionProfile ?? 'direct'; if (!['direct', 'isolated'].includes(profile)) throw new HttpError(422, 'Invalid execution profile')
       const mode = this.project(id).mode
       if (input.role === 'scout') throw new HttpError(422, `Invalid ${mode} role`)
-      if (mode === 'standard' && input.parentStepId) throw new HttpError(422, 'Standard mode has no executor squads')
       if (input.role !== undefined && input.role !== executorRole(mode)) throw new HttpError(422, `Invalid ${mode} role`)
-      if (input.specialist) input = {...input,role:executorRole(mode)}
-      if (input.role !== undefined || input.taskKey !== undefined || input.parentStepId !== undefined) requiredText(input.taskKey, 'taskKey')
-      if (input.parentStepId) {
-        const parent = this.node<Step>(id, input.parentStepId, 'step')
-        if (parent.taskKey !== input.taskKey) throw new HttpError(422, 'Parent Step belongs to another task')
-      }
+      if (input.role !== undefined || input.taskKey !== undefined) requiredText(input.taskKey, 'taskKey')
       const dependencies = [...new Set(input.dependsOn ?? [])].map(ref => {
         const dependency = this.node<Step>(id, ref, 'step')
         if(dependency.graphId !== graphId) throw new HttpError(422, 'Cross-Graph Step prerequisite')
         if(dependency.deleted) throw new HttpError(422, 'Step prerequisite is deleted')
         return dependency.id
       })
+      const surfaceHandles = input.surfaceHandles?.length ? [...new Set(input.surfaceHandles.map(normalizeSurfaceHandle))] : undefined
       const step: Step = { ...(dependencies.length ? {dependsOn:dependencies} : {}), id: this.next(id, 'step', 'i'), projectId: id, kind: 'step', description: requiredText(input.description, 'description'),
         sourceIds: this.evidenceIds(id, input.sourceIds.map(ref => ref==='origin'?this.originId(id):ref), true), goalId, creator: input.creator ?? (mode==='standard'?'planner':'commander'), priority: integer(input.priority ?? 0, 'priority', -2147483648),
-        status: 'pending', factIds: [], worker: null, executionProfile: profile, attempts: 0,
+        status: 'pending', factIds: [], worker: null, attempts: 0,
         endedAt: null, failure: null, createdAt: now(), bootstrap: input.bootstrap ?? false, planVersion: 1,
-        ...(input.specialist ? { specialist: { name: requiredText(input.specialist.name, 'specialist.name'), responsibilities: requiredText(input.specialist.responsibilities, 'specialist.responsibilities'), capabilities: input.specialist.capabilities.map(c => requiredText(c, 'capability')), scope: requiredText(input.specialist.scope, 'specialist.scope') } } : {}),
-        ...(input.coverage ? { coverage: input.coverage } : {}), ...(input.reportFindingId ? { reportFindingId: input.reportFindingId } : {}), ...(input.plannerId?{plannerId:input.plannerId}:{}), role: input.role ?? executorRole(mode), taskKey: input.taskKey ?? goalId, ...(input.parentStepId ? { parentStepId: input.parentStepId } : {}) }
+        ...(input.coverage ? { coverage: input.coverage } : {}), ...(surfaceHandles ? { surfaceHandles } : {}), ...(input.reportFindingId ? { reportFindingId: input.reportFindingId } : {}), ...(input.plannerId?{plannerId:input.plannerId}:{}), role: input.role ?? executorRole(mode), taskKey: input.taskKey ?? goalId }
       this.saveNode(step)
-      this.initializeTaskTodos(step)
       this.event(id, 'step.added', step, step); return step
     })
-  }
-  private initializeTaskTodos(step: Step) {
-    if (this.project(step.projectId).mode !== 'benchmark' || !step.graphId || step.role === 'scout') return
-    if (step.status === 'cancelled') {
-      const remaining = this.nodes<Step>(step.projectId, ['step']).find(s => s.graphId === step.graphId && s.status !== 'cancelled' && s.role !== 'scout')
-      if (!remaining) return
-      step = remaining
-    }
-    const graph = this.projectGraph(step.projectId, step.graphId!), goal = this.node<Goal>(step.projectId, graph.goalId, 'goal')
-    if (!taskTodoPlanner(step, this) && goal.status === 'open') {
-      this.forGraph(step.projectId, graph.id).addStep(step.projectId, { role: executorRole(this.project(step.projectId).mode), taskKey: step.taskKey,
-        description: 'Plan and maintain task TodoList: ' + goal.description, sourceIds: [graph.originId], goalId: graph.goalId, executionProfile: step.executionProfile })
-    }
-    new CommanderTodos(this, step.projectId).initialize(graph.id, goal.description)
   }
   private checkVersion(node: GraphNode, expected?: number) {
     if (expected !== undefined && integer(expected, 'expectedVersion', 1) !== (node.version ?? 1)) throw new HttpError(409, 'Node version conflict', { current: node })
@@ -889,7 +901,7 @@ export class Store {
       this.writable(id); const step = this.node<Step>(id, stepId, 'step')
       this.checkVersion(step, input.expectedVersion)
       if (step.status === 'done' || step.deleted) throw new HttpError(409, 'Step is already completed or deleted')
-      const definition = input.description !== undefined || input.sourceIds !== undefined || input.goalId !== undefined || input.executionProfile !== undefined
+      const definition = input.description !== undefined || input.sourceIds !== undefined || input.goalId !== undefined
       if (input.mode !== undefined && !['amend', 'replace'].includes(input.mode)) throw new HttpError(422, 'Invalid revision mode')
       if (definition && step.attempts && (!input.mode || input.expectedVersion === undefined)) throw new HttpError(409, 'Claimed Step edits require mode and expectedVersion')
       if (definition && step.status === 'cancelled') throw new HttpError(409, 'Cancelled Step definition is immutable')
@@ -900,16 +912,12 @@ export class Store {
         if (this.node<Goal>(id, input.goalId, 'goal').status !== 'open') throw new HttpError(409, 'Goal is closed')
         next.goalId = input.goalId
       }
-      if (input.executionProfile !== undefined) {
-        if (!['direct', 'isolated'].includes(input.executionProfile)) throw new HttpError(422, 'Invalid execution profile')
-        next.executionProfile = input.executionProfile
-      }
-      if (step.attempts && input.mode === 'amend' && (next.goalId !== step.goalId || next.executionProfile !== step.executionProfile)) throw new HttpError(409, 'Goal and execution permission changes require replace')
+      if (step.attempts && input.mode === 'amend' && next.goalId !== step.goalId) throw new HttpError(409, 'Goal changes require replace')
       if (input.priority !== undefined) next.priority = integer(input.priority, 'priority', -2147483648)
       if (definition && step.attempts && input.mode === 'replace') {
         if (step.bootstrap) throw new HttpError(409, 'Bootstrap cannot be replaced by a planning edit')
         if (input.status !== undefined) throw new HttpError(422, 'Replacement cannot include status')
-        const replacement = this.addStep(id, { description: next.description, sourceIds: next.sourceIds, goalId: next.goalId, priority: next.priority, executionProfile: next.executionProfile, creator: step.creator, dependsOn:step.dependsOn, plannerId:step.plannerId, role:step.role, taskKey:step.taskKey, parentStepId:step.parentStepId, specialist:step.specialist, coverage:step.coverage })
+        const replacement = this.addStep(id, { description: next.description, sourceIds: next.sourceIds, goalId: next.goalId, priority: next.priority, creator: step.creator, dependsOn:step.dependsOn, plannerId:step.plannerId, role:step.role, taskKey:step.taskKey, coverage:step.coverage, surfaceHandles:step.surfaceHandles })
         replacement.replaces = step.id; replacement.replacementPending = true; replacement.status = 'blocked'
         step.status = 'cancelled'; step.replacedBy = replacement.id; step.endedAt = now()
         this.saveNode(step,'step_replaced'); this.event(id, 'step.updated', step, step)
@@ -936,7 +944,9 @@ export class Store {
       if (JSON.stringify(next) === JSON.stringify(step)) return step
       if (definition) next.planVersion = (step.planVersion ?? 1) + 1
       if(input.status==='cancelled'){const prior=this.latestRun(id,step.id);if(prior?.status==='paused'){prior.status=prior.pendingTools.length?'unknown':'cancelled';prior.cancelReason=cancelReason;prior.endedAt=now();this.saveRun(prior);this.event(id,`execute.${prior.status}`,next,{runId:prior.id,cancelReason})}}
-      this.saveNode(next,input.status==='cancelled'?cancelReason:null); this.initializeTaskTodos(next); this.event(id, definition ? 'step.revised' : 'step.updated', next, next); return next
+      this.saveNode(next,input.status==='cancelled'?cancelReason:null); this.event(id, definition ? 'step.revised' : 'step.updated', next, next)
+      if (input.status === 'cancelled') this.settleStepSurfaces(next, 'discovered')
+      return next
     })
   }
   private releaseReplacement(step: Step) {
@@ -953,7 +963,12 @@ export class Store {
       requiredText(resolution, 'resolution')
       run.status = 'cancelled'; run.cancelReason='unknown_resolved'; run.pendingTools = []; run.error = resolution; this.saveRun(run)
       this.event(run.projectId, 'execute.resolved', null, { runId, resolution })
-      if(run.activity==='plan'){const planner=this.assignment(run) as GraphPlanner;planner.status='pending';this.savePlanner(planner);this.forGraph(run.projectId,run.graphId!).event(run.projectId,'hint.added',null,{reason:resolution})}
+      if(run.activity==='plan'){
+        const planner=this.assignment(run) as GraphPlanner
+        if(planner.status==='blocked'&&this.node<Goal>(run.projectId,planner.goalId,'goal').status==='open'){
+          planner.status='pending';this.savePlanner(planner);this.forGraph(run.projectId,run.graphId!).event(run.projectId,'hint.added',null,{reason:resolution})
+        }
+      }
       if (run.stepId) {
         const step=this.node<Step>(run.projectId,run.stepId,'step')
         if(step.status==='blocked'&&this.latestRun(run.projectId,step.id)?.id===run.id){step.status='cancelled';this.saveNode(step,'unknown_resolved');this.event(run.projectId,'step.cancelled',step,{runId,resolution})}
@@ -993,12 +1008,14 @@ export class Store {
       run.processedHintSeq = value; this.saveRun(run)
     })
   }
-  graphDelta(projectId: string, after = 0, limit = 100, runId?: string) {
-    const events = this.events(projectId, integer(after, 'after'), Math.min(100, integer(limit, 'limit', 1)),undefined,true).map(event => ({ ...event, payload: graphEventPayload(event.payload) }))
-    const cursor = events.at(-1)?.id ?? after
-    const changed = [...new Set(events.map(e => e.nodeId).filter((id): id is string => id !== null))]
-    const evidenceSeq = events.reduce((seq, e) => Math.max(seq, Number((e.payload as Record<string, Json>)?.evidenceSeq) || 0), 0)
-    const hintSeq = events.reduce((seq, e) => Math.max(seq, Number((e.payload as Record<string, Json>)?.hintSeq) || 0), 0)
+  graphDelta(projectId: string, after = 0, limit = 100, runId?: string, goalScope?: string[]) {
+    const delivered = this.events(projectId, integer(after, 'after'), Math.min(100, integer(limit, 'limit', 1)),undefined,true).map(event => ({ ...event, payload: graphEventPayload(event.payload) }))
+    // Events outside the Goal path are dropped but still advance the cursor.
+    const cursor = delivered.at(-1)?.id ?? after, touched = [...new Set(delivered.map(e => e.nodeId).filter((id): id is string => id !== null))], scope = this.goalScopeClause(projectId, goalScope)
+    const hidden = new Set(scope.sql && touched.length ? this.db.prepare(`SELECT id FROM nodes WHERE project_id=? AND id IN (${touched.map(() => '?').join(',')}) AND id NOT IN (SELECT id FROM nodes WHERE project_id=?${scope.sql})`).all(projectId, ...touched, projectId, ...scope.params).map(row => String(row.id)) : [])
+    const events = delivered.filter(e => e.nodeId === null || !hidden.has(e.nodeId)), changed = touched.filter(id => !hidden.has(id))
+    const evidenceSeq = delivered.reduce((seq, e) => Math.max(seq, Number((e.payload as Record<string, Json>)?.evidenceSeq) || 0), 0)
+    const hintSeq = delivered.reduce((seq, e) => Math.max(seq, Number((e.payload as Record<string, Json>)?.hintSeq) || 0), 0)
     if (runId) this.transaction(() => {
       const run = this.run(runId)
       if (run.projectId !== projectId || run.status !== 'running') throw new HttpError(409, 'Delta reader has stopped')
@@ -1032,7 +1049,6 @@ export class Store {
       const insertDefault = this.stmt("INSERT OR IGNORE INTO surface_nodes(project_id,graph_id,handle,status,created_at,updated_at) VALUES (?,?,?,'discovered',?,?)")
       const upsertWithStatus = this.stmt('INSERT INTO surface_nodes(project_id,graph_id,handle,status,created_at,updated_at) VALUES (?,?,?,?,?,?) ON CONFLICT(project_id,graph_id,handle) DO UPDATE SET status=excluded.status, updated_at=excluded.updated_at')
       const upsertKeepStatus = this.stmt("INSERT INTO surface_nodes(project_id,graph_id,handle,status,created_at,updated_at) VALUES (?,?,?,'discovered',?,?) ON CONFLICT(project_id,graph_id,handle) DO UPDATE SET updated_at=excluded.updated_at")
-      const insertAnchor = this.stmt('INSERT OR IGNORE INTO surface_anchors(project_id,graph_id,surface_handle,fact_id,created_at) VALUES (?,?,?,?,?)')
       const insertEdge = this.stmt('INSERT OR IGNORE INTO surface_edges(project_id,graph_id,src,dst,rel,created_at) VALUES (?,?,?,?,?,?)')
 
       for (const item of items) {
@@ -1046,13 +1062,6 @@ export class Store {
         }
         if (!existed) created.push(handle)
         touched.add(handle)
-        for (const rawFactId of item.factIds ?? []) {
-          const fid = requiredText(rawFactId, 'factId')
-          const fact = this.node<Fact>(projectId, fid, 'fact')
-          if (!activeEvidence(fact)) throw new HttpError(404, 'Fact not found')
-          if (fact.graphId !== graphId && !isScopeId(fid)) throw new HttpError(422, 'Cross-Graph surface anchor')
-          insertAnchor.run(projectId, graphId, handle, fact.id, ts)
-        }
       }
 
       for (const edge of edges) {
@@ -1091,31 +1100,13 @@ export class Store {
       ? rows.filter(r => rawPrefix.includes(':') ? r.handle.toLowerCase().startsWith(rawPrefix) : surfacePrefix(r.handle) === rawPrefix)
       : rows
 
-    const anchorRows = this.stmt(`SELECT a.surface_handle, a.fact_id, COALESCE(json_extract(n.data,'$.title'), '') AS title
-      FROM surface_anchors a
-      JOIN nodes n ON n.project_id=a.project_id AND n.id=a.fact_id
-      WHERE a.project_id=? AND a.graph_id=? AND COALESCE(json_extract(n.data,'$.deleted'),0)=0 AND json_extract(n.data,'$.superseded') IS NULL
-      ORDER BY a.created_at ASC, a.fact_id ASC`).all(projectId, resolvedGraphId) as Array<{ surface_handle: string; fact_id: string; title: string }>
-
-    const factsByHandle = new Map<string, SurfaceFactRef[]>()
-    for (const row of anchorRows) {
-      const list = factsByHandle.get(row.surface_handle) ?? []
-      list.push({ id: String(row.fact_id), title: String(row.title) })
-      factsByHandle.set(row.surface_handle, list)
-    }
-
-    const nodes: SurfaceNode[] = filteredRows.map(row => {
-      const facts = factsByHandle.get(row.handle) ?? []
-      return {
-        handle: row.handle,
-        status: row.status,
-        prefix: surfacePrefix(row.handle),
-        factIds: facts.map(f => f.id),
-        facts,
-        createdAt: Number(row.created_at),
-        updatedAt: Number(row.updated_at),
-      }
-    })
+    const nodes: SurfaceNode[] = filteredRows.map(row => ({
+      handle: row.handle,
+      status: row.status,
+      prefix: surfacePrefix(row.handle),
+      createdAt: Number(row.created_at),
+      updatedAt: Number(row.updated_at),
+    }))
     const handleSet = new Set(nodes.map(n => n.handle))
     const edgeRows = this.stmt('SELECT src,dst,rel,created_at FROM surface_edges WHERE project_id=? AND graph_id=? ORDER BY created_at ASC, src ASC, dst ASC, rel ASC').all(projectId, resolvedGraphId) as Array<{ src: string; dst: string; rel: string; created_at: number }>
     const edges: SurfaceEdge[] = []
@@ -1125,7 +1116,38 @@ export class Store {
     }
     return { nodes, edges }
   }
-  addFact(id: string, description: string, options: { title?: string; doc?: Evidence; runId?: string; stepId?: string; creator?: string; evidence?: Evidence[]; surfaces?: Array<{ handle: string; status?: SurfaceStatus }> } = {}): Fact {
+  private markStepSurfacesInProgress(step: Step) {
+    if (!step.surfaceHandles?.length || !step.graphId) return
+    const graphId = step.graphId
+    const readStatus = this.stmt('SELECT status FROM surface_nodes WHERE project_id=? AND graph_id=? AND handle=?')
+    const toMark: Array<{ handle: string; status: SurfaceStatus }> = []
+    for (const raw of step.surfaceHandles) {
+      const handle = normalizeSurfaceHandle(raw)
+      const row = readStatus.get(step.projectId, graphId, handle) as { status: SurfaceStatus } | undefined
+      if (!row || row.status === 'discovered') toMark.push({ handle, status: 'in_progress' })
+    }
+    if (toMark.length) this.forGraph(step.projectId, graphId).upsertSurface(step.projectId, { items: toMark }, { graphId, source: `step:${step.id}` })
+  }
+  private settleStepSurfaces(step: Step, settledStatus: 'done' | 'discovered') {
+    if (!step.surfaceHandles?.length || !step.graphId) return
+    // A Run still has to settle after its Project was completed or marked deleting; the surface is read-only by then.
+    if (!['active', 'stopped'].includes(this.project(step.projectId).status)) return
+    const graphId = step.graphId
+    const scoped = this.forGraph(step.projectId, graphId)
+    const activePeers = scoped.nodes<Step>(step.projectId, ['step'], { statuses: ['pending', 'running', 'paused'] })
+      .filter(peer => peer.id !== step.id && peer.surfaceHandles?.length)
+    const claimedByPeer = new Set(activePeers.flatMap(peer => (peer.surfaceHandles ?? []).map(normalizeSurfaceHandle)))
+    const readStatus = this.stmt('SELECT status FROM surface_nodes WHERE project_id=? AND graph_id=? AND handle=?')
+    const toSettle: Array<{ handle: string; status: SurfaceStatus }> = []
+    for (const raw of step.surfaceHandles) {
+      const handle = normalizeSurfaceHandle(raw)
+      if (settledStatus === 'discovered' && claimedByPeer.has(handle)) continue
+      const row = readStatus.get(step.projectId, graphId, handle) as { status: SurfaceStatus } | undefined
+      if (row?.status === 'in_progress') toSettle.push({ handle, status: settledStatus })
+    }
+    if (toSettle.length) scoped.upsertSurface(step.projectId, { items: toSettle }, { graphId, source: `step:${step.id}` })
+  }
+  addFact(id: string, description: string, options: { title?: string; doc?: Evidence; runId?: string; stepId?: string; creator?: string; evidence?: Evidence[] } = {}): Fact {
     return this.transaction(() => {
       this.active(id)
       description = requiredText(description, 'description')
@@ -1143,11 +1165,6 @@ export class Store {
         stepId: step?.id ?? null, ...(options.runId?{producerRunId:options.runId}:{}),creator: options.creator ?? 'execute', evidence, createdAt: now() }
       this.saveNode(fact)
       if (step) { step.factIds.push(fact.id); this.saveNode(step) }
-      if (options.surfaces?.length) {
-        this.upsertSurface(id, {
-          items: options.surfaces.map(s => ({ handle: s.handle, ...(s.status !== undefined ? { status: s.status } : {}), factIds: [fact.id] })),
-        }, { graphId: fact.graphId!, source: options.creator })
-      }
       this.event(id, 'fact.added', fact, fact)
       this.pendingFacts.push(fact)
       return fact
@@ -1275,7 +1292,7 @@ export class Store {
     this.stmt('INSERT INTO runs(id,project_id,step_id,activity,status,data,graph_id) VALUES (?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,data=excluded.data').run(run.id, run.projectId, run.stepId, run.activity, run.status, JSON.stringify(run),run.graphId??null)
     const step = run.stepId ? this.node<Step>(run.projectId, run.stepId, 'step') : undefined
     this.audit({ id: run.id, project_id: run.projectId, intent_id: run.stepId, task_type: run.activity === 'plan' ? plannerRole(project.mode) : step?.role ?? executorRole(project.mode), phase: run.activity,
-      graph_id:run.graphId??null, worker: run.worker, provider: run.provider ?? run.backend, engine: run.backend, model: run.model ?? null, execution_profile: step?.executionProfile ?? 'direct', session_id: run.id,
+      graph_id:run.graphId??null, worker: run.worker, provider: run.provider ?? run.backend, engine: run.backend, model: run.model ?? null, session_id: run.id,
       workspace_kind: 'local', workspace_ref: '', workspace_root: run.workspaceRoot ?? '', status: run.status === 'succeeded' ? 'completed' : run.status,
       ...(run.reasoningEffort === undefined ? {} : { reasoningEffort: run.reasoningEffort }), ...(run.thinkingBudget === undefined ? {} : { thinkingBudget: run.thinkingBudget }),
       started_at: run.startedAt, ended_at: run.endedAt, error: run.error, exit_code: run.status === 'succeeded' ? 0 : null, run_status:run.status, failure_code:run.failureCode??null, cancel_reason:run.cancelReason??null, timed_out:run.timedOut??run.failureCode==='TIMEOUT', cancelled: run.status === 'cancelled',
@@ -1378,7 +1395,7 @@ export class Store {
   assignment(run: Run): TaskAssignment | undefined {
     return run.activity === 'plan' ? this.projectGraph(run.projectId, run.graphId!).planner : run.stepId ? this.node<Step>(run.projectId, run.stepId, 'step') : undefined
   }
-  addPlanner(projectId: string, graphId: string, input: {description:string; executionProfile?:'direct'|'isolated'; priority?:number; sourceIds:string[]}): GraphPlanner {
+  addPlanner(projectId: string, graphId: string, input: {description:string; priority?:number; sourceIds:string[]}): GraphPlanner {
     return this.transaction(() => {
       const graph = this.projectGraph(projectId, graphId)
       this.writable(projectId)
@@ -1387,7 +1404,7 @@ export class Store {
         graph.planner.status='pending';graph.planner.description=requiredText(input.description,'description');this.savePlanner(graph.planner);this.forGraph(projectId,graphId).event(projectId,'hint.added',null,{reason:'Planner reactivated'});return graph.planner
       }
       const planner: GraphPlanner = {id:'planner-'+graphId, projectId, graphId, role:plannerRole(this.project(projectId).mode), taskKey:graph.taskKey??graph.id, description:requiredText(input.description,'description'), goalId:graph.goalId,
-        sourceIds:this.forGraph(projectId,graphId).evidenceIds(projectId,input.sourceIds,true), executionProfile:input.executionProfile??'direct', priority:input.priority??0, status:'pending', cursor:{delivered:0,acknowledged:0},createdAt:now()}
+        sourceIds:this.forGraph(projectId,graphId).evidenceIds(projectId,input.sourceIds,true), priority:input.priority??0, status:'pending', cursor:{delivered:0,acknowledged:0},createdAt:now()}
       this.savePlanner(planner)
       new CommanderTodos(this,projectId).initialize(graphId,this.node<Goal>(projectId,graph.goalId,'goal').description)
       this.forGraph(projectId,graphId).event(projectId,'planner.created',null,{})
@@ -1400,14 +1417,14 @@ export class Store {
         const step = JSON.parse(String(row.data)) as Step
         if (!step.graphId || this.project(step.projectId).mode !== 'benchmark') continue
         const graph = this.projectGraph(step.projectId,step.graphId)
-        if (!graph.planner) this.savePlanner({id:'planner-'+graph.id,projectId:step.projectId,graphId:graph.id,role:'general',taskKey:graph.taskKey!,description:step.description,goalId:step.goalId,sourceIds:step.sourceIds,executionProfile:step.executionProfile,priority:step.priority,status:step.status==='running'?'paused':step.status,handoff:step.handoff,nextWorker:step.nextWorker,cursor:{delivered:0,acknowledged:0},createdAt:step.createdAt})
+        if (!graph.planner) this.savePlanner({id:'planner-'+graph.id,projectId:step.projectId,graphId:graph.id,role:'general',taskKey:graph.taskKey!,description:step.description,goalId:step.goalId,sourceIds:step.sourceIds,priority:step.priority,status:step.status==='running'?'paused':step.status,handoff:step.handoff,nextWorker:step.nextWorker,cursor:{delivered:0,acknowledged:0},createdAt:step.createdAt})
         const planner=this.projectGraph(step.projectId,graph.id).planner!
         planner.legacyAssignments=[...(planner.legacyAssignments??[]),step];this.savePlanner(planner)
         for (const run of this.runs(step.projectId).filter(r=>r.stepId===step.id)) {
           run.stepId=null;run.activity='plan'
           this.db.prepare('UPDATE runs SET step_id=NULL,activity=?,data=? WHERE id=?').run('plan',JSON.stringify(run),run.id)
         }
-        for (const child of this.nodes<Step>(step.projectId,['step']).filter(s=>s.parentStepId===step.id)) { delete child.parentStepId;child.plannerId=graph.planner?.id??'planner-'+graph.id;this.saveNode(child) }
+        for (const child of this.nodes<Step & { parentStepId?: string }>(step.projectId,['step']).filter(s=>s.parentStepId===step.id)) { delete child.parentStepId;child.plannerId=graph.planner?.id??'planner-'+graph.id;this.saveNode(child) }
         this.db.prepare('DELETE FROM nodes WHERE project_id=? AND id=?').run(step.projectId,step.id)
       }
       this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS one_graph_planner ON runs(project_id,graph_id) WHERE activity='plan' AND status IN ('running','paused','unknown')")
@@ -1442,10 +1459,30 @@ export class Store {
     return {events:events.map(event=>({...event,...(event.type==='legion.message'?{message:this.db.prepare('SELECT data FROM legion_messages WHERE project_id=? AND id=?').get(planner.projectId,event.payload.messageId)?.data}:{} )})),cursor,hasMore:!!this.db.prepare('SELECT 1 FROM events WHERE project_id=? AND (graph_id=? OR graph_id IS NULL) AND id>? AND '+STATE_EVENT_SQL+' LIMIT 1').get(planner.projectId,planner.graphId,cursor),acknowledged:planner.cursor.acknowledged}
   }
 
+  private plannerWakeEvent(planner: GraphPlanner, after: number, maxId?: number) {
+    // Messages not addressed to it, its own cancels/replacements and report hints, Worker handoffs, inert Facts,
+    // and Benchmark recoverable execute.failed awaiting Watchdog recovery never wake it.
+    const skipRecoverableFailed = this.project(planner.projectId).mode === 'benchmark'
+      ? `AND NOT (e.type='execute.failed' AND EXISTS (
+          SELECT 1 FROM runs r JOIN nodes s ON s.project_id=r.project_id AND s.id=r.step_id
+          WHERE r.id=json_extract(e.data,'$.runId') AND r.status='failed' AND s.status='blocked'
+            AND json_array_length(r.data,'$.pendingTools')=0
+            AND json_extract(r.data,'$.failureCode') IN (SELECT value FROM json_each('${JSON.stringify(RECOVERABLE_MODEL_FAILURES)}'))
+        ))`
+      : ''
+    return this.db.prepare(`SELECT e.id,e.created_at FROM events e LEFT JOIN nodes n ON n.project_id=e.project_id AND n.id=e.node_id
+      WHERE e.project_id=? AND (e.graph_id=? OR e.graph_id IS NULL) AND e.id>?${maxId===undefined?'':' AND e.id<=?'} ${skipRecoverableFailed} AND (
+        e.type='legion.submission' AND json_extract(e.data,'$.accepted')=1
+        OR e.type IN ('finding.added','fact.added','hint.added','step.cancelled','execute.succeeded','execute.failed','planning.capacity_changed','planner.stalled') AND NOT ${PLANNER_IGNORED_EVENT_SQL}
+        OR e.type='legion.message' AND json_extract(e.data,'$.receiver') IN (SELECT id FROM runs WHERE project_id=e.project_id AND activity='plan' AND json_extract(data,'$.graphId')=?)
+        OR e.type IN ('execute.cancelled','execute.unknown') AND COALESCE(json_extract(e.data,'$.cancelReason'),'') NOT IN ('planner_cancelled','step_replaced','goal_achieved','goal_cancelled','handoff','confirmed_stopped_session')
+      ) ORDER BY e.id LIMIT 1`).get(planner.projectId,planner.graphId,after,...(maxId===undefined?[]:[maxId]),planner.graphId) as { id: number; created_at: string } | undefined
+  }
   completePlanning(runId: string, through: number, state: string) {
     const run = this.run(runId), planner = this.assignment(run) as GraphPlanner
     if (run.activity !== 'plan' || run.status !== 'running') throw new HttpError(409,'Planner is not running')
     if (!Number.isSafeInteger(through) || through < planner.cursor.acknowledged || through > planner.cursor.delivered) throw new HttpError(422,'Acknowledgement exceeds delivered Graph events')
+    if (through < planner.cursor.delivered && this.plannerWakeEvent(planner, through, planner.cursor.delivered)) throw new HttpError(422,`Through ${through} leaves already-delivered wake events unprocessed (delivered=${planner.cursor.delivered}); acknowledge through=${planner.cursor.delivered} after processing them`)
     run.processedGraphCursor=through;this.saveRun(run)
     if(run.challenge)planner.challengedAt=run.startedAt
     planner.handoff=requiredText(state,'state');this.savePlanner(planner)
@@ -1455,14 +1492,7 @@ export class Store {
     const runs=this.forGraph(planner.projectId,planner.graphId).runs(planner.projectId,{activity:'plan',limit:1})
     if(runs.some(r=>['running','unknown'].includes(r.status)))return Infinity
     if(!runs.length||runs.some(r=>r.status==='paused'))return planner.retryAfter??0
-    // Planner-originated events (own messages, cancels/replacements, report hints), Worker handoffs and inert Facts never wake it.
-    const event=this.db.prepare(`SELECT e.created_at FROM events e LEFT JOIN nodes n ON n.project_id=e.project_id AND n.id=e.node_id
-      WHERE e.project_id=? AND (e.graph_id=? OR e.graph_id IS NULL) AND e.id>? AND (
-        e.type='legion.submission' AND json_extract(e.data,'$.accepted')=1
-        OR e.type IN ('finding.added','fact.added','hint.added','step.cancelled','execute.succeeded','execute.failed','planning.capacity_changed','planner.stalled') AND NOT ${PLANNER_IGNORED_EVENT_SQL}
-        OR e.type='legion.message' AND COALESCE(json_extract(e.data,'$.sender'),'') NOT IN (SELECT id FROM runs WHERE project_id=e.project_id AND activity='plan' AND json_extract(data,'$.graphId')=?)
-        OR e.type IN ('execute.cancelled','execute.unknown') AND COALESCE(json_extract(e.data,'$.cancelReason'),'') NOT IN ('planner_cancelled','step_replaced','goal_achieved','goal_cancelled','handoff','confirmed_stopped_session')
-      ) ORDER BY e.id LIMIT 1`).get(planner.projectId,planner.graphId,planner.cursor.acknowledged,planner.graphId)
+    const event=this.plannerWakeEvent(planner,planner.cursor.acknowledged)
     if(runs.at(-1)?.status==='cancelled'&&planner.nextWorker)return planner.retryAfter??0
     if(runs.at(-1)?.status==='failed')return planner.retryAfter??0
     return event?Math.max(planner.retryAfter??0,Date.parse(String(event.created_at))+PLANNER_WAKE_DEBOUNCE_MS):Infinity
@@ -1525,6 +1555,15 @@ export class Store {
       return { factId: fact.id, supersededFindingIds, weakenedFindingIds, cancelledStepIds, reopenedGoalIds, runningStepIds }
     })
   }
+  /** Whether a task's platform container is live, or an execution newer than the last listing may have CLI-started one. */
+  holdsInstance(id: string, graph: ProjectGraph): boolean {
+    if (this.project(id).benchmarkHosts?.[graph.taskKey!]?.length) return true
+    const row = this.db.prepare('SELECT data FROM legion_tasks WHERE project_id=? AND task_key=?').get(id, graph.taskKey!)
+    const { platformInstance, platformObservedAt } = row ? JSON.parse(String(row.data)) : {} as Record<string, any>
+    if (platformInstance === undefined) return false
+    return !['stopped', 'unknown'].includes(platformInstance.status)
+      || this.forGraph(id, graph.id).runs(id, { activity: 'execute' }).some(r => !platformObservedAt || r.endedAt === null || r.endedAt > platformObservedAt)
+  }
   /** Latest scored Flag or accepted stage Goal per Graph; more Facts alone are not progress. */
   graphProgress(projectId: string): Map<string, string> {
     return new Map(this.stmt(`SELECT graph_id,MAX(at) AS at FROM (
@@ -1551,7 +1590,6 @@ export class Store {
         step = this.node<Step>(id, stepId, 'step')
         if (!['pending', 'paused'].includes(step.status) || step.replacementPending || !this.stepReady(step)) throw new HttpError(409, 'Step is not claimable')
         if (!reporting && this.node<Goal>(id, step.goalId, 'goal').status !== 'open') throw new HttpError(409, 'Step goal is closed')
-        this.initializeTaskTodos(step)
       }
       const paused = step?.status === 'paused' ? this.runsByStatus('paused', id).find(r => r.stepId === stepId) : undefined
       if (paused && (paused.worker !== worker.name || paused.backend !== worker.backend)) throw new HttpError(409, 'Resume must keep the original worker and backend')
@@ -1566,7 +1604,7 @@ export class Store {
       run.status = 'running'; run.endedAt = null; delete run.cancelReason; delete run.timedOut
       run.deliveredGraphCursor ??= Number(this.db.prepare('SELECT COALESCE(MAX(id),0) AS value FROM events WHERE project_id=?').get(id)?.value ?? 0)
       this.saveRun(run)
-      if (step) { step.status = 'running'; step.worker = worker.name; if (!paused) step.attempts++; this.saveNode(step) }
+      if (step) { step.status = 'running'; step.worker = worker.name; if (!paused) step.attempts++; this.saveNode(step); this.markStepSurfacesInProgress(step) }
       this.event(id, `${activity}.started`, step ?? null, { runId: run.id, factSeq: run.planningFactSeq, endedSeq: run.planningEndedSeq, criticalSeq: run.planningCriticalSeq }); return run
     })
   }
@@ -1588,7 +1626,7 @@ export class Store {
         const relaying=status==='cancelled'&&planner.status==='parked'&&!!planner.handoffPending
         if(relaying)delete planner.handoffPending
         planner.status = planner.status==='done'?'done':planner.status==='cancelled'?'cancelled':status==='failed'&&!recoverableModelFailure(run.failureCode)&&(planner.failureCount??0)>=3?'blocked':relaying?'pending':planner.status==='parked'?'parked':status === 'succeeded' ? 'pending' : status === 'paused' ? 'paused' : status === 'unknown' ? 'blocked' : 'pending'
-        planner.retryAfter = status === 'failed' ? Date.now() + (recoverableModelFailure(run.failureCode) ? modelRecoveryDelay(planner.failureCount??1) : 5000) : status === 'paused' ? planner.retryAfter : 0
+        planner.retryAfter = status === 'failed' ? Date.now() + (recoverableModelFailure(run.failureCode) ? modelRecoveryDelay(planner.failureCount??1, isPermanentCredentialFailure(run.failureCode) ? 6 : undefined) : 5000) : status === 'paused' ? planner.retryAfter : 0
         this.savePlanner(planner)
         run.status = status; run.error = error; run.endedAt = status === 'paused' ? null : now(); this.saveRun(run)
         this.forGraph(run.projectId,run.graphId!).event(run.projectId, `planner.${status}`, null, { runId })
@@ -1606,7 +1644,8 @@ export class Store {
       if (run.stepId) {
         const step = this.node<Step>(run.projectId, run.stepId, 'step')
         if (!['cancelled', 'parked'].includes(step.status)) step.status = status === 'succeeded' ? 'done' : status === 'paused' ? 'paused' : status === 'cancelled' ? 'cancelled' : 'blocked'
-        step.failure = error; step.endedAt = run.endedAt; this.saveNode(step); this.initializeTaskTodos(step)
+        step.failure = error; step.endedAt = run.endedAt; this.saveNode(step)
+        if (['done', 'cancelled', 'blocked'].includes(step.status)) this.settleStepSurfaces(step, step.status === 'done' ? 'done' : 'discovered')
         this.event(run.projectId, `execute.${status}`, step, { runId, error, cancelReason: run.cancelReason ?? null })
         if (!['running', 'paused', 'unknown'].includes(status)) this.releaseReplacement(step)
       } else {
@@ -1672,12 +1711,6 @@ export class Store {
     this.transaction(() => { const run = this.run(runId); run.pendingTools = run.pendingTools.filter(id => id !== callId); this.saveRun(run); this.metricEnd(runId, callId); this.runEvent(runId, 'tool.ended', data) })
   }
   recover() {
-    this.transaction(() => {
-      for (const project of this.projects().filter(p => p.mode === 'benchmark' && p.status === 'active')) {
-        const tasks = new Map(this.nodes<Step>(project.id, ['step']).filter(s => !s.deleted && s.status !== 'cancelled' && s.role !== 'scout').map(s => [s.graphId, s]))
-        for (const step of tasks.values()) this.initializeTaskTodos(step)
-      }
-    })
     for (const run of this.runsByStatus('running')) this.finishRun(run.id, 'unknown', run.pendingTools.length ? 'Process stopped with an unconfirmed tool result; do not replay automatically' : 'Process stopped before run completion')
   }
 }

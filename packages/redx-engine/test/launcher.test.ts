@@ -22,6 +22,8 @@ test('platform launchers use the native DSH host without Python', () => {
   assert.match(shell, /ENGINE_RUNTIME=.*packages\/redx-engine/)
   assert.match(shell, /REDX_SOURCE_ROOT/)
   assert.match(shell, /REDX_DATA_ROOT/)
+  assert.match(shell, /export DSH_SHELL=/)
+  assert.doesNotMatch(shell, /REDX_PARENT_SHELL/)
   const launcher = readFileSync(path.join(root, 'scripts/run-redx-node.mjs'), 'utf8')
   assert.match(launcher, /database: path\.join\(managed, 'engine\.db'\)/)
   assert.match(launcher, /RedX ready at/)

@@ -1,7 +1,6 @@
 .git
 .gitignore
 .codegraph
-.fast
 .redx
 .redx-secrets
 redx.yaml

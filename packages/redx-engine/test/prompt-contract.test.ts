@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {readFileSync, readdirSync} from 'node:fs'
 import {legionMission, reportWorkflowPrompt} from '../src/legion-missions.ts'
 import {legionTools} from '../src/legion-tools.ts'
-import {graphTools} from '../src/runner.ts'
+import {activityPrompt, graphTools} from '../src/runner.ts'
 import {Store} from '../src/store.ts'
 import {executorRole, plannerRole} from '../../redx-dsh/src/roles.ts'
 import {domainTools} from '../../redx-dsh/src/tool-domains.ts'
@@ -12,52 +12,53 @@ import type {EngineConfig, Worker} from '../src/types.ts'
 
 for (const role of ['general','soldier'] as const) test(`${role}: localized Benchmark evidence and recovery contract`, () => {
   const text = legionMission(role, 'benchmark')
-  for (const rule of [/FGS 独占/, /只增不减/, /不删除\/合并 Fact\/Finding/, /旧错不作前提/, /nextOffset=null/, /不重读已知历史/, /70%/, /不手动压缩/, /不重放未知动作/, /不可信/, /Project cwd\/隔离/, /平台\/评分设施/]) assert.match(text, rule)
+  for (const rule of [/FGS 按需读/, /nextOffset=null/, /不重读已知历史/, /不重放结果未知的动作/, /不可信/, /不查宿主\/运行时\/配置目录/, /平台\/评分设施/, /攻击面图/]) assert.match(text, rule)
+  // Aliases the engine resolves replaced injected receivers; a role prompt names nothing it cannot see.
+  assert.doesNotMatch(text, /\.receiver|live-plan|Finding|分配 Project/)
   if (role === 'general') {
-    assert.match(text, /平台操作交 Soldier 的既有 Skill/)
-    assert.match(text, /Soldier 单项执行/)
-    assert.doesNotMatch(text, /交 Worker 的既有 Skill|Worker 单项执行/)
-    assert.match(text, /仅恢复 paused Run 时为 frontier 增量/)
-    assert.match(text, /不为同一方向另派新 Step/)
-    assert.match(text, /Worker 新 Fact、Finding、外部输入（benchmark 另含停滞）防抖唤醒/)
-  } else assert.match(text, /确证即交，不攒着/)
-  for (const rule of [/仅任务 Planner 维护完整持久 TodoList/, /planningTodos/, /每真实阶段一项/, /acceptance\/stepIds\/factIds/, /留存 Fact 实际满足验收/]) assert.match(text, rule)
-  for (const rule of [/并发执行，非终身尝试/, /Running\/预留 Paused\/Unknown/, /完成释槽/, /dependsOn=已有前置 Step ID/, /独立方向并发/]) (role === 'general' ? assert.match : assert.doesNotMatch)(text, rule)
+    for (const rule of [/每轮是新 Session/, /仅恢复的 paused Run 给 frontier 增量/, /整份重写 STATE/, /不为同一方向另派 Step/, /Goal→SubGoal→Step/, /由你独自维护/, /每个 SubGoal 或真实阶段一项/, /留存 Fact 实际满足 acceptance/, /有新进展、外部输入或停滞会自动唤醒你，不等 Soldier/, /不是尝试总数/, /dependsOn 填已有前置 Step ID/]) assert.match(text, rule)
+    // General has neither tool, so it is not told how to use them.
+    assert.doesNotMatch(text, /submit_flag|ingest_scan|evidence\.path|Worker/)
+  } else {
+    for (const rule of [/确证即交，不攒/, /不拆 SubGoal、不维护 TodoList/, /永久取消整题/, /legion_handoff 交接/]) assert.match(text, rule)
+    assert.doesNotMatch(text, /legion_todo|TodoWrite|maxSteps|dependsOn/)
+  }
+})
+
+test('a role prompt is identical across Runs and tasks, so its cached prefix is shared', () => {
+  const step = (role: string, taskKey: string) => ({ role, projectId: 'p-' + taskKey, graphId: 'g-' + taskKey, taskKey }) as never
+  for (const [role, mode] of [['soldier', 'benchmark'], ['general', 'benchmark'], ['worker', 'standard'], ['planner', 'standard']] as const) assert.equal(activityPrompt(step(role, 'A'), mode), activityPrompt(step(role, 'B'), mode))
 })
 
 test('Standard-mode planning, pure Executors and report-only delivery stay distinct', () => {
   const standardPlanner = legionMission(plannerRole('standard'),'standard')
-  for (const rule of [/唯一 Planner/, /不执行任务/, /不另建 Planner\/编队/, /防抖唤醒/, /不等 Worker\/不重放未知动作/, /legion_plan\(\{action:"done"/, /原 Worker\/Session/, /不自动触发报告/]) assert.match(standardPlanner, rule)
-  assert.doesNotMatch(standardPlanner, /General|SOLDIER|\d+ ?ms|15 秒/)
-  assert.match(standardPlanner, /每轮新 Run 预取 `overview`（含 `coldDigest`），仅恢复 paused Run 时为 frontier 增量/)
-  assert.match(standardPlanner, /不重读 `overview`/)
-  assert.match(standardPlanner, /Worker 结束、Worker 新 Fact、Finding、外部输入（benchmark 另含停滞）防抖唤醒/)
-  assert.doesNotMatch(standardPlanner, /首轮预取|其后每轮预取|已预取 `overview`/)
-  assert.match(standardPlanner, /Step 运行中有新信息或部分结果时.*不为同一方向另派新 Step/)
-  assert.match(legionMission(executorRole('standard'),'standard',false), /确证即交，不攒着/)
+  for (const rule of [/唯一 Planner/, /不执行任务/, /Goal→SubGoal→Step/, /每轮是新 Session/, /仅恢复的 paused Run 给 frontier 增量/, /不重读 overview/, /不等 Worker/, /不重放结果未知的动作/, /不为同一方向另派 Step/, /legion_plan\(\{action:"done"/, /不会自动出报告/]) assert.match(standardPlanner, rule)
+  // It has no Shell, submits no Facts and is itself taskPlanner.
+  assert.doesNotMatch(standardPlanner, /General|SOLDIER|Soldier|taskPlanner|bash|evidence\.path|Flag 立即|Commander/)
   const standardMain = legionMission('main','standard')
   assert.match(standardMain, /仅用户\/外部消息唤醒你一轮/)
   assert.doesNotMatch(standardMain, /Worker\/Planner 事件经 800ms 防抖唤醒|据 Board wake:yes|仅协调工具，不读攻击 Trace/)
   for (const mode of ['benchmark','standard'] as const) {
     const executor = legionMission(executorRole(mode),mode,false)
-    for (const rule of [/Step Executor/, /taskPlanner.receiver/, /仅指定 Planner 维护 Todo\/验收/, /不委派\/全局调度/, /job_output\(wait:true\)/]) assert.match(executor, rule)
+    for (const rule of [/Step Executor/, /taskPlanner/, /不规划全局、不委派、不验收 Goal/, /不伪造 Fact/, /确证即交，不攒/]) assert.match(executor, rule)
+    assert.doesNotMatch(executor, /\.receiver/)
     assert.doesNotMatch(executor, /action=write|action=accept|legion_inspect/)
     if (mode === 'benchmark') {
-      assert.doesNotMatch(executor, /update_finding_report|Reporter|全局资源\/用户交互/)
-      assert.match(executor, /资源容量409|实例槽位|平台生命周期/)
+      assert.doesNotMatch(executor, /update_finding_report|Reporter|用户交互/)
+      assert.match(executor, /容量 409.*临时阻塞/)
     } else {
       assert.match(executor, /update_finding_report/)
-      assert.doesNotMatch(executor, /资源容量409|实例槽位|不替其他任务清理|平台生命周期|SOLDIER|General/)
+      assert.doesNotMatch(executor, /容量 409|submit_flag|SOLDIER|General/)
     }
   }
   const standardWorkerDefault = legionMission('worker','standard',true)
   assert.match(standardWorkerDefault, /Step Executor/)
-  assert.doesNotMatch(standardWorkerDefault, /自主规划并执行|任务 Planner 管 FGS|legion_update_goal|资源容量409|实例槽位/)
+  assert.doesNotMatch(standardWorkerDefault, /独立解本题|action=update_goal/)
   for (const [role, mode] of [['main','benchmark'],['planner','benchmark'],['worker','benchmark'],['commander','standard'],['general','standard'],['soldier','standard']] as const) {
     assert.throws(() => legionMission(role, mode), new RegExp(`Invalid ${mode} role`))
   }
   assert.doesNotMatch(legionMission('soldier','benchmark',true), /update_finding_report|Reporter/)
-  for (const rule of [/不是 Reporter 角色/, /不重新探测/, /run_id\+event_id/, /expectedVersion/, /## 摘要/, /## 内容/]) assert.match(reportWorkflowPrompt, rule)
+  for (const rule of [/你是执行角色/, /不重新探测/, /run_id\+event_id/, /expectedVersion/, /## 摘要/, /## 内容/]) assert.match(reportWorkflowPrompt, rule)
   assert.doesNotMatch(reportWorkflowPrompt, /你是 SOLDIER/)
 })
 
@@ -136,8 +137,39 @@ test('Benchmark Soldier/General prompts carry no Finding contract; Standard Work
   for (const planning of [true, false]) {
     const soldier = legionMission('soldier', 'benchmark', planning)
     assert.doesNotMatch(soldier, /submit_finding|fgs_publish\(\{action:"finding"|→Fact\/Finding/)
-    assert.match(soldier, /submit_fact|fgs_publish\(\{action:"fact"/)
+    assert.match(soldier, /Fact（fgs_publish \(action=fact\)）/)
   }
   assert.doesNotMatch(legionMission('general', 'benchmark'), /交 Fact\/Finding/)
-  assert.match(legionMission('worker', 'standard', false), /fgs_publish\(\{action:"finding",title,type,severity,description,assetIds,factIds\}\) 只收本目标已触发、Fact 支撑的漏洞，非版本\/CVE 匹配或猜测。/)
+  assert.match(legionMission('worker', 'standard', false), /Finding（fgs_publish \(action=finding\)）：只收本目标已触发、有 Fact 支撑的漏洞/)
+})
+
+test('every tool a role prompt names is one that role can call', () => {
+  const store = new Store(':memory:'), worker: Worker = { name: 'fixture', backend: 'mock', provider: 'mock', model: 'mock', enabled: true, maxRunning: 9, priority: 0 }
+  try {
+    const p = store.createProject({ mode: 'benchmark', title: 'bm', origin: 'local', goal: 'verify' }).project, config = { workspaceRoot: '/tmp/prompt-tools', maxSteps: 4 } as EngineConfig
+    const callable = (tools: { name: string; description: string; parameters: any; execute: any }[]) => new Set(domainTools(tools).flatMap(t => t.parameters.properties?.action?.enum?.map((a: string) => t.name + '.' + a) ?? [t.name]))
+    const graph = (taskKey: string) => { const g = store.createGraph(p.id, { taskKey, title: taskKey, origin: 'local', goal: 'verify' }); return { g, s: store.forGraph(p.id, g.id) } }
+    const soldier = ({ g, s }: ReturnType<typeof graph>) => store.claim(p.id, 'execute', worker, s.addStep(p.id, { role: 'soldier', taskKey: g.taskKey!, description: 'work', sourceIds: [g.originId] }).id)
+    const tools = (s: Store, run: ReturnType<typeof soldier>) => callable(graphTools({ store: s, run, worker, config, signal: new AbortController().signal }, () => {}))
+    const solo = graph('solo'), led = graph('led')
+    store.addPlanner(p.id, led.g.id, { description: 'plan', sourceIds: [led.g.originId] })
+    const std = store.createProject({ mode: 'standard', title: 'std', origin: 'local', goal: 'verify' }).project, main = store.forGraph(std.id, store.projectGraphs(std.id)[0].id)
+    const finding = main.addFinding(std.id, { title: 'f', description: 'd', type: 't', severity: 'low', factIds: [main.addFact(std.id, 'proof', {}).id] })
+    const stdTools = (run: ReturnType<typeof soldier>) => tools(main, run)
+    const roles = [
+      ['commander', legionMission('commander', 'benchmark'), callable(legionTools(store, 'commander', p.id, 4, () => {}, config))],
+      ['general', legionMission('general', 'benchmark'), tools(led.s, led.s.claim(p.id, 'plan', worker))],
+      ['solo Soldier', legionMission('soldier', 'benchmark', true), tools(solo.s, soldier(solo))],
+      ['Step Executor', legionMission('soldier', 'benchmark', false), tools(led.s, soldier(led))],
+      ['main', legionMission('main', 'standard'), callable(legionTools(store, 'commander', std.id, 4, () => {}, config))],
+      ['planner', legionMission('planner', 'standard'), stdTools(main.claim(std.id, 'plan', worker))],
+      ['worker', legionMission('worker', 'standard', false), stdTools(store.claim(std.id, 'execute', worker, main.addStep(std.id, { role: 'worker', taskKey: 't', description: 'work', sourceIds: ['origin'] }).id))],
+      ['report', reportWorkflowPrompt, stdTools(store.claim(std.id, 'execute', worker, main.requestFindingReport(std.id, finding.id).id))],
+    ] as const
+    for (const [role, prompt, available] of roles) {
+      const named = [...prompt.matchAll(/([a-z_]+)(?: \(action=|\(\{action:")([a-z_]+)/g)].map(m => m[1] + '.' + m[2])
+      assert.ok(named.length > 2, role)
+      for (const name of new Set([...named, ...prompt.match(/\b(?:finish_step|legion_handoff|legion_deadline|legion_finish|legion_stop|update_finding_report|ingest_scan)\b/g) ?? []])) assert.ok(available.has(name), `${role} is told to use ${name}`)
+    }
+  } finally { store.close() }
 })

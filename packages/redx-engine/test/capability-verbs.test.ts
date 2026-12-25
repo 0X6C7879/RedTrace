@@ -292,10 +292,11 @@ test('live DSH Worker session hides post-exploitation domains initially and unlo
         toolCalls = [
           { index: 0, id: 'tc-listener', type: 'function', function: { name: 'c2_manage', arguments: JSON.stringify({ action: 'listener', listener_type: 'http_beacon', name: 'l1', bind_host: '127.0.0.1', bind_port: 0 }) } },
           { index: 1, id: 'tc-webshell', type: 'function', function: { name: 'resource_manage', arguments: JSON.stringify({ action: 'register', kind: 'webshell', name: 'ws1', target: 'http://127.0.0.1/sh.php' }) } },
+          { index: 2, id: 'tc-proof', type: 'function', function: { name: 'bash', arguments: JSON.stringify({ command: 'printf unlocked > proof.txt', description: 'Write fixture proof' }) } },
         ]
       } else if (turns.length === 2) {
         toolCalls = [
-          { index: 0, id: 'tc-fact', type: 'function', function: { name: 'fgs_publish', arguments: JSON.stringify({ action: 'fact', title: 'unlocked', description: 'verified dynamic unlock', evidence: [{ description: 'local fixture' }] }) } },
+          { index: 0, id: 'tc-fact', type: 'function', function: { name: 'fgs_publish', arguments: JSON.stringify({ action: 'fact', title: 'unlocked', description: 'verified dynamic unlock', evidence: [{ path: 'proof.txt' }] }) } },
         ]
       } else {
         toolCalls = [
@@ -320,7 +321,7 @@ test('live DSH Worker session hides post-exploitation domains initially and unlo
     const graph = store.createGraph(project.id, { taskKey: 'unlock', title: 'unlock', origin: 'local fixture', goal: 'verify dynamic unlock' })
     const scoped = store.forGraph(project.id, graph.id)
     store.addPlanner(project.id, graph.id, { description: 'general', sourceIds: [graph.originId] })
-    const step = scoped.addStep(project.id, { role: 'soldier', taskKey: 'unlock', description: 'verify dynamic unlock', sourceIds: [graph.originId], goalId: graph.goalId, specialist: { name: 'spec', responsibilities: 'verify', capabilities: ['shell'], scope: 'local' } })
+    const step = scoped.addStep(project.id, { role: 'soldier', taskKey: 'unlock', description: 'verify dynamic unlock', sourceIds: [graph.originId], goalId: graph.goalId })
     store.close()
 
     const freePort = await new Promise<number>((resolve, reject) => {

@@ -25,11 +25,10 @@ function readWorkerIndex(store: Store, projectId: string) {
   const indexed = positions.map(row => {
     const step = row.activity === 'plan' ? planners.get(String(row.graph_id)) : steps.get(String(row.step_id))
     if (!step) throw new HttpError(404, 'Run assignment not found')
-    const specialist = 'specialist' in step ? step.specialist : undefined
-    const label = specialist?.name ?? ({soldier:'Soldier',general:'General',scout:'Scout',reporter:'Reporter',worker:'Worker',main:'Main',planner:'Planner'}[step.role??'soldier'])
+    const label = {soldier:'Soldier',general:'General',scout:'Scout',reporter:'Reporter',worker:'Worker',main:'Main',planner:'Planner'}[step.role??'soldier']
     const key = JSON.stringify([row.graph_id, label]), ordinal = (counts.get(key) ?? 0) + 1
     counts.set(key, ordinal)
-    return { id: String(row.id), cursor: Number(row.rowid), status: row.status, step, specialist, label, key, ordinal }
+    return { id: String(row.id), cursor: Number(row.rowid), status: row.status, step, label, key, ordinal }
   })
   return indexed.map(w => ({ ...w, label: counts.get(w.key)! > 1 ? w.label + w.ordinal : w.label }))
 }
@@ -50,7 +49,7 @@ export function readWorkerInstances(store: Store, projectId: string, page?: Work
   const at = Date.now()
   const workers = visible.map(w => {
     const run = details.get(w.id)!, step = w.step
-    return { ...run, cursor: w.cursor, role: step.role, label: w.label, specialist: w.specialist, mission: step.description, taskKey: step.taskKey,
+    return { ...run, cursor: w.cursor, role: step.role, label: w.label, mission: step.description, taskKey: step.taskKey,
       handoff: run.handoff ?? step.handoff, facts: evidence.get(run.id) ?? 0,
       tokens: run.inputTokens + run.outputTokens + run.cacheReadTokens + run.cacheWriteTokens,
       elapsedMs: Math.max(0, (run.endedAt ? Date.parse(run.endedAt) : at) - Date.parse(run.startedAt)) }
@@ -67,7 +66,7 @@ export function projectWorkbench(store:Store,legion:LegionStore,id:string,summar
     const titles = new Map(graphs.map(g => [g.id, g.title]))
     const goals=store.nodes<Goal>(id,['goal']),steps=store.nodes<Step>(id,['step'])
     const findings=store.nodes<Finding>(id,['finding']).filter(activeEvidence)
-    return {project,graphs,workers,...(summary?{workerNextBefore:nextBefore}:{}),usage:tokenUsage(store,id),pendingAgents:steps.filter(s=>s.status==='pending'&&!activeSteps.has(s.id)).map(s=>({stepId:s.id,graphId:s.graphId,role:s.role,specialist:s.specialist,title:s.specialist?.name??s.role??'Soldier',taskTitle:titles.get(s.graphId!),waitingReason:store.stepReady(s)?'等待执行额度':'等待前置证据',mission:s.description})),goals,steps,findings,todos:project.mode==='standard'?legion.planningTodos(id).list(graphs[0].id):[],
+    return {project,graphs,workers,...(summary?{workerNextBefore:nextBefore}:{}),usage:tokenUsage(store,id),pendingAgents:steps.filter(s=>s.status==='pending'&&!activeSteps.has(s.id)).map(s=>({stepId:s.id,graphId:s.graphId,role:s.role,title:s.role??'Soldier',taskTitle:titles.get(s.graphId!),waitingReason:store.stepReady(s)?'等待执行额度':'等待前置证据',mission:s.description})),goals,steps,findings,todos:project.mode==='standard'?legion.planningTodos(id).list(graphs[0].id):[],
       conversations:project.mode==='benchmark'?graphs.filter(g=>g.type==='benchmark_task').map(g=>({id:g.id,title:g.title,graphId:g.id,running:activeGraphs.has(g.id),updatedAt:g.updatedAt})):workers.map(w=>({id:w.id,title:w.label,runId:w.id,graphId:w.graphId,running:w.status==='running',updatedAt:w.endedAt??w.startedAt}))}
 }
 export function workbenchRoutes(router:Router,store:Store,legion:LegionStore) {

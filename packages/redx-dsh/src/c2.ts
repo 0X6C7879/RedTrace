@@ -24,7 +24,7 @@ export function apply(ctx: ToolContext, config: { types?: TaskType[]; toolEnable
   })
   definitions.push({
     name: 'c2_listener_create',
-    description: "创建共享 C2 listener。listener_type 支持 http_beacon/https_beacon/tcp_reverse/tcp_bind/external_c2；TCP 用 bind_host/bind_port，beacon 用 callback_host。external_c2 仅注册 adapter_endpoint，须显式读取会话并用 resource_register 注册 connection_type=external_c2、secret.endpoint=<adapter>/execute。TCP/beacon 连入后可作 remote.command 通道。",
+    description: "创建共享 C2 listener（http/https_beacon 用 callback_host，tcp_* 用 bind_host/bind_port，external_c2 注册 adapter_endpoint 后用 resource_register 登记会话）。",
     parameters: {
       type: 'object',
       properties: {
@@ -67,7 +67,7 @@ export function apply(ctx: ToolContext, config: { types?: TaskType[]; toolEnable
   })
   definitions.push({
     name: 'c2_session_create',
-    description: "注册 SSH/Evil-WinRM/PsExec/WMI/自定义命令会话：target 加 secret_type 材料（password/hash/private_key_path）或 credential_id。注册≠认证/连接成功；凭据须有具体来源，不批量猜测。同凭据复用资源，用 remote_session_probe 验证。AUTH_FAILED 后停止该认证分支，有新凭据证据才继续；改名/重注册不能修复失败。",
+    description: "注册直连会话（SSH/Evil-WinRM/PsExec/WMI/custom），传 secret 或 credential_id；用 remote_session_probe 验证，AUTH_FAILED 停该分支，不批量猜凭据。",
     parameters: {
       type: 'object',
       properties: {
@@ -108,7 +108,7 @@ export function apply(ctx: ToolContext, config: { types?: TaskType[]; toolEnable
   })
   definitions.push({
     name: 'c2_credential_create',
-    description: "注册共享凭据（host/web/database/Active Directory/cloud/ssh_key/token/certificate/hash/ticket/custom）；secret 仅存服务端供终端/Worker 复用，会话用 credential_id 引用。",
+    description: "注册共享凭据（secret 留服务端，会话用 credential_id 引用）。",
     parameters: {
       type: 'object',
       properties: {
@@ -140,7 +140,7 @@ export function apply(ctx: ToolContext, config: { types?: TaskType[]; toolEnable
   })
   definitions.push({
     name: 'c2_profile_create',
-    description: "注册共享流量 profile（User-Agent、beacon URI、jitter、响应头）；listener 用 profile_id 引用。",
+    description: "注册共享流量 profile（UA/beacon URI/jitter/响应头），listener 用 profile_id 引用。",
     parameters: {
       type: 'object',
       properties: {
@@ -174,7 +174,7 @@ export function apply(ctx: ToolContext, config: { types?: TaskType[]; toolEnable
   })
   definitions.push({
     name: 'c2_listener_kinds',
-    description: "列出 C2 listener 兼容的 oneliner 类型及 Shell/平台。",
+    description: "列 listener 兼容的 oneliner 类型。",
     parameters: {
       type: 'object',
       properties: { listener_id: text },
@@ -189,7 +189,7 @@ export function apply(ctx: ToolContext, config: { types?: TaskType[]; toolEnable
   })
   definitions.push({
     name: 'c2_payload_oneliner',
-    description: "生成并注册 listener 的 oneliner Payload；先用 c2_listener_kinds 查合法类型。",
+    description: "生成并注册 oneliner Payload（先查 c2_listener_kinds）。",
     parameters: {
       type: 'object',
       properties: { listener_id: text, kind: text, callback_host: { type: 'string' } },
@@ -207,7 +207,7 @@ export function apply(ctx: ToolContext, config: { types?: TaskType[]; toolEnable
   })
   definitions.push({
     name: 'c2_payload_build',
-    description: "编译并注册 listener 的 Go beacon；服务端需 Go 工具链。",
+    description: "编译并注册 Go beacon（服务端需 Go 工具链）。",
     parameters: {
       type: 'object',
       properties: {
@@ -231,7 +231,7 @@ export function apply(ctx: ToolContext, config: { types?: TaskType[]; toolEnable
   })
   definitions.push({
     name: 'c2_payload_external',
-    description: "通过 external_c2 listener 的 adapter 生成并注册 Payload；listener 必须有 adapter endpoint。",
+    description: "经 external_c2 adapter 生成并注册 Payload。",
     parameters: {
       type: 'object',
       properties: { listener_id: text, format: text, options: { type: 'object', additionalProperties: true } },

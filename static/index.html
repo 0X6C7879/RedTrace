@@ -181,7 +181,7 @@
   <section x-show="appPage==='workspace' && view==='benchmark'" x-cloak class="legion-console project-workbench" aria-label="Project 工作台">
     <header class="wb-project-header"><button class="legion-button" @click="backToList()">← 任务</button><div><small x-text="workbench?.project.mode==='standard'?'STANDARD · 单任务':'BENCHMARK · 多题协作'"></small><h1 id="legion-title" x-text="legionProjectTitle(legionProjectId)"></h1></div><span class="legion-badge" x-text="commanderError() ? '调度失败' : legionStatus(workbench?.project.status)"></span><div class="wb-token-summary wb-time-summary" aria-label="运行时长" title="运行时长仅计进行中的时间"><small>运行</small><strong x-text="projectRunText(workbench?.project)"></strong><span x-show="legion?.campaign?.deadline" :data-phase="legion?.campaign?.phase"><small>剩余</small><strong x-text="deadlineText(legion?.campaign)"></strong></span></div><div class="wb-token-summary" aria-label="本任务 Token 消耗" title="本任务累计，含缓存，非费用"><small>TOKEN</small><template x-for="g in tokenGroups(usageRows(workbench?.usage))" :key="g.key"><span :class="'provider-'+g.key" :title="g.title"><i class="rt-token-dot" :class="'provider-dot-'+g.key" aria-hidden="true"></i><strong x-text="formatTokens(g.total)"></strong></span></template><span><b>共</b><strong x-text="formatTokens(workbench?.usage?.total)"></strong></span></div><div class="wb-project-actions"><button class="legion-button" x-show="workbench?.project.status==='active'&&!commanderError()" :disabled="legionPending['/v2/legion/pause']" @click="legionAction('/v2/legion/pause',{},'已停止执行')" x-text="legionPending['/v2/legion/pause']?'停止中…':'停止'"></button><button class="legion-button" x-show="workbench?.project.status==='stopped'||commanderError()" :disabled="legionPending['/v2/legion/resume']" @click="legionAction('/v2/legion/resume',{},'已核验并继续')" x-text="legionPending['/v2/legion/resume']?'恢复中…':'继续'"></button></div><button class="legion-button" @click="loadLegion()">刷新</button></header>
     <p class="console-note wb-action-notice" role="status" x-show="legionNotice" x-text="legionNotice"></p>
-    <nav class="wb-project-tabs" aria-label="Project 页面"><button :aria-pressed="legionPanel==='commander'" @click="legionPanel='commander';loadConversation()" >会话</button><button x-show="workbench?.project.mode==='benchmark'" :aria-pressed="legionPanel==='tasks'" @click="legionPanel='tasks'">题目总览</button><button x-show="workbench?.project.mode==='standard'" @click="openProject(legionProjectId,workbench.graphs[0].id)">FGS 图</button><button :aria-pressed="legionPanel==='findings'" @click="legionPanel='findings'">发现</button><button :aria-pressed="legionPanel==='knowledge'" @click="legionPanel='knowledge'" x-text="workbench?.project.mode==='standard'?'成果与复盘':'经验与复盘'"></button></nav>
+    <nav class="wb-project-tabs" aria-label="Project 页面"><button :aria-pressed="legionPanel==='commander'" @click="legionPanel='commander';loadConversation()" >会话</button><button x-show="workbench?.project.mode==='benchmark'" :aria-pressed="legionPanel==='tasks'" @click="legionPanel='tasks'">题目总览</button><button x-show="workbench?.project.mode==='standard'" @click="openProject(legionProjectId,workbench.graphs[0].id)">FGS 图</button><button x-show="workbench?.project.mode==='standard'" :aria-pressed="legionPanel==='findings'" @click="legionPanel='findings'">发现</button><button :aria-pressed="legionPanel==='knowledge'" @click="legionPanel='knowledge'" x-text="workbench?.project.mode==='standard'?'成果与复盘':'经验与复盘'"></button></nav>
     <p class="console-error" role="alert" x-show="legionError" x-text="legionError"></p>
     <p class="console-error" role="alert" x-show="commanderError()" x-text="'调度已停止：'+commanderError()"></p>
     <div x-show="legionPanel==='commander'" class="wb-layout">
@@ -632,7 +632,7 @@
   <button type="button" class="text-brand-600" @click="backFromGraph()">返回工作台</button>
 </div>
 <template x-if="view === 'graph' && fgs && !fgsLoadMessage">
-<div class="flex-1 flex flex-col overflow-hidden"><nav class="wb-project-tabs" aria-label="Project 页面"><button @click="openCommander(selectedProjectId)" >会话</button><button x-show="project.project.mode==='benchmark'" @click="openCommander(selectedProjectId).then(()=>legionPanel='tasks')">题目总览</button><button aria-pressed="true">FGS 图</button><button @click="openCommander(selectedProjectId).then(()=>legionPanel='findings')">发现</button><button @click="openCommander(selectedProjectId).then(()=>legionPanel='knowledge')" x-text="project.project.mode==='standard'?'成果与复盘':'经验与复盘'"></button><button class="ml-auto" @click="openHintModal()">添加 Hint</button></nav>
+<div class="flex-1 flex flex-col overflow-hidden"><nav class="wb-project-tabs" aria-label="Project 页面"><button @click="openCommander(selectedProjectId)" >会话</button><button x-show="project.project.mode==='benchmark'" @click="openCommander(selectedProjectId).then(()=>legionPanel='tasks')">题目总览</button><button aria-pressed="true">FGS 图</button><button x-show="project.project.mode==='standard'" @click="openCommander(selectedProjectId).then(()=>legionPanel='findings')">发现</button><button @click="openCommander(selectedProjectId).then(()=>legionPanel='knowledge')" x-text="project.project.mode==='standard'?'成果与复盘':'经验与复盘'"></button><button class="ml-auto" @click="openHintModal()">添加 Hint</button></nav>
   <header class="fgs-header bg-white/80 backdrop-blur border-b border-slate-200/60 px-4 py-2.5 flex items-center gap-3 shrink-0 z-20">
     <button @click="backFromGraph()" aria-label="返回工作台" class="p-1.5 rounded-lg hover:bg-slate-100 transition text-slate-400 hover:text-slate-600">
       <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M15 19l-7-7 7-7"/></svg>
@@ -711,7 +711,7 @@
       <section x-show="fgsMode==='surface'" x-cloak class="fgs-overview absolute inset-0 z-0" aria-label="攻击面 3D 结构图">
         <div id="fgsOverview" role="img" tabindex="0" :aria-label="`攻击面 3D 结构图：${(fgs?.surface?.nodes||[]).length} 个资产节点，${(fgs?.surface?.edges||[]).length} 条结构边`" aria-describedby="fgsOverviewHelp" @keydown.home.prevent="fitOverview()"></div>
         <p x-show="overviewMessage" role="status" class="fgs-empty" x-text="overviewMessage"></p>
-        <p x-show="!overviewMessage && !(fgs?.surface?.nodes||[]).length" class="fgs-empty"><span><b>尚无攻击面节点</b>Planner / Worker 调用 mark_surface、submit_fact(surfaces) 或 ingest_scan 记录资产后，这里以 3D 结构图展示四态状态、层次边与可达路径。</span></p>
+        <p x-show="!overviewMessage && !(fgs?.surface?.nodes||[]).length" class="fgs-empty"><span><b>尚无攻击面节点</b>Planner / Worker 调用 mark_surface 或 ingest_scan 随手记录资产后，这里以 3D 结构图展示五态状态、层次边与可达路径。</span></p>
         <div class="fgs-surface-top" x-show="(fgs?.surface?.nodes||[]).length">
           <div class="fgs-hud fgs-surface-filters" role="group" aria-label="按攻击面状态筛选">
             <button type="button" @click="setSurfaceStatusFilter('all')" :aria-pressed="surfaceStatusFilter==='all'"><span>全部</span><b x-text="surfaceStatusCounts().all"></b></button>
@@ -721,9 +721,9 @@
           </div>
           <div class="fgs-overview-search">
             <label for="fgsOverviewSearch" class="sr-only">搜索攻击面节点</label>
-            <input id="fgsOverviewSearch" type="search" x-model="overviewQuery" placeholder="搜索 handle、前缀或关联 Fact…" autocomplete="off" @keydown.escape="overviewQuery=''" @keydown.enter.prevent="if(overviewSearchResults().length){focusOverviewNode(overviewSearchResults()[0].handle);overviewQuery=''}">
+            <input id="fgsOverviewSearch" type="search" x-model="overviewQuery" placeholder="搜索 handle、前缀或状态…" autocomplete="off" @keydown.escape="overviewQuery=''" @keydown.enter.prevent="if(overviewSearchResults().length){focusOverviewNode(overviewSearchResults()[0].handle);overviewQuery=''}">
             <div x-show="overviewQuery.trim()" x-cloak class="fgs-overview-results" aria-label="攻击面节点搜索结果">
-              <template x-for="node in overviewSearchResults()" :key="node.handle"><button type="button" @click="focusOverviewNode(node.handle);overviewQuery=''"><strong x-text="node.handle"></strong><span x-text="`${surfaceStatusLabel(node.status)} · ${node.prefix}${node.facts?.length ? ' · ' + node.facts[0].title : ''}`"></span></button></template>
+              <template x-for="node in overviewSearchResults()" :key="node.handle"><button type="button" @click="focusOverviewNode(node.handle);overviewQuery=''"><strong x-text="node.handle"></strong><span x-text="`${surfaceStatusLabel(node.status)} · ${node.prefix}`"></span></button></template>
               <p x-show="!overviewSearchResults().length" role="status">没有匹配的攻击面节点</p>
             </div>
           </div>
@@ -735,7 +735,7 @@
           </div>
           <div x-show="more" x-cloak>
             <div class="fgs-legend-row"><b>结构边</b><span><i class="fgs-line"></i>contains</span><span><i class="fgs-line" data-tone="reaches"></i>reaches（粒子）</span><span><i class="fgs-line" data-tone="auth"></i>auth_to（粒子）</span></div>
-            <p id="fgsOverviewHelp" class="fgs-legend-help">拖动旋转 · 滚轮缩放 · 右键平移 · 点击节点查看邻接边与锚定 Fact · Home 适配全图<br>有边节点呈 3D 链路，无边孤立节点按 handle 前缀自然聚团。</p>
+            <p id="fgsOverviewHelp" class="fgs-legend-help">拖动旋转 · 滚轮缩放 · 右键平移 · 点击节点查看邻接边 · Home 适配全图<br>有边节点呈 3D 链路，无边孤立节点按 handle 前缀自然聚团。</p>
           </div>
         </div>
       </section>
@@ -748,14 +748,14 @@
 
     <!-- Side panel -->
     <div class="fgs-side-panel border-l border-slate-200/60 bg-white flex flex-col overflow-hidden shrink-0 relative z-20" :style="{ width: sidePanelWidth + 'px', minWidth: sidePanelWidth + 'px', flexBasis: sidePanelWidth + 'px' }">
-      <nav class="fgs-panel-tabs flex border-b border-slate-100 shrink-0" aria-label="FGS 详情面板"><template x-for="tab in [{id:'detail',title:'节点详情'},{id:'steps',title:'执行动态'},{id:'workers',title:'执行成员'},{id:'findings',title:'发现'}]" :key="tab.id"><button :aria-pressed="sideTab===tab.id" @click="sideTab=tab.id;fgsPanelOpen=true;if(tab.id==='workers')loadGraphWorkerRuns()" :class="sideTab===tab.id?'text-brand-600 border-b-2 border-brand-500':'text-slate-400'" x-text="tab.title"></button></template></nav>
+      <nav class="fgs-panel-tabs flex border-b border-slate-100 shrink-0" aria-label="FGS 详情面板"><template x-for="tab in [{id:'detail',title:'节点详情'},{id:'steps',title:'执行动态'},{id:'workers',title:'执行成员'},{id:'findings',title:'发现'}]" :key="tab.id"><button x-show="tab.id!=='findings'||project.project.mode==='standard'" :aria-pressed="sideTab===tab.id" @click="sideTab=tab.id;fgsPanelOpen=true;if(tab.id==='workers')loadGraphWorkerRuns()" :class="sideTab===tab.id?'text-brand-600 border-b-2 border-brand-500':'text-slate-400'" x-text="tab.title"></button></template></nav>
       <div x-show="sideTab === 'steps'" class="flex-1 overflow-y-auto p-4 space-y-3">
         <select aria-label="按目标筛选执行" x-model="fgsStepFilter" class="w-full border rounded p-2 text-xs"><option value="">所有目标的执行</option><template x-for="goal in (fgs?.goals || [])" :key="goal.id"><option :value="goal.id" x-text="`${goal.id} · ${goal.description}`"></option></template></select>
         <section>
           <div class="mb-2 flex items-center justify-between"><h3 class="text-[10px] font-semibold uppercase tracking-widest text-amber-600">Mission</h3><div class="flex items-center gap-2"><span class="text-[10px] text-slate-400" x-text="fgs?.steps?.length || 0"></span></div></div>
           <div class="space-y-2"><template x-for="step in fgsVisibleSteps()" :key="step.id"><button type="button" @click="selectFgsNode('step', step.id)" class="block w-full rounded-xl border border-amber-200 bg-white p-3 text-left shadow-sm transition" :class="fgsSelection?.type === 'step' && fgsSelection.id === step.id ? 'border-amber-400 ring-1 ring-amber-300' : 'hover:bg-amber-50/40'">
             <div class="flex items-center justify-between gap-2"><span class="font-mono text-[10px] text-slate-400" x-text="step.id"></span><span class="text-[9px] uppercase text-amber-700" x-text="legionStatus(step.status)"></span></div>
-            <p class="mt-1 text-xs leading-relaxed text-slate-700" x-text="step.description"></p><p class="mt-1 text-[10px] text-slate-400" x-text="legionRole(step.role)+' · '+(step.taskKey||'未标注题目')+' · '+step.executionProfile"></p>
+            <p class="mt-1 text-xs leading-relaxed text-slate-700" x-text="step.description"></p><p class="mt-1 text-[10px] text-slate-400" x-text="legionRole(step.role)+' · '+(step.taskKey||'未标注题目')"></p>
           </button></template></div>
         </section>
       </div>
@@ -791,17 +791,6 @@
                     <li><button type="button" @click="focusOverviewNode(edge.src)" :title="`${edge.src} → ${edge.rel}`"><span class="fgs-edge-rel" x-text="edge.rel"></span><span class="fgs-edge-target" x-text="edge.src"></span></button></li>
                   </template>
                 </ul>
-              </div>
-              <div x-show="surfaceFocus.facts?.length" class="fgs-card-facts">
-                <p>锚定 FGS Fact（点击下钻定位到 2D FGS 图）</p>
-                <div class="fgs-fact-links">
-                  <template x-for="fact in (surfaceFocus.facts||[])" :key="fact.id">
-                    <button type="button" class="fgs-fact-link-btn" @click="setFgsMode('graph');selectFgsNode('fact',fact.id)">
-                      <span class="fgs-fact-link-id" x-text="factDisplayId(fact.id)"></span>
-                      <span class="fgs-fact-link-title" x-text="fact.title"></span>
-                    </button>
-                  </template>
-                </div>
               </div>
             </section>
             </template>
@@ -902,11 +891,9 @@
                   <div class="flex items-start justify-between gap-3"><span class="text-slate-400 shrink-0">角色</span><span class="text-slate-600" x-text="legionRole(fgsSelectionRecord()?.role)+(fgsSelectionRecord()?.bootstrap?' · 初始 Mission':'')"></span></div>
                   <div class="flex items-start justify-between gap-3"><span class="text-slate-400 shrink-0">题目标识</span><code x-text="fgsSelectionRecord()?.taskKey||'未标注'"></code></div>
                   <div class="flex items-start justify-between gap-3" x-show="fgsSelectionRecord()?.dependsOn?.length"><span class="text-slate-400 shrink-0">前置 Step（全部完成后领取）</span><span class="flex flex-wrap justify-end gap-2"><template x-for="id in (fgsSelectionRecord()?.dependsOn||[])" :key="id"><button class="text-sky-500 underline" @click="fgsOpenReference(id)" x-text="id"></button></template></span></div>
-                  <div class="flex items-start justify-between gap-3" x-show="fgsSelectionRecord()?.parentStepId"><span class="text-slate-400 shrink-0">上级 Mission</span><button class="text-sky-500 underline" @click="fgsOpenReference(fgsSelectionRecord()?.parentStepId)" x-text="fgsSelectionRecord()?.parentStepId"></button></div>
                   <p class="text-cyan-500" x-show="fgsSelectionRecord()?.parkReason" x-text="'Park 阻塞：'+fgsSelectionRecord()?.parkReason"></p><p class="text-slate-500" x-show="fgsSelectionRecord()?.resumeCondition" x-text="'恢复条件：'+fgsSelectionRecord()?.resumeCondition"></p>
                   <p class="text-amber-500" x-show="fgsSelectionRecord()?.handoffPending">交接尚未确认旧执行停止；不能视为新模型已开始运行。</p><p class="text-slate-500" x-show="fgsSelectionRecord()?.predecessorRunId" x-text="'接力来源 Run：'+fgsSelectionRecord()?.predecessorRunId"></p>
                   <details x-show="fgsSelectionRecord()?.handoff"><summary>已保存交接 STATE</summary><pre class="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words" x-text="fgsSelectionRecord()?.handoff"></pre></details>
-                  <div class="flex items-start justify-between gap-3"><span class="text-slate-400 shrink-0">执行配置</span><span class="text-slate-600 text-right break-words" x-text="fgsSelectionRecord()?.executionProfile"></span></div>
                   <div class="flex items-start justify-between gap-3"><span class="text-slate-400 shrink-0">Creator</span><span class="text-slate-600 text-right break-all" x-text="fgsSelectionRecord()?.creator"></span></div>
                   <div class="flex items-start justify-between gap-3"><span class="text-slate-400 shrink-0">创建时间</span><span class="text-slate-600 text-right break-words" x-text="formatTime(fgsSelectionRecord()?.createdAt)"></span></div>
                   <template x-if="fgsSelectionRecord()?.endedAt"><div class="flex items-start justify-between gap-3"><span class="text-slate-400 shrink-0">完成时间</span><span class="text-slate-600 text-right break-words" x-text="formatTime(fgsSelectionRecord()?.endedAt)"></span></div></template>
@@ -2499,7 +2486,7 @@ function redxApp() {
 
     legionProject(id) { return this.legion?.projects.find(p => p.id === id); },
     legionProjectTitle(id) { return this.legionProject(id)?.title || id || '未选择项目'; },
-    legionTaskTitle(project, key) { return project?.steps.find(s => s.taskKey === key && !s.parentStepId)?.description || project?.steps.find(s => s.taskKey === key)?.description || key || '—'; },
+    legionTaskTitle(project, key) { return project?.steps.find(s => s.taskKey === key)?.description || key || '—'; },
     legionTaskFinished(project, key) { const steps = project.steps.filter(s => s.taskKey === key); return steps.length > 0 && steps.every(s => ['done', 'cancelled'].includes(s.status)); },
     legionRole(role) { return ({ planner:'Planner', worker:'Worker', commander: 'Commander', main: 'Main', chief: '参谋长', general: 'General', soldier: 'Soldier', reporter: 'Reporter' })[role] || '未标注角色'; },
     legionStatus(status) { return ({ idle: '待命', running: '执行中', completed:'已完成', stopped: '执行已停止', active: '进行中', pending: '待执行', paused: '执行暂停（非 Park）', parked: '已搁置 · Park', unknown: '结果待核验', done: '已完成', succeeded:'执行成功', success: '成功', failed: '失败', cancelled: '已取消', queued: '已排队，未入模', admitted: '已入模', uncertain: '交付不确定', delivered: '已交付', acknowledged: '已确认', 'needs-reverification': '待目标复验', 'target-verified': '目标已复验' })[status] || status || '未知'; },

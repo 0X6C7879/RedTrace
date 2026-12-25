@@ -1,8 +1,7 @@
 import { executorRole, coordinatorRole, plannerRole, isGraphPlannerRole } from '../../redx-dsh/src/roles.ts'
-import { rewriteToolNames } from '../../redx-dsh/src/tool-domains.ts'
 import { randomUUID } from 'node:crypto'
 import type { SQLInputValue } from 'node:sqlite'
-import { CommanderTodos, taskTodoOwner } from './legion-todos.ts'
+import { CommanderTodos, taskTodoOwner, taskTodoPlanner } from './legion-todos.ts'
 import { benchmarkAdapter } from './benchmark.ts'
 import { recoverableModelFailure } from './model-recovery.ts'
 import { benchmarkPlatformView } from './benchmark-metadata.ts'
@@ -35,8 +34,8 @@ export interface Campaign {
   cursors: Record<string, CommandCursor>
 }
 export interface SpawnMission {
-  specialist?: Step['specialist']; coverage?: string; role: LegionRole; taskKey: string; description: string; sourceIds: string[]
-  dependsOn?: string[]; reportFindingId?: string; graphId?: string; goalId?: string; parentRunId?: string; priority?: number; executionProfile?: Step['executionProfile']
+  coverage?: string; surfaceHandles?: string[]; role: LegionRole; taskKey: string; description: string; sourceIds: string[]
+  dependsOn?: string[]; reportFindingId?: string; graphId?: string; goalId?: string; parentRunId?: string; priority?: number
 }
 
 /** Union actual execution intervals; wall-clock pauses/offline gaps are not attack stagnation. */
@@ -206,7 +205,7 @@ export class LegionStore {
         runs:this.runFields(p.id,['id','graphId','stepId','status','worker','provider','model','contextPressure','inputTokens','outputTokens','cacheReadTokens','cacheWriteTokens','pendingTools'],"status IN ('running','paused','unknown')",[],"CASE status WHEN 'running' THEN 0 WHEN 'paused' THEN 1 ELSE 2 END,rowid").map(r=>({id:r.id,graphId:r.graphId,stepId:r.stepId,status:r.status,worker:r.worker,provider:r.provider,model:r.model,contextPressure:r.contextPressure,inputTokens:r.inputTokens,outputTokens:r.outputTokens,cacheReadTokens:r.cacheReadTokens,cacheWriteTokens:r.cacheWriteTokens,pendingTools:r.pendingTools.length})),
         tactics:this.tactics(p.id,undefined,graphs),instances:p.benchmarkHosts??{},platform:benchmarkPlatformView(store,p.id),scopeId:'origin',
         goals:(snapshot?.goals??this.nodeFields(p.id,'goal',['id','graphId','description','status','version','evidenceIds'])).map(g=>({id:g.id,graphId:g.graphId,description:g.description,status:g.status,version:g.version,evidenceIds:g.evidenceIds})),
-        steps:(snapshot?.steps??this.nodeFields(p.id,'step',['id','graphId','description','taskKey','role','specialist','status','parentStepId','parkReason','resumeCondition','handoffPending','predecessorRunId','goalId','factIds','bootstrap'])).map(s=>({id:s.id,graphId:s.graphId,description:s.description,taskKey:s.taskKey,role:s.role,specialist:s.specialist,status:s.status,parentStepId:s.parentStepId,parkReason:s.parkReason,resumeCondition:s.resumeCondition,handoffPending:s.handoffPending,predecessorRunId:s.predecessorRunId,goalId:s.goalId,factIds:s.factIds,initialMission:s.bootstrap})) } })
+        steps:(snapshot?.steps??this.nodeFields(p.id,'step',['id','graphId','description','taskKey','role','status','parkReason','resumeCondition','handoffPending','predecessorRunId','goalId','factIds','bootstrap'])).map(s=>({id:s.id,graphId:s.graphId,description:s.description,taskKey:s.taskKey,role:s.role,status:s.status,parkReason:s.parkReason,resumeCondition:s.resumeCondition,handoffPending:s.handoffPending,predecessorRunId:s.predecessorRunId,goalId:s.goalId,factIds:s.factIds,initialMission:s.bootstrap})) } })
     }
   }
   private recommendationTasks(projectId:string) {
@@ -323,9 +322,9 @@ export class LegionStore {
       ...(detail?{
         platformRecords:this.store.db.prepare('SELECT task_key,data FROM legion_tasks WHERE project_id=?'+(taskKey?' AND task_key=?':'')).all(id,...(taskKey?[taskKey]:[])).map(r=>({taskKey:String(r.task_key),...JSON.parse(String(r.data))})),
         details:tasks.map(t=>{
-          const scoped=this.store.forGraph(id,t.g.id),surface=scoped.readSurface(id)
+          const scoped=this.store.forGraph(id,t.g.id),surface=scoped.readSurface(id),goalNode=this.store.node<Goal>(id,t.g.goalId,'goal')
           const facts=scoped.nodes<Fact>(id,['fact'],{limit:20,order:'newest'}).filter(f=>f.id!==t.g.originId).map(f=>({id:f.id,title:f.title,...(f.superseded?{superseded:f.superseded.reason}:{})}))
-          return {taskKey:t.g.taskKey,graph:t.g,goal:this.store.node<Goal>(id,t.g.goalId,'goal'),steps:steps.filter(s=>s.graphId===t.g.id),runs:runs.filter(r=>r.graphId===t.g.id),facts,...(surface.nodes.length?{surface:formatSurfaceText(surface)}:{}),todos:new CommanderTodos(this.store,id).list(t.g.id),platform:t.progress,park:JSON.parse(String(this.store.db.prepare('SELECT data FROM legion_tasks WHERE project_id=? AND task_key=?').get(id,t.g.taskKey!)?.data??'{}')).park??null}
+          return {taskKey:t.g.taskKey,graph:{id:t.g.id,taskKey:t.g.taskKey,title:t.g.title,originId:t.g.originId,goalId:t.g.goalId,plannerStatus:t.g.planner?.status??null},goal:{id:goalNode.id,status:goalNode.status,description:goalNode.description},steps:steps.filter(s=>s.graphId===t.g.id).map(s=>({id:s.id,status:s.status,role:s.role,goalId:s.goalId,...(s.coverage?{coverage:s.coverage}:{}),description:s.description.length>160?s.description.slice(0,160)+'…':s.description,factIds:s.factIds})),runs:runs.filter(r=>r.graphId===t.g.id).map(r=>({id:r.id,stepId:r.stepId,status:r.status,worker:r.worker,...(r.error?{error:r.error}:{}),...(r.failureCode?{failureCode:r.failureCode}:{})})),facts,...(surface.nodes.length?{surface:formatSurfaceText(surface)}:{}),todos:new CommanderTodos(this.store,id).list(t.g.id),platform:t.progress,park:JSON.parse(String(this.store.db.prepare('SELECT data FROM legion_tasks WHERE project_id=? AND task_key=?').get(id,t.g.taskKey!)?.data??'{}')).park??null}
         })}:{})}
   }
 
@@ -409,7 +408,7 @@ export class LegionStore {
       && !(step.status === 'done' && step.factIds.length && !this.store.hasActiveFact(step))
       && sources.every(ref => step.sourceIds.includes(ref))
       && (coverage && step.coverage ? coverage === normalized(step.coverage)
-        : step.goalId === mission.goalId && step.specialist?.name === mission.specialist?.name && normalized(step.description) === normalized(mission.description) && dependencies(step) === dependencies(mission)))
+        : step.goalId === mission.goalId && normalized(step.description) === normalized(mission.description) && dependencies(step) === dependencies(mission)))
   }
   spawn(projectId: string, mission: SpawnMission, maxBenchmarkTasks: number | null = null) {
     if (String(mission.role) === 'scout') throw new HttpError(422, 'Scout is retired')
@@ -419,7 +418,6 @@ export class LegionStore {
       if (this.store.project(projectId).mode === 'standard') {
         if (mission.role !== executorRole('standard')) throw new HttpError(422, 'Standard mode dispatches Planner-assigned Worker or custom Executor Steps')
       }
-      if (mission.specialist) mission = { ...mission, role: executorRole(this.store.project(projectId).mode) }
       requiredText(mission.taskKey, 'taskKey')
       const graphs=this.store.projectGraphs(projectId), graph=mission.graphId ? this.store.projectGraph(projectId,mission.graphId) : graphs.find(g=>g.taskKey===mission.taskKey) ?? (this.store.project(projectId).mode==='standard'?graphs[0]:undefined)
       if(!graph) throw new HttpError(422,'Initialize the task Graph before creating a Mission')
@@ -452,8 +450,7 @@ export class LegionStore {
         let goal=this.store.node<Goal>(projectId,mission.goalId??planner.goalId,'goal')
         while(goal.id!==planner.goalId&&goal.parentId)goal=this.store.node<Goal>(projectId,goal.parentId,'goal')
         if(goal.id!==planner.goalId)throw new HttpError(403,'Delegation escapes the assigned Goal')
-        if(planner.executionProfile==='isolated'&&mission.executionProfile==='direct')throw new HttpError(403,'Delegation cannot weaken execution isolation')
-        mission={...mission,goalId:mission.goalId??planner.goalId,executionProfile:mission.executionProfile??planner.executionProfile}
+        mission={...mission,goalId:mission.goalId??planner.goalId}
         const duplicate = this.duplicateStep(projectId, mission, graph)
         if (duplicate) throw new HttpError(409, `Step ${duplicate.id} (${duplicate.status}) already covers this work; use its result, retry it, or cite new evidence`, { duplicateOf: duplicate.id, status: duplicate.status })
         // Parallelism is governed by the existing worker and Max Step limits.
@@ -496,26 +493,52 @@ export class LegionStore {
       if(!graph||!open(graph))continue
       // One per pass: a single waiting task must not stop every stalled one.
       if(tactic.recommendation==='park'){if(!parked)this.park(projectId,graph.taskKey!,'长时间无进展','轮到时恢复',['no_unstarted_tasks']);parked=true}
-      else if(tactic.recommendation==='general'&&!graph.planner&&routed('general'))assign(graph,'general','接管题目 '+named(graph)+'：原方向停滞，沿用本 Graph 的 FGS/TodoList 继续。')
+      else if(tactic.recommendation==='general'&&!graph.planner&&routed('general'))assign(graph,'general','接管 '+named(graph)+'：原方向停滞，换思路重新规划。')
     }
     const records=new Map<string,any>(this.store.db.prepare('SELECT task_key,data FROM legion_tasks WHERE project_id=?').all(projectId).map(r=>[String(r.task_key),JSON.parse(String(r.data))]))
+    // The flag count may only become known after a solo Soldier started.
+    for(const graph of tasks()) {
+      const record=records.get(graph.taskKey!)
+      if(!graph.planner&&record?.platformMetadata?.flag_count>1&&record.platformCompleted!==true&&open(graph)&&this.steps(projectId,graph.taskKey!).some(s=>['pending','running','paused'].includes(s.status))&&routed('general'))
+        assign(graph,'general','接管 '+named(graph)+'：多 Flag 题，按 Flag 与入口拆分并行。')
+    }
     const readiness=this.parkReadiness(projectId)
     const busy=new Set((['running','paused','unknown'] as const).flatMap(status=>this.store.runsByStatus(status,projectId)).map(r=>r.graphId))
     const ready=tasks().filter(g=>readiness.get(g.taskKey!)?.parkReady&&!busy.has(g.id)&&records.get(g.taskKey!)?.platformCompleted!==true&&!this.steps(projectId,g.taskKey!).some(s=>s.handoffPending))
       .sort((a,b)=>((records.get(a.taskKey!)?.parkCount??0)>=MAX_AUTO_PARKS?1:0)-((records.get(b.taskKey!)?.parkCount??0)>=MAX_AUTO_PARKS?1:0)||String(records.get(a.taskKey!)?.park?.at??'').localeCompare(String(records.get(b.taskKey!)?.park?.at??''))||(a.taskKey??a.id).localeCompare(b.taskKey??b.id))
     // Not `taskSlots`: that is capped by unstarted tasks and would never wake a parked one.
-    let slots=max===null?Infinity:Math.max(0,max-this.questionCapacity(max).activeTasks)
-    for(const graph of ready.slice(0,slots)){this.reactivate(projectId,graph.taskKey!,'恢复条件已触发');slots--}
+    const capacity=this.questionCapacity(max)
+    let slots=max===null?Infinity:Math.max(0,max-capacity.activeTasks)
+    // A question whose last attempt ended keeps its container, which still fills one of the platform's slots.
+    const idle=max!==null&&benchmarkAdapter(this.store,projectId).instanceApi?tasks().filter(g=>!capacity.activeTaskKeys.includes(g.taskKey!)&&this.store.holdsInstance(projectId,g)):[]
+    /** Take a slot; with every container slot filled, close one idle container instead and let its close trigger the next pass. */
+    const takeSlot=(taskKey:string)=>{
+      const own=idle.findIndex(g=>g.taskKey===taskKey)
+      if(own>=0)idle.splice(own,1)
+      else if(slots<=idle.length) {
+        const graph=idle.shift()!
+        this.store.transaction(()=>{
+          this.store.db.prepare("UPDATE legion_tasks SET data=json_set(data,'$.releasePending',json('true')) WHERE project_id=? AND task_key=?").run(projectId,graph.taskKey!)
+          this.store.forGraph(projectId,graph.id).event(projectId,'legion.instance_releasing',null,{taskKey:graph.taskKey})
+        })
+        slots--
+        return false
+      }
+      slots--
+      return true
+    }
+    for(const graph of ready){if(slots<1)break;if(takeSlot(graph.taskKey!))this.reactivate(projectId,graph.taskKey!,'恢复条件已触发')}
     for(const taskKey of this.questionCapacity(max).unassignedTaskKeys) {
       if(slots<1)break
       const graph=tasks().find(g=>g.taskKey===taskKey)!
       if(graph.planner&&graph.planner.status!=='cancelled'){this.notify(projectId,'blocked:'+taskKey,'题目 '+taskKey+' 的 Planner 已停止（'+graph.planner.status+'），需 Park 后恢复或处理模型路由。');continue}
       // An attempt that failed or proved nothing waits one inactivity interval, not a tight respawn loop.
-      const last=this.steps(projectId,taskKey).at(-1)
+      const prior=this.steps(projectId,taskKey),last=prior.at(-1)
       if(last&&(last.status==='blocked'||!last.factIds.length)&&Date.now()-Date.parse(last.endedAt??last.createdAt)<this.store.tactics().tactical*60_000)continue
-      const role=this.questionRole(projectId,taskKey,'soldier')
-      if(!routed(role))continue
-      assign(graph,role,'完成题目 '+named(graph)+'：目标与题面见本 Graph 的 Scope/Goal。');slots--
+      const blockedCount=prior.filter(s=>s.status==='blocked').length
+      const role=blockedCount>=2&&routed('general')?'general':this.questionRole(projectId,taskKey,'soldier')
+      if(!routed(role)||!takeSlot(taskKey))continue
+      assign(graph,role,role==='general'?'接管 '+named(graph)+'：单兵多次受阻，换思路重新规划。':'解题 '+named(graph)+'：见本 Graph Scope/Goal。')
     }
     // Choosing a concrete different angle requires reasoning: wake Commander once per stall instead of
     // spawning a generic template Step. Commander inspects Facts/Surface/Trace and decides whether to
@@ -531,9 +554,9 @@ export class LegionStore {
       const directions=new CommanderTodos(this.store,projectId).list(graph.id).filter(t=>t.status!=='completed').map(t=>t.content)
       this.store.transaction(()=>{
         this.store.forGraph(projectId,graph.id).event(projectId,'legion.second_angle',null,{taskKey:graph.taskKey,stepId:own[0].id,...(activeRun?{runId:activeRun.id}:{}),stalledMinutes:Math.floor(tactic.stalledMinutes)})
-        this.message(projectId,'commander','commander','REPORT',rewriteToolNames(
-          `题目 ${named(graph)}（taskKey=${graph.taskKey}）单 Soldier 已停滞 ${Math.floor(tactic.stalledMinutes)} 分钟（${activeRun?'runId='+activeRun.id:'stepId='+own[0].id}），达到换角度增援阈值。请用 legion_board({taskKey:"${graph.taskKey}",detail:true}) 与 legion_read_run 查看已有 Fact、攻击面与 Soldier 进展，再决定：用 legion_spawn 派第二名 Soldier 走明确不同的方向（mission 首行写清不同角度与已排除前提），或用 legion_message/legion_hint 纠偏。`
-          +(directions.length?'当前未完 Todo：'+directions.join('；'):'')))
+        this.message(projectId,'commander','commander','REPORT',
+          `单 Soldier 停滞 ${Math.floor(tactic.stalledMinutes)}m：${named(graph)}（taskKey=${graph.taskKey}，${activeRun?'runId='+activeRun.id:'stepId='+own[0].id}）。`
+          +(directions.length?'未完 Todo：'+directions.join('；'):''))
       })
     }
   }
@@ -562,11 +585,9 @@ export class LegionStore {
       delete data.startPending
       const park:TaskPark={at:now(),parkReason:reason,resumeCondition,resumeWhen,baseline:{correct:platform?.correct_flag_count??null,completed:platform?.is_completed??null,instance:JSON.stringify(data.platformInstance??null),factSeq:graph?.factSeq??0},ready:false}
       const parkCount=(typeof data.parkCount==='number'?data.parkCount:0)+(alreadyParked?0:1)
-      // Release whenever an instance is known live, or when an execute run may have CLI-started one since the last platform poll.
-      const hasInstance=!!this.store.project(projectId).benchmarkHosts?.[taskKey]?.length
-        ||!['stopped','unknown',undefined].includes(data.platformInstance?.status)
-        ||(benchmarkAdapter(this.store,projectId).instanceApi&&this.store.runs(projectId).some(r=>stepIds.has(r.stepId??'')&&(!data.platformObservedAt||r.endedAt===null||r.endedAt>data.platformObservedAt||r.startedAt>data.platformObservedAt)))
-      this.store.db.prepare('INSERT INTO legion_tasks VALUES (?,?,?) ON CONFLICT(project_id,task_key) DO UPDATE SET data=excluded.data').run(projectId,taskKey,JSON.stringify({...data,park,parkCount,...(hasInstance?{releasePending:true}:{})}))
+      // An unknown execution holds the slot too; the pending release is what settles it.
+      const release=!!taskGraph&&(this.store.holdsInstance(projectId,taskGraph)||this.store.runsByStatus('unknown',projectId).some(r=>r.graphId===taskGraph.id))
+      this.store.db.prepare('INSERT INTO legion_tasks VALUES (?,?,?) ON CONFLICT(project_id,task_key) DO UPDATE SET data=excluded.data').run(projectId,taskKey,JSON.stringify({...data,park,parkCount,...(release?{releasePending:true}:{})}))
       this.store.forGraph(projectId,graph!.id).event(projectId,'legion.parked',null,{taskKey,reason,resumeCondition,resumeWhen})
       return steps
     })
@@ -585,15 +606,19 @@ export class LegionStore {
       // A resumed task gets a full time box; stagnation before the Park is already spent. Cancel a pending instance close so a quick resume can keep its container.
       this.store.db.prepare("UPDATE legion_tasks SET data=json_remove(json_set(data,'$.resumedAt',?),'$.releasePending','$.park') WHERE project_id=? AND task_key=?").run(now(),projectId,taskKey)
       // The park released the container; schedule a fresh start so the resumed Worker gets a live target without a manual start. A quick resume that kept its container (still available, or hosts intact) skips this.
+      let restartScheduled=false
       if(!completed&&record&&benchmarkAdapter(this.store,projectId).instanceApi){
         const inst=JSON.parse(String(record.data)).platformInstance
         const live=(this.store.project(projectId).benchmarkHosts?.[taskKey]?.length??0)>0||['available','running'].includes(inst?.status)
-        if(!live)this.store.db.prepare("UPDATE legion_tasks SET data=json_set(data,'$.startPending',json('true')) WHERE project_id=? AND task_key=?").run(projectId,taskKey)
+        if(!live){restartScheduled=true;this.store.db.prepare("UPDATE legion_tasks SET data=json_set(data,'$.startPending',json('true')) WHERE project_id=? AND task_key=?").run(projectId,taskKey)}
       }
       if(planner){planner.status='pending';this.store.savePlanner(planner);this.store.forGraph(projectId,graph!.id).event(projectId,'hint.added',null,{reason})}
+      // When a General's container restarts fresh, stale parked Steps carry old dead IP:Port descriptions; let General re-dispatch cleanly.
+      const cancelSteps=completed||(!!planner&&restartScheduled)
+      const cancelReason=completed?'platform_completed':'park_replaced'
       for (const step of steps) {
-        step.status = completed?'cancelled':'pending'; delete step.parkReason; delete step.resumeCondition
-        this.store.saveNode(step,completed?'platform_completed':null); this.store.event(projectId, completed?'step.cancelled':'step.reactivated', step, { reason })
+        step.status = cancelSteps?'cancelled':'pending'; delete step.parkReason; delete step.resumeCondition
+        this.store.saveNode(step,cancelSteps?cancelReason:null); this.store.event(projectId, cancelSteps?'step.cancelled':'step.reactivated', step, { reason })
       }
       return steps
     })
@@ -650,7 +675,20 @@ export class LegionStore {
       return step
     })
   }
+  /** Accepts the names a model sees in its context: taskPlanner and Step IDs stand for their latest Run. */
+  private receivingRun(projectId: string, sender: string, receiver: string): string {
+    if (receiver === 'commander') return receiver
+    const actor = receiver === 'taskPlanner' && sender !== 'commander' ? this.store.run(sender) : undefined
+    const planner = actor && taskTodoPlanner(this.store.assignment(actor)!, this.store)
+    if (planner && planner.role === 'soldier') receiver = planner.id
+    const row = planner && planner.role !== 'soldier'
+      ? this.store.db.prepare("SELECT id FROM runs WHERE project_id=? AND graph_id=? AND activity='plan' ORDER BY rowid DESC LIMIT 1").get(projectId, actor!.graphId!)
+      : this.store.db.prepare('SELECT id FROM runs WHERE project_id=? AND (id=? OR step_id=?) ORDER BY rowid DESC LIMIT 1').get(projectId, receiver, receiver)
+    if (!row) throw new HttpError(404, `Run not found: ${receiver} is unknown or belongs to another Project; use commander, taskPlanner, a started Step ID or a Run ID`)
+    return String(row.id)
+  }
   message(projectId: string, sender: string, receiver: string, type: 'HELP' | 'REPORT' | 'MESSAGE', content: string) {
+    receiver=this.receivingRun(projectId,sender,receiver)
     if(sender==='commander'&&receiver==='commander'){if(this.store.project(projectId).status==='deleting')throw new HttpError(403,'Project is deleting')}else this.active(projectId)
     if (!['HELP', 'REPORT', 'MESSAGE'].includes(type)) throw new HttpError(422, 'Invalid message type')
     // A task's technical HELP goes straight to its Planner; only unresolved HELP reaches the Commander.
@@ -671,7 +709,7 @@ export class LegionStore {
       if(from.graphId!==to.graphId) throw new HttpError(403,'Workers cannot message another Graph')
       const source=this.store.assignment(from)!,target=this.store.assignment(to)!
       const todoLink=taskTodoOwner(source,this.store)||taskTodoOwner(target,this.store)
-      if(from.activity!=='plan'&&to.activity!=='plan'&&!todoLink&&('parentStepId' in source?source.parentStepId:undefined)!==target.id&&('parentStepId' in target?target.parentStepId:undefined)!==source.id) throw new HttpError(403,'Use the Commander for unrelated Agents')
+      if(from.activity!=='plan'&&to.activity!=='plan'&&!todoLink) throw new HttpError(403,'Executors cannot message each other; send to taskPlanner or commander')
     }
     const message = { id: 'msg-' + randomUUID(), projectId, sender, receiver, type, content: requiredText(content, 'content'), status: 'pending', createdAt: now() }
     this.store.db.prepare('INSERT INTO legion_messages VALUES (?,?,?,?,?,?)').run(message.id, projectId, sender, receiver, JSON.stringify(message), message.createdAt)

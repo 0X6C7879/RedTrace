@@ -11,9 +11,9 @@ test('Worker survives more than three failures, rotates configured models, prese
  const store=new Store(':memory:'),p=store.createProject({mode:'benchmark',title:'outage',origin:'local',goal:'verify'}).project;new LegionStore(store)
  const g=store.createGraph(p.id,{taskKey:'T',title:'T',origin:'local',goal:'verify'}),step=store.forGraph(p.id,g.id).addStep(p.id,{role:'soldier',taskKey:'T',description:'work',sourceIds:[g.originId]})
  const attempts:string[]=[],ids:string[]=[];let healthy=false
- const scheduler=new Scheduler(store,config,async({run,worker})=>{attempts.push(worker.model!);ids.push(run.id);if(healthy){store.addFact(p.id,'fixture proof',{runId:run.id,evidence:[{description:'local fixture'}]});return;}const r=store.run(run.id);r.failureCode=attempts.length%2?'INVALID_REQUEST':'AUTH';r.checkpoint={sessionId:run.id};store.saveRun(r);throw Error('fixture model failure')})
+ const scheduler=new Scheduler(store,config,async({run,worker})=>{attempts.push(worker.model!);ids.push(run.id);if(healthy){store.addFact(p.id,'fixture proof',{runId:run.id,evidence:[{description:'local fixture'}]});return;}const r=store.run(run.id);r.failureCode='TRANSPORT';r.checkpoint={sessionId:run.id};store.saveRun(r);throw Error('fixture model failure')})
  try{scheduler.start();await settle();for(let i=0;i<12;i++){scheduler.watchdog();await settle();const s=store.node(p.id,step.id,'step') as any;assert.equal(s.status,'paused');assert(s.retryAfter>Date.now());assert(s.retryAfter-Date.now()<=60000);s.retryAfter=Date.now()-1;store.saveNode(s);scheduler.wake();await settle()}
- assert.equal(attempts.length,13);assert.deepEqual(attempts.slice(0,5),['a','b','a','b','a']);assert.equal(new Set(ids).size,1)
+ assert.equal(attempts.length,13);assert.deepEqual(attempts.slice(0,5),['a','a','b','a','b']);assert.equal(new Set(ids).size,1)
  const r=store.run(ids[0]);r.pendingTools=['unknown'];store.saveRun(r);scheduler.watchdog();await settle();assert.equal(attempts.length,13);r.pendingTools=[];store.saveRun(r)
  healthy=true;scheduler.watchdog();const s=store.node(p.id,step.id,'step') as any;s.retryAfter=Date.now()-1;store.saveNode(s);scheduler.wake();await settle();assert.equal(store.run(ids[0]).status,'succeeded')
  console.log('WORKER_RECOVERY=13 failures tolerated; configured route alternation; same Session; pending tools blocked; recovery succeeded')

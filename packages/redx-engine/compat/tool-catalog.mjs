@@ -38,7 +38,7 @@ export async function inspectToolCatalog(ctx, engine, manager, runtime) {
     const toolScope = inspection.plugin({ inject: ['systemPrompt', 'tools'], apply() {} })
     await toolScope.await()
     // This mounts definitions only; no Agent, model call, CLI or analysis backend is started.
-    await mountExecutionTools(toolScope.ctx, { task: { type: 'soldier', executionProfile: 'direct' }, cwd,
+    await mountExecutionTools(toolScope.ctx, { task: { type: 'soldier' }, cwd,
       sessionRoot: cwd, skillsDir: runtime.skillsDir, available: () => true,
       onSchemas(plugin, tools) {
         for (const role of executionRoles) add(tools.map(tool => ({ ...tool, redx: !!tool.redx })), { role },

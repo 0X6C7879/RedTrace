@@ -1,5 +1,6 @@
 import { executionRole, isReportStep, isGraphPlannerRole } from '../../redx-dsh/src/roles.ts'
-import { RECOVERABLE_MODEL_FAILURES, ROUTE_HEALTH_FAILURES, recoverableModelFailure, isPermanentCredentialFailure, modelRecoveryDelay, recoveryRoutes, recoveryWorker } from './model-recovery.ts'
+import { RECOVERABLE_MODEL_FAILURES, ROUTE_HEALTH_FAILURES, recoverableModelFailure, isPermanentCredentialFailure, isRouteFailure, modelRecoveryDelay, recoveryRoutes, recoveryWorker, withRoute } from './model-recovery.ts'
+import { rewriteToolNames } from '../../redx-dsh/src/tool-domains.ts'
 import { chatSlots } from './chat.ts'
 import { pendingFinishes, pendingReleases, pendingStarts } from './benchmark.ts'
 import { LegionStore } from './legion-store.ts'
@@ -65,12 +66,12 @@ export class Scheduler {
     const isUnhealthy = (provider?: string, model?: string) => !!provider && !!model && (this.unhealthyRoutes.get(`${provider}\0${model}`) ?? 0) > Date.now()
     return this.config.workers.map(w => this.selectWorker(w, isGraphPlannerRole(step.role)?'plan':'execute', step)).map(w => {
       if (!w) return w
-      let selected = resume?.provider && this.config.providers?.[resume.provider]?.models.some(m=>m.id===resume.model) ? {...w, provider:resume.provider, model:resume.model}
-        : previous?.status==='failed' && recoverableModelFailure(previous.failureCode) ? recoveryWorker(this.config,w,previous,role)
+      let selected = resume?.provider && this.config.providers?.[resume.provider]?.models.some(m=>m.id===resume.model) ? withRoute(w, { provider: resume.provider, model: resume.model! })
+        : previous?.status==='failed' && recoverableModelFailure(previous.failureCode) && (isRouteFailure(previous.failureCode) || (step.failureCount ?? 0) >= 2) ? recoveryWorker(this.config,w,previous,role)
         : w
       if (!resume && isUnhealthy(selected.provider, selected.model)) {
         const healthy = recoveryRoutes(this.config, w, selected, role).find(r => !isUnhealthy(r.provider, r.model))
-        if (healthy) selected = { ...selected, ...healthy }
+        if (healthy) selected = withRoute(selected, healthy)
       }
       return selected
     }).filter((w): w is Worker => !!w && w.enabled && (!step.nextWorker || w.name===step.nextWorker) && !!w.roles?.includes(role) && (!resume || w.name === resume.worker && w.backend === resume.backend) && !capacityFull(this.config,w,undefined,active,commands))
@@ -98,7 +99,9 @@ export class Scheduler {
         const graphs = project.mode==='benchmark' && questionLimit!==null ? this.store.projectGraphs(project.id) : []
         const activeQuestions = new Set<Step['graphId']>(project.mode==='benchmark' && questionLimit!==null ? [
           ...active.filter(r=>r.projectId===project.id).map(r=>r.graphId),
+          ...this.store.runsByStatus('paused',project.id).map(r=>r.graphId),
           ...this.store.runsByStatus('unknown',project.id).map(r=>r.graphId),
+          ...graphs.filter(g=>g.planner&&['pending','running','paused'].includes(g.planner.status)&&openGoals.has(g.goalId)).map(g=>g.id),
         ] : [])
         const holding = new Set<Step['graphId']>()
         if (project.mode==='benchmark' && questionLimit!==null) {
@@ -167,14 +170,25 @@ export class Scheduler {
         try {
           if (abort.signal.aborted) {
             const project = this.store.project(run.projectId)
-            status = error ? 'unknown' : (this.closed || project.status === 'stopped') && ['execute','plan'].includes(run.activity) ? 'paused' : 'cancelled'
+            status = (this.closed || project.status === 'stopped') && ['execute','plan'].includes(run.activity) ? 'paused' : 'cancelled'
+            error = null
           }
           if (this.store.run(run.id).pendingTools.length) { status = 'unknown'; error = 'Activity stopped with an unconfirmed tool result; verify before retrying' }
           const finished = this.store.finishRun(run.id, status, error, abort.signal.aborted ? String(abort.signal.reason) : null)
           if (finished.provider && finished.model) {
             const routeKey = `${finished.provider}\0${finished.model}`
-            if (finished.status === 'succeeded') this.unhealthyRoutes.delete(routeKey)
-            else if (finished.status === 'failed' && ROUTE_HEALTH_FAILURES.includes(finished.failureCode ?? '')) this.unhealthyRoutes.set(routeKey, Date.now() + 60_000)
+            if (finished.status === 'succeeded') {
+              this.unhealthyRoutes.delete(routeKey)
+              const project = this.store.project(run.projectId)
+              if (project.mode === 'benchmark') {
+                const role = executionRole(project.mode, this.store.assignment(run)?.role)
+                this.legion.resolveNotice(run.projectId, 'route-exhausted:' + role)
+              }
+            } else if (finished.status === 'failed' && ROUTE_HEALTH_FAILURES.includes(finished.failureCode ?? '')) this.unhealthyRoutes.set(routeKey, Date.now() + 60_000)
+          }
+          if (finished.status === 'unknown' && this.store.project(run.projectId).mode === 'benchmark') {
+            const taskKey = run.graphId ? this.store.projectGraph(run.projectId, run.graphId).taskKey : null
+            this.legion.notify(run.projectId, 'unknown-run:' + finished.id, rewriteToolNames(`题目 ${taskKey ?? run.graphId ?? run.projectId} 的执行 ${finished.id} 处于 unknown 状态（${finished.error ?? '存在未结清工具调用'}），占用并发槽位；用 legion_park 搁置本题即可结清并释放槽位。`))
           }
           const step = this.store.assignment(run) as Step
           if(run.activity==='plan'){
@@ -234,11 +248,26 @@ export class Scheduler {
       const project=this.store.project(run.projectId)
       const worker=this.config.workers.find(w=>w.name===run.worker)
       const role=executionRole(project.mode,step.role)
-      if(project.mode==='standard'&&isPermanentCredentialFailure(run.failureCode)&&(step.failureCount??0)>=Math.max(1,recoveryRoutes(this.config,worker,run,role).length))continue
+      const routes=recoveryRoutes(this.config,worker,run,role)
+      const failureCode=run.failureCode
+      if(project.mode==='standard'&&isPermanentCredentialFailure(failureCode)&&(step.failureCount??0)>=Math.max(1,routes.length))continue
+      if(project.mode==='benchmark'&&isPermanentCredentialFailure(failureCode)&&(step.failureCount??0)+1>=Math.max(1,routes.length)) {
+        if(failureCode==='INVALID_REQUEST'&&routes.length>=2&&!step.predecessorRunId) {
+          this.store.transaction(()=>{
+            run.status='cancelled';run.cancelReason='invalid_request_handoff';run.endedAt=new Date().toISOString();this.store.saveRun(run)
+            step.status='parked';step.predecessorRunId=run.id;step.handoffPending=true
+            step.handoff=step.handoff||`Previous session ${run.id} rejected with INVALID_REQUEST across routes; starting clean handoff.`
+            this.store.saveNode(step)
+            this.legion.completeHandoff(run.projectId,step.id)
+          })
+          continue
+        }
+        this.legion.notify(run.projectId,'route-exhausted:'+role,`角色 ${role} 的全部可用模型路由连续失败（${failureCode}），引擎已降频重试，请检查配额或凭据。`)
+      }
       this.store.transaction(()=>{
-        if(worker){const next=recoveryWorker(this.config,worker,run,role);run.provider=next.provider;run.model=next.model}
+        if(worker&&(isRouteFailure(failureCode)||(step.failureCount??0)>=1)){const next=recoveryWorker(this.config,worker,run,role);run.provider=next.provider;run.model=next.model}
         step.failureCount=(step.failureCount??0)+1;run.status='paused';run.endedAt=null;run.error=null;delete run.failureCode
-        step.status='paused';step.failure=null;step.endedAt=null;step.retryAfter=Date.now()+modelRecoveryDelay(step.failureCount)
+        step.status='paused';step.failure=null;step.endedAt=null;step.retryAfter=Date.now()+modelRecoveryDelay(step.failureCount,isPermanentCredentialFailure(failureCode)?routes.length:undefined)
         this.store.saveRun(run);this.store.saveNode(step)
         this.store.event(run.projectId,'legion.worker_restarted',step,{runId:run.id,restarts:step.failureCount})
       })

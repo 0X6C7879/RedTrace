@@ -5,12 +5,12 @@ set -Eeuo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 
 # Preserve the user's shell for shell tools launched by an Agent; a container's PID 1 has no parent.
-if [[ -z "${REDX_PARENT_SHELL:-}" && "$PPID" -ne 0 ]] && command -v ps >/dev/null 2>&1; then
+if [[ -z "${DSH_SHELL:-}" && "$PPID" -ne 0 ]] && command -v ps >/dev/null 2>&1; then
   parent_shell_name="$(ps -p "$PPID" -o comm= 2>/dev/null | sed 's/^[[:space:]-]*//; s/[[:space:]]*$//')"
   case "${parent_shell_name##*/}" in
     bash|zsh|sh|dash|ksh|fish)
       parent_shell_path="$(command -v "${parent_shell_name##*/}" 2>/dev/null || true)"
-      [[ -n "$parent_shell_path" ]] && export REDX_PARENT_SHELL="$parent_shell_path"
+      [[ -n "$parent_shell_path" ]] && export DSH_SHELL="$parent_shell_path"
       ;;
   esac
 fi
@@ -50,7 +50,6 @@ if [[ ! -f "$ROOT/vendor/deepseek-harness/package.json" ]]; then
 fi
 DSH_CODE_ROOT="$ROOT"
 RUN_SCRIPT="$ROOT/scripts/run-redx-node.mjs"
-[[ "$(uname -s)" == "Darwin" ]] && KOFFI_OS=darwin || KOFFI_OS=linux
 if [[ -n "${WSL_DISTRO_NAME:-}" && "$ROOT" == /mnt/* ]]; then
   export REDX_DSH_ROOT="${REDX_DSH_ROOT:-${HOME}/redx-dsh}"
   export REDX_DATA_ROOT="${REDX_DATA_ROOT:-${REDX_DSH_ROOT}/.redx}"
@@ -69,11 +68,10 @@ if [[ -f "$ROOT/packages/redx-dsh/lib/index.js" ]] \
   printf '==> packages/redx-dsh sources are newer than the compiled lib: rebuilding\n' >&2
   DSH_LIB_STALE=1
 fi
-if [[ ! -f "$DSH_CODE_ROOT/vendor/deepseek-harness/packages/boot/app-boot/lib/index.js" \
-  || ! -f "$ROOT/packages/redx-dsh/lib/index.js" \
-  || "$DSH_LIB_STALE" -eq 1 ]] \
-  || ! compgen -G "$DSH_CODE_ROOT/vendor/deepseek-harness/node_modules/.pnpm/@koromix+koffi-$KOFFI_OS-*" >/dev/null; then
-  printf '==> first run: installing and building the Cordis compatibility runtime\n' >&2
+# The check also fails after a DSH source update, a moved checkout or a platform change.
+if [[ ! -f "$ROOT/packages/redx-dsh/lib/index.js" || "$DSH_LIB_STALE" -eq 1 ]] \
+  || ! REDX_DSH_PACKAGE_ROOT="$DSH_CODE_ROOT/vendor/deepseek-harness" "$NODE_BIN" "$ROOT/scripts/dsh-runtime.mjs" check; then
+  printf '==> installing and building the Cordis compatibility runtime\n' >&2
   PATH="$NODE_TOOL_PATH" "$ROOT/install/build-dsh.sh"
 fi
 

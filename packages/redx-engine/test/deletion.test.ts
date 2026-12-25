@@ -106,3 +106,26 @@ test('project ids reuse the smallest free number and deletion leaves no counter 
     assert.equal(counterTotal(), 0)
   } finally { await engine.close(); rmSync(root, { recursive: true, force: true }) }
 })
+
+test('custom managed data root routes operations output and deletion cleanup outside root/.redx', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'redx-managed-delete-'))
+  const managed = path.join(root, 'custom-data')
+  const engine = await serveEngine({ root, configuration: path.join(managed, 'redx.yaml'), port: 0, autoStart: false })
+  const url = `http://127.0.0.1:${(engine.server.address() as { port: number }).port}`
+  const call = async (route: string, method = 'GET', data?: unknown) => {
+    const response = await fetch(url + route, { method, ...(data === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) }) })
+    return { status: response.status, data: response.status === 204 ? null : await response.json() as any }
+  }
+  try {
+    assert.equal(engine.operations.outputRoot, path.join(managed, 'output'))
+    const project = (await call('/v2/projects', 'POST', { mode: 'standard', title: 'Managed', origin: 'o', goal: 'g' })).data.project.id as string
+    const session = 'run_managed_fixture', sessionDir = path.join(managed, 'sessions/project-fixture', session)
+    mkdirSync(sessionDir, { recursive: true }); writeFileSync(path.join(sessionDir, 'session.jsonl'), '{}')
+    engine.store.db.prepare('INSERT INTO audit_runs(id,project_id,data) VALUES (?,?,?)').run(session, project, JSON.stringify({ id: session, session_id: session }))
+    const token = (await call(`/projects/${project}/deletion/confirmation`, 'POST')).data.confirmationToken
+    assert.equal((await call(`/projects/${project}`, 'DELETE', { confirmation_token: token, actor: 'human-ui' })).status, 202)
+    for (let i = 0; i < 100 && (await call(`/v2/projects/${project}`)).status !== 404; i++) await new Promise(r => setTimeout(r, 10))
+    assert.equal((await call(`/v2/projects/${project}`)).status, 404)
+    assert.equal(existsSync(sessionDir), false)
+  } finally { await engine.close(); rmSync(root, { recursive: true, force: true }) }
+})

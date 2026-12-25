@@ -7,13 +7,11 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
-      - ${REDX_CONFIG_FILE:-${REDX_DISPATCH_CONFIG_FILE:-./redx.yaml}}:/redx/redx.yaml:ro
-      - ./.redx-secrets:/redx/.redx-secrets:ro
+      - ${REDX_CONFIG_PATH:-./redx.yaml}:/redx/redx.yaml:ro
       - ./skills:/redx/skills
       - ./mcp:/redx/mcp
       - ./.redx:/redx/.redx
       - ./workspaces:/redx/workspaces
-      - ./output:/redx/output
       - type: bind
         source: ${REDX_USER_HOME:-${HOME:-${USERPROFILE}}}/.claude
         target: /root/.claude
@@ -33,7 +31,6 @@ services:
         bind:
           create_host_path: false
     environment:
-      REDX_ROOT: /redx
       REDX_DATA_ROOT: /redx/.redx
     healthcheck:
       test: ["CMD", "node", "-e", "import('./scripts/container-host.mjs').then(({containerHost})=>fetch('http://'+containerHost()+':8000/health')).then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]

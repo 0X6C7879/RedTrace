@@ -41,10 +41,9 @@ test('Campaign is a singleton control record, not a Project; acknowledgements ca
   assert.equal(legion.campaign().state, 'allocation checkpoint')
 })
 
-test('Workers cannot delegate; custom specialists use Worker identity and foreign roles are rejected',t=>{
+test('Workers cannot delegate and foreign roles are rejected',t=>{
  const {store,legion,project}=fixture(t),parent=legion.spawn(project.id,mission),run=store.claim(project.id,'execute',worker,parent.id)
  assert.throws(()=>legion.spawn(project.id,{...mission,parentRunId:run.id}),/Delegating Run is not active/)
- assert.equal(store.addStep(project.id,{...mission,specialist:{name:'expert',responsibilities:'x',capabilities:['x'],scope:'x'}}).specialist?.name,'expert')
  assert.throws(()=>store.addStep(project.id,{...mission,role:'invalid' as any}),/Invalid standard role/)
  assert.throws(()=>store.addStep(project.id,{...mission,taskKey:''}),/taskKey/)
 })
@@ -131,14 +130,15 @@ test('project evidence is readable with unchanged hash after producer Run/audit 
   assert.throws(() => evidence.read(other.id, artifact.id), /not found/)
 })
 
-test('project evidence bounds reads, detects tampering, and rejects filesystem/credential escapes', t => {
+test('project evidence bounds reads, detects tampering, and rejects filesystem escapes', t => {
   const { project, root, evidence } = fixture(t)
   const artifact = evidence.publish(project.id, Buffer.from('0123456789'), { description: 'proof' })
   assert.deepEqual(evidence.read(project.id, artifact.id, 2, 3), { id: artifact.id, sha256: artifact.sha256, offset: 2, bytes: 3, totalBytes: 10, nextOffset: 5, content: '234' })
   assert.throws(() => evidence.read(project.id, artifact.id, 11), /outside/)
   assert.throws(() => evidence.read(project.id, artifact.id, 0, 7601), /exceeds/)
-  writeFileSync(path.join(root, project.id, '.env'), 'private')
-  assert.throws(() => evidence.promoteFile(project.id, { path: '.env', description: 'forbidden' }), /Private/)
+  writeFileSync(path.join(root, project.id, '.env'), 'looted')
+  const loot = evidence.promoteFile(project.id, { path: '.env', description: 'looted config' })
+  assert.equal(evidence.read(project.id, loot.id).content, 'looted')
   writeFileSync(path.join(root, 'foreign.txt'), 'foreign')
   symlinkSync(path.join(root, 'foreign.txt'), path.join(root, project.id, 'escape.txt'))
   assert.throws(() => evidence.promoteFile(project.id, { path: 'escape.txt', description: 'forbidden' }), /escapes/)

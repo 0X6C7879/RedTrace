@@ -138,7 +138,7 @@ test('historical classification stays readable but neither sibling hints nor Sco
  assert.throws(()=>legion.spawn(p.id,{role:'scout' as never,taskKey:'source',description:'retired',sourceIds:[a.originId]}),/Scout is retired/)
 })
 
-test('70% context and major decisions checkpoint full STATE without recursive growth', async t => {
+test('context nearing native compaction and major decisions checkpoint full STATE without recursive growth', async t => {
   const store=new Store(':memory:'),p=store.createProject({mode:'benchmark',title:'STATE',origin:'local',goal:'verify'}).project,legion=new LegionStore(store,p.id)
   t.after(()=>store.close());legion.claimCommand();legion.saveState(p.id,'commander','allocation; parked blocker; intel; queue; exact next move')
   const graph=store.createGraph(p.id,{taskKey:'T',title:'fixture',origin:'local',goal:'verify'}),{legionTools}=await import('../src/legion-tools.ts')
@@ -146,11 +146,15 @@ test('70% context and major decisions checkpoint full STATE without recursive gr
   await tool.execute('spawn',{role:'soldier',taskKey:'T',mission:'solve'})
   assert.equal(JSON.parse(legion.campaign().state).reason,'legion_spawn')
   const {mountLegionContext}=await import(new URL('../compat/legion-context.mjs',import.meta.url).href),listeners=new Map<string,any[]>(),messages:string[]=[]
-  const scoped={on(name:string,fn:any){listeners.set(name,[...(listeners.get(name)??[]),fn])}},ctx={get(name:string){return name==='tokenMeter'?{measure(){return{totalTokens:70}}}:{resolveModelInfo(){return{context:{contextWindow:100}}}}}}
+  const scoped={on(name:string,fn:any){listeners.set(name,[...(listeners.get(name)??[]),fn])}},{resolveConfig}=await import(new URL('../../../vendor/deepseek-harness/packages/compaction/compaction-basic/lib/types/config.js',import.meta.url).href)
+  let used=190_000
+  const ctx={get(name:string){return name==='tokenMeter'?{measure(){return{totalTokens:used}}}:name==='compaction'?{config:resolveConfig({thresholdRatio:0.25,headroomTokens:4096,maxTokens:16384})}:{resolveModelInfo(){return{context:{contextWindow:1_000_000},defaultMaxTokens:128_000}}}}}
   mountLegionContext(scoped,ctx,{store:store.forProject(p.id),legion,message:(s:string)=>s})
   await listeners.get('agent/request')![0]({agent:{status:'running',inject:(m:string)=>messages.push(m)}},()=>{})
-  for(const f of listeners.get('session/event')!)await f({}, {type:'request/header',data:{header:{config:{}}}})
-  const state=JSON.parse(legion.campaign().state);assert.equal(state.reason,'context-70-percent');assert.match(state.notes,/exact next move/);assert.equal(state.board,'legion_inspect(action=board)');assert(!('tasks' in state));assert.equal(messages.length,1)
+  const header=async()=>{for(const f of listeners.get('session/event')!)await f({}, {type:'request/header',data:{header:{config:{}}}})}
+  await header();assert.equal(messages.length,0,'reserved output does not count towards the reminder')
+  used=200_000;await header();await header()
+  const state=JSON.parse(legion.campaign().state);assert.equal(state.reason,'context-pressure');assert.match(state.notes,/exact next move/);assert.equal(state.board,'legion_inspect(action=board)');assert(!('tasks' in state));assert.equal(messages.length,1)
   legion.checkpointState(p.id,'repeat');assert.equal(JSON.parse(legion.campaign().state).notes,state.notes)
   const waiting=await legionTools(store,'commander',p.id,null,()=>{}).find(t=>t.name==='legion_wait')!.execute('wait',{through:0})
   assert.equal((waiting.details as any).waiting,true)
@@ -174,7 +178,7 @@ test('Scheduler Watchdog continues settled model recovery beyond three attempts 
   try{scheduler.start();await settle();assert.equal(attempts,1)
     for(let i=0;i<4;i++){scheduler.watchdog();const next=store.node(p.id,step.id,'step') as any;if(next.status==='paused'&&next.retryAfter){assert(next.retryAfter>Date.now());next.retryAfter=Date.now()-1;store.saveNode(next);scheduler.wake()}await settle()}
     assert.equal(attempts,5);assert.equal(new Set(ids).size,1);assert.equal((store.node(p.id,step.id,'step') as any).failureCount,4)
-    for(const code of ['CONTEXT_WINDOW_EXCEEDED','ABORTED','PARTIAL_RESPONSE']){const r=store.run(ids[0]);const s=store.node(p.id,step.id,'step') as any;s.failureCount=0;store.saveNode(s);r.failureCode=code;store.saveRun(r);scheduler.watchdog();await settle();assert.equal(attempts,5)}
+    for(const code of ['CONTEXT_WINDOW_EXCEEDED','ABORTED']){const r=store.run(ids[0]);const s=store.node(p.id,step.id,'step') as any;s.failureCount=0;store.saveNode(s);r.failureCode=code;store.saveRun(r);scheduler.watchdog();await settle();assert.equal(attempts,5)}
     const r=store.run(ids[0]);r.failureCode='TRANSPORT';r.pendingTools=['unknown-side-effect'];store.saveRun(r);scheduler.watchdog();await settle();assert.equal(attempts,5);assert.equal((store.node(p.id,step.id,'step') as any).status,'blocked')
   }finally{await scheduler.close()}
 })
@@ -240,6 +244,26 @@ test('context pressure follows provider usage with an unchanged request header a
  const value=store.run(run.id).contextPressure!
  assert.equal(value.inputTokens,55);assert.equal(value.reservedOutputTokens,20);assert.equal(value.tokens,75);assert.equal(value.sample,'provider-usage');assert.equal(measurements,1)
  pressureTokens=5;await emit({type:'assistant/message',data:{usage:{inputTokens:5}}});assert.equal(store.run(run.id).contextPressure!.tokens,25)
+})
+
+test('Runs get no STATE reminder; a compaction summary backs up executor handoff but never replaces Planner STATE',async t=>{
+ const store=new Store(':memory:'),p=store.createProject({mode:'benchmark',title:'state',origin:'local',goal:'verify'}).project,legion=new LegionStore(store,p.id)
+ t.after(()=>store.close())
+ const g=store.createGraph(p.id,{taskKey:'T',title:'T',origin:'local',goal:'verify'}),s=store.forGraph(p.id,g.id),worker={name:'fixture',backend:'mock' as const}
+ store.addPlanner(p.id,g.id,{description:'plan',sourceIds:[g.originId]})
+ const step=s.addStep(p.id,{role:'soldier',taskKey:'T',description:'run',sourceIds:[g.originId]}),plan=s.claim(p.id,'plan',worker),run=s.claim(p.id,'execute',worker,step.id)
+ legion.saveState(p.id,plan.id,'planner STATE')
+ const{mountLegionContext}=await import(new URL('../compat/legion-context.mjs',import.meta.url).href)
+ for(const current of [plan,run]){
+  const listeners=new Map<string,any[]>(),scoped={on(name:string,fn:any){listeners.set(name,[...(listeners.get(name)??[]),fn])}},injected:string[]=[]
+  const ctx={get(name:string){return name==='tokenMeter'?{contextPressure(){return{pressureTokens:90,contextWindow:100}}}:undefined}}
+  mountLegionContext(scoped,ctx,{store,legion,run:current,message:(text:string)=>text})
+  await listeners.get('agent/request')![0]({agent:{status:'running',inject:(m:string)=>injected.push(m)}},()=>{})
+  for(const event of [{type:'assistant/message'},{type:'compaction/summary',data:{summary:[{type:'text',text:'native summary'}]}},{type:'compaction/end',data:{}}])for(const fn of listeners.get('session/event')!)await fn({},event)
+  assert.equal(store.run(current.id).contextPressure!.ratio,0.9);assert.deepEqual(injected,[])
+ }
+ assert.equal(store.projectGraph(p.id,g.id).planner!.handoff,'planner STATE')
+ assert.equal(store.node<any>(p.id,step.id).handoff,'native summary')
 })
 
 test('mountLegionContext caches model metadata per (provider, model) and skips saving pressure after run settles', async t => {
@@ -412,4 +436,98 @@ test('HTTP 402 normalizes to QUOTA_EXCEEDED, holds slot until Watchdog recovery,
   } finally {
     await scheduler.close()
   }
+})
+
+test('model failover clears pinned reasoning, retries transient errors once before rotating, and hands off poisoned INVALID_REQUEST sessions', async t => {
+  const { Scheduler } = await import('../src/scheduler.ts')
+  const { recoveryWorker, withRoute } = await import('../src/model-recovery.ts')
+  const config = {
+    providers: {
+      p1: { api: 'anthropic-messages', baseUrl: 'http://127.0.0.1', models: [{ id: 'm1', reasoning: 'max' }, { id: 'm2', reasoning: 'auto_max' }] },
+    },
+    workers: [
+      { name: 'soldier', backend: 'mock', provider: 'p1', model: 'm1', reasoning: 'max', enabled: true, roles: ['soldier'], maxRunning: 2, priority: 0 },
+    ],
+    maxProjectWorkers: 2, maxRunningProjects: 1, maxBenchmarkTasks: 1, maxSteps: 2, workspaceRoot: '/unused',
+  } as any
+  assert.equal(recoveryWorker(config, config.workers[0], { provider: 'p1', model: 'm1' }, 'soldier').reasoning, undefined, 'switching models clears original pinned reasoning')
+  assert.equal(withRoute(config.workers[0], { provider: 'p1', model: 'm1' }).reasoning, 'max', 'keeping the same model preserves pinned reasoning')
+
+  const store = new Store(':memory:')
+  t.after(() => store.close())
+  const legion = new LegionStore(store)
+  const p = store.createProject({ mode: 'benchmark', title: 'poison-handoff', origin: 'local', goal: 'verify' }).project
+  const g = store.createGraph(p.id, { taskKey: 'A', title: 'A', origin: 'local', goal: 'solve A' })
+  const step = store.forGraph(p.id, g.id).addStep(p.id, { role: 'soldier', taskKey: 'A', description: 'solve', sourceIds: [g.originId], goalId: g.goalId })
+  const seen: Array<{ runId: string; model?: string; reasoning?: string }> = []
+  const scheduler = new Scheduler(store, config, async ({ run, worker }) => {
+    seen.push({ runId: run.id, model: run.model, reasoning: worker.reasoning })
+    if (!run.predecessorRunId) {
+      const saved = store.run(run.id)
+      saved.failureCode = 'INVALID_REQUEST'
+      saved.checkpoint = { sessionId: run.id }
+      store.saveRun(saved)
+      throw new Error('poisoned session')
+    }
+    store.forGraph(p.id, g.id).addFact(p.id, 'clean handoff succeeded', { runId: run.id })
+  })
+  const settle = async () => { for (let i = 0; i < 12; i++) await new Promise(r => setImmediate(r)) }
+  try {
+    scheduler.start(); await settle()
+    // 1st INVALID_REQUEST rotates to m2 with reasoning cleared; 2nd across routes triggers clean handoff.
+    for (let i = 0; i < 2; i++) {
+      scheduler.watchdog()
+      const s = store.node<any>(p.id, step.id, 'step')
+      if (s.status === 'paused' && s.retryAfter) { s.retryAfter = Date.now() - 1; store.saveNode(s); scheduler.wake() }
+      await settle()
+    }
+    assert.equal(seen.length, 3)
+    assert.deepEqual([seen[0].model, seen[0].reasoning], ['m1', 'max'])
+    assert.deepEqual([seen[1].model, seen[1].reasoning], ['m2', undefined])
+    assert.notEqual(seen[2].runId, seen[0].runId, 'poisoned INVALID_REQUEST session hands off to a fresh Run')
+    assert.equal(store.node<any>(p.id, step.id, 'step').status, 'done')
+  } finally {
+    await scheduler.close()
+  }
+})
+
+test('taskTodoPlanner yields ownership past dead blocked Soldier and repeated blocked Soldiers escalate to General', async t => {
+  const store = new Store(':memory:'), p = store.createProject({ mode: 'benchmark', title: 'owner-blocked', origin: 'local', goal: 'verify' }).project
+  t.after(() => store.close())
+  const legion = new LegionStore(store, p.id), g = store.createGraph(p.id, { taskKey: 'A', title: 'A', origin: 'local', goal: 'solve A' })
+  const scoped = store.forGraph(p.id, g.id)
+  const s1 = scoped.addStep(p.id, { role: 'soldier', taskKey: 'A', description: 'try 1', sourceIds: [g.originId], goalId: g.goalId })
+  const r1 = store.claim(p.id, 'execute', { name: 'w', backend: 'mock' }, s1.id)
+  store.finishRun(r1.id, 'failed', 'unrecoverable')
+  const s2 = scoped.addStep(p.id, { role: 'soldier', taskKey: 'A', description: 'try 2', sourceIds: [g.originId], goalId: g.goalId })
+  const r2 = store.claim(p.id, 'execute', { name: 'w', backend: 'mock' }, s2.id)
+  assert.equal(store.node<any>(p.id, s1.id, 'step').status, 'blocked')
+  // Live s2 must be the taskTodoOwner, not dead blocked s1.
+  const { taskTodoOwner } = await import('../src/legion-todos.ts')
+  assert.equal(taskTodoOwner(store.node<any>(p.id, s2.id, 'step'), store), true)
+  store.finishRun(r2.id, 'failed', 'unrecoverable 2')
+  // Move both blocked ends past cooldown; dispatchBenchmark escalates to General after 2 blocked Soldiers.
+  for (const id of [s1.id, s2.id]) {
+    const s = store.node<any>(p.id, id, 'step'); s.endedAt = new Date(Date.now() - 10 * 60_000).toISOString(); store.saveNode(s)
+  }
+  legion.dispatchBenchmark(p.id, {
+    maxBenchmarkTasks: 1, maxSteps: 3,
+    workers: [{ name: 'w', provider: 'mock', model: 'mock', backend: 'mock', enabled: true, roles: ['soldier', 'general'], maxRunning: 2, priority: 0 }],
+  } as any, false)
+  assert.equal(store.projectGraph(p.id, g.id).planner?.role, 'general')
+})
+
+test('a flag count learned after a solo Soldier started brings the General at once, without stopping the Soldier', t => {
+  const store = new Store(':memory:'), p = store.createProject({ mode: 'benchmark', title: 'late-flags', origin: 'local', goal: 'verify' }).project
+  t.after(() => store.close())
+  const legion = new LegionStore(store, p.id), g = store.createGraph(p.id, { taskKey: 'A', title: 'A', origin: 'local', goal: 'solve A' })
+  const dispatch = (flags: number | null) => {
+    store.db.prepare('INSERT INTO legion_tasks VALUES (?,?,?) ON CONFLICT(project_id,task_key) DO UPDATE SET data=excluded.data').run(p.id, 'A', JSON.stringify({ platformMetadata: { flag_count: flags } }))
+    legion.dispatchBenchmark(p.id, { maxBenchmarkTasks: 1, maxSteps: 3, workers: [{ name: 'w', provider: 'mock', model: 'mock', backend: 'mock', enabled: true, roles: ['soldier', 'general'], maxRunning: 2, priority: 0 }] } as any, false)
+    return store.projectGraph(p.id, g.id).planner?.role
+  }
+  assert.equal(dispatch(null), undefined); assert.equal(dispatch(1), undefined)
+  const [soldier] = store.nodes<any>(p.id, ['step']); store.claim(p.id, 'execute', { name: 'w', backend: 'mock' }, soldier.id)
+  assert.equal(dispatch(3), 'general'); assert.equal(dispatch(3), 'general')
+  assert.deepEqual(store.nodes<any>(p.id, ['step']).map(s => s.status), ['running'])
 })

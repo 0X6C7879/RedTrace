@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -51,4 +51,5 @@ try {
   if (!exited) child.kill('SIGTERM')
   await Promise.race([closed, delay(5000)])
   if (!exited) { child.kill('SIGKILL'); await closed }
+  await rm(work, { recursive: true, force: true })
 }

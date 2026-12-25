@@ -1,11 +1,11 @@
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import path from 'node:path'
-import { INERT_SCAN_CREATOR } from './graph-content.ts'
+import { INERT_SCAN_CREATOR, SCAN_SUMMARY_CREATOR } from './graph-content.ts'
 import { normalizeSurfaceHandle } from './surface.ts'
 import type { Store } from './store.ts'
 import { HttpError } from './types.ts'
 
-export type ScanFormat = 'nmap-xml' | 'bbot-jsonl'
+export type ScanFormat = 'nmap-xml' | 'bbot-jsonl' | 'ghidra-json' | 'nm-symbols'
 
 export interface ScanScope {
   ips: Set<string>
@@ -41,6 +41,7 @@ export interface IngestScanOptions {
   format: ScanFormat
   filePath: string
   scopeText: string
+  target?: string
   benchmarkHosts?: Record<string, string[]>
   runId?: string
   stepId?: string
@@ -63,7 +64,183 @@ export interface IngestScanResult {
 }
 
 const MAX_LINE_BYTES = 64 * 1024
+const MAX_BINARY_FUNCTIONS = 120
 const NON_DOMAIN_TLDS = new Set(['xml', 'json', 'jsonl', 'txt', 'log', 'md', 'yml', 'yaml', 'csv', 'html', 'js', 'ts', 'py', 'sh'])
+const CRT_BOILERPLATE = new Set([
+  '_init', '_fini', '_start', '__libc_start_main', '__libc_csu_init', '__libc_csu_fini',
+  'deregister_tm_clones', 'register_tm_clones', '__do_global_dtors_aux', '__do_global_ctors_aux',
+  'frame_dummy', '__gmon_start__', '__cxa_finalize', '__stack_chk_fail', '_dl_relocate_static_pie',
+])
+
+function isBoilerplateFunction(name: string): boolean {
+  const clean = name.trim()
+  if (!clean || CRT_BOILERPLATE.has(clean)) return true
+  if (clean.startsWith('__libc_') || clean.startsWith('_GLOBAL__sub_I_') || clean.startsWith('.plt')) return true
+  return false
+}
+
+function normalizeBinaryName(raw: string): string {
+  return raw.trim().replace(/\s+/g, '_') || 'binary'
+}
+
+function binaryNameFromFile(filePath: string): string {
+  return path.basename(filePath).replace(/(?:_functions|_calls|_symbols)?\.(?:json|txt|nm|sym)$/i, '')
+}
+
+/** Function names repeat across binaries, so the handle carries its binary. */
+function functionHandle(binary: string, name: string): string {
+  return normalizeSurfaceHandle(`fn:${binary}!${name}`)
+}
+
+/**
+ * Pure. Parses Ghidra headless ExportFunctions.java (`{ program, functions }`) or
+ * ExportCalls.java (`{ program, callGraph }`) JSON into `bin:` / `fn:` nodes with `contains` & `calls` edges.
+ * External thunks, CRT boilerplate, and the count of functions beyond MAX_BINARY_FUNCTIONS stay in inertDetails.
+ */
+export function parseGhidraJson(content: string, fallbackTarget = ''): ScanParseResult {
+  const items: ScanSurfaceItem[] = []
+  const edges: ScanSurfaceEdge[] = []
+  const inertDetails: string[] = []
+  let nonAssetCount = 0
+  let skippedInvalid = 0
+
+  let parsed: unknown
+  try { parsed = JSON.parse(content) } catch {
+    return { items, edges, inertDetails, outOfScopeCount: 0, nonAssetCount: 0, skippedOverlong: 0, skippedInvalid: 1 }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { items, edges, inertDetails, outOfScopeCount: 0, nonAssetCount: 0, skippedOverlong: 0, skippedInvalid: 1 }
+  }
+
+  const doc = parsed as Record<string, unknown>
+  const binName = normalizeBinaryName(typeof doc.program === 'string' && doc.program.trim() ? doc.program : fallbackTarget)
+  const binHandle = normalizeSurfaceHandle(`bin:${binName}`)
+
+  interface FnEntry { name: string; address: string; calls: string[] }
+  const entries: FnEntry[] = []
+
+  if (Array.isArray(doc.functions)) {
+    for (const raw of doc.functions) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) { skippedInvalid++; continue }
+      const fn = raw as Record<string, unknown>
+      const name = typeof fn.name === 'string' ? fn.name.trim() : ''
+      if (!name) { skippedInvalid++; continue }
+      if (fn.isExternal === true || fn.isThunk === true || isBoilerplateFunction(name)) {
+        nonAssetCount++
+        inertDetails.push(`[inert ghidra skipped fn] ${JSON.stringify(name)}`)
+        continue
+      }
+      const calls = Array.isArray(fn.calls) ? fn.calls.filter((c): c is string => typeof c === 'string' && !!c.trim()).map(c => c.trim()) : []
+      entries.push({ name, address: typeof fn.address === 'string' ? fn.address.trim() : '', calls })
+    }
+  } else if (doc.callGraph && typeof doc.callGraph === 'object' && !Array.isArray(doc.callGraph)) {
+    for (const [rawName, rawMeta] of Object.entries(doc.callGraph as Record<string, unknown>)) {
+      const name = rawName.trim()
+      if (!name || isBoilerplateFunction(name)) {
+        nonAssetCount++
+        if (name) inertDetails.push(`[inert ghidra skipped fn] ${JSON.stringify(name)}`)
+        continue
+      }
+      const meta = rawMeta && typeof rawMeta === 'object' && !Array.isArray(rawMeta) ? rawMeta as Record<string, unknown> : {}
+      const calls = Array.isArray(meta.calls) ? meta.calls.filter((c): c is string => typeof c === 'string' && !!c.trim()).map(c => c.trim()) : []
+      entries.push({ name, address: typeof meta.address === 'string' ? meta.address.trim() : '', calls })
+    }
+  } else {
+    return { items, edges, inertDetails, outOfScopeCount: 0, nonAssetCount: 0, skippedOverlong: 0, skippedInvalid: 1 }
+  }
+
+  if (!entries.length) {
+    return { items, edges, inertDetails, outOfScopeCount: 0, nonAssetCount, skippedOverlong: 0, skippedInvalid }
+  }
+
+  // Prioritize named functions over auto-generated FUN_* when capping very large binaries.
+  entries.sort((a, b) => Number(/^FUN_[0-9a-f]+$/i.test(a.name)) - Number(/^FUN_[0-9a-f]+$/i.test(b.name)))
+  const kept = entries.slice(0, MAX_BINARY_FUNCTIONS)
+  const overflow = entries.length - kept.length
+  if (overflow) {
+    nonAssetCount += overflow
+    inertDetails.push(`[inert ghidra overflow] ${overflow} functions beyond ${MAX_BINARY_FUNCTIONS} left in the export file`)
+  }
+
+  items.push({ handle: binHandle, summary: `ghidra binary ${binName} (${kept.length} functions)` })
+  const keptNames = new Set(kept.map(e => e.name))
+  for (const fn of kept) {
+    const fnHandle = functionHandle(binName, fn.name)
+    items.push({ handle: fnHandle, summary: `ghidra fn ${fn.name}${fn.address ? ` @${fn.address}` : ''}` })
+    edges.push({ src: binHandle, dst: fnHandle, rel: 'contains' })
+  }
+  for (const fn of kept) {
+    const src = functionHandle(binName, fn.name)
+    for (const callee of fn.calls) {
+      if (callee === fn.name || !keptNames.has(callee)) continue
+      edges.push({ src, dst: functionHandle(binName, callee), rel: 'calls' })
+    }
+  }
+
+  return { items, edges, inertDetails, outOfScopeCount: 0, nonAssetCount, skippedOverlong: 0, skippedInvalid }
+}
+
+/**
+ * Pure. Parses `nm` / `nm -D` / `nm -gU` output into `bin:` / `fn:` nodes + `contains` edges.
+ * Only defined text symbols (T/t) become surface nodes; undefined imports (U) and CRT boilerplate stay inert.
+ */
+export function parseNmSymbols(content: string, target = ''): ScanParseResult {
+  const items: ScanSurfaceItem[] = []
+  const edges: ScanSurfaceEdge[] = []
+  const inertDetails: string[] = []
+  let nonAssetCount = 0
+  let skippedOverlong = 0
+  let skippedInvalid = 0
+
+  const binName = normalizeBinaryName(target)
+  const binHandle = normalizeSurfaceHandle(`bin:${binName}`)
+  const funcs: Array<{ name: string; addr: string }> = []
+  const seen = new Set<string>()
+
+  for (const line of content.split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    if (Buffer.byteLength(line, 'utf8') > MAX_LINE_BYTES) { skippedOverlong++; continue }
+    const m = trimmed.match(/^(?:([0-9a-fA-F]+)\s+)?([A-Za-z?])\s+(\S+)$/)
+    if (!m) { skippedInvalid++; continue }
+    const addr = m[1] ?? ''
+    const symType = m[2]
+    const rawName = m[3].replace(/@+.*$/, '')
+    if (symType !== 'T' && symType !== 't') {
+      nonAssetCount++
+      inertDetails.push(`[inert nm ${symType}] ${JSON.stringify(rawName)}`)
+      continue
+    }
+    if (isBoilerplateFunction(rawName)) {
+      nonAssetCount++
+      inertDetails.push(`[inert nm boilerplate] ${JSON.stringify(rawName)}`)
+      continue
+    }
+    if (seen.has(rawName)) continue
+    seen.add(rawName)
+    funcs.push({ name: rawName, addr })
+  }
+
+  if (!funcs.length) {
+    return { items, edges, inertDetails, outOfScopeCount: 0, nonAssetCount, skippedOverlong, skippedInvalid }
+  }
+
+  const kept = funcs.slice(0, MAX_BINARY_FUNCTIONS)
+  const overflow = funcs.length - kept.length
+  if (overflow) {
+    nonAssetCount += overflow
+    inertDetails.push(`[inert nm overflow] ${overflow} functions beyond ${MAX_BINARY_FUNCTIONS} left in the export file`)
+  }
+
+  items.push({ handle: binHandle, summary: `nm binary ${binName} (${kept.length} text symbols)` })
+  for (const fn of kept) {
+    const fnHandle = functionHandle(binName, fn.name)
+    items.push({ handle: fnHandle, summary: `nm fn ${fn.name}${fn.addr ? ` @0x${fn.addr}` : ''}` })
+    edges.push({ src: binHandle, dst: fnHandle, rel: 'contains' })
+  }
+
+  return { items, edges, inertDetails, outOfScopeCount: 0, nonAssetCount, skippedOverlong, skippedInvalid }
+}
 
 function ipv4ToInt(ip: string): number | null {
   const parts = ip.split('.')
@@ -497,7 +674,13 @@ export function ingestScanFile(store: Store, projectId: string, options: IngestS
   const resolved = resolveScanFile(options.workspaceRoot, options.filePath)
   const content = readFileSync(resolved, 'utf8')
   const scope = parseScope(options.scopeText, options.benchmarkHosts)
-  const parsed = options.format === 'nmap-xml' ? parseNmapXml(content, scope) : parseBbotJsonl(content, scope)
+  const parsed = options.format === 'nmap-xml'
+    ? parseNmapXml(content, scope)
+    : options.format === 'bbot-jsonl'
+      ? parseBbotJsonl(content, scope)
+      : options.format === 'ghidra-json'
+        ? parseGhidraJson(content, options.target ?? binaryNameFromFile(options.filePath))
+        : parseNmSymbols(content, options.target ?? binaryNameFromFile(options.filePath))
 
   const uniqueItems = new Map<string, string>()
   for (const item of parsed.items) {
@@ -519,7 +702,7 @@ export function ingestScanFile(store: Store, projectId: string, options: IngestS
       const upserted = store.upsertSurface(projectId, {
         items: [...uniqueItems.keys()].map(handle => ({ handle })),
         edges: [...uniqueEdges.values()],
-      }, { source: options.creator ?? 'ingest_scan' })
+      }, { source: options.creator ?? SCAN_SUMMARY_CREATOR })
 
       handles = upserted.handles
       newHandleCount = upserted.createdHandles.length
@@ -534,14 +717,11 @@ export function ingestScanFile(store: Store, projectId: string, options: IngestS
             title: `${options.format} 扫描汇总 (${options.filePath})`,
             runId: options.runId,
             stepId: options.stepId,
-            creator: options.creator ?? 'ingest_scan',
+            creator: SCAN_SUMMARY_CREATOR,
             evidence: [{ description: `ingest_scan(${options.format}) from ${options.filePath}` }],
           },
         )
         summaryFactId = fact.id
-        store.upsertSurface(projectId, {
-          items: upserted.handles.map(handle => ({ handle, factIds: [fact.id] })),
-        }, { graphId: upserted.graphId, source: options.creator ?? 'ingest_scan' })
       }
     }
 

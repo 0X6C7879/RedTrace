@@ -51,7 +51,7 @@ impl NativePlanGuard {
             .or_insert(self.turn_version);
         if !safe && (*version != plan_version || bound_version != plan_version) {
             return Some(format!(
-                "Plan changed: fgs_query({{action:\"overview\",id:{step_json_id}}}), then sync_step({{planVersion:{plan_version}}}). Old call trees cannot execute actions after synchronization."
+                "Plan changed for Step {step_json_id}: call sync_step() for the new contract, then decide the next action. Old call trees cannot execute actions after synchronization."
             ));
         }
         None

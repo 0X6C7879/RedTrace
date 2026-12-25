@@ -59,7 +59,7 @@ test('domain Schemas validate action requirements and preserve role/config denia
  const {Type}=await import('typebox'),{Check}=await import('typebox/value');let enabled=true,calls=0
  const original=[{name:'resource_list',description:'list',parameters:Type.Object({kind:Type.Optional(Type.String())},{additionalProperties:false}),execute:async(_id:string,_args:unknown)=>++calls},{name:'resource_register',description:'register',parameters:Type.Object({kind:Type.String(),name:Type.String()},{additionalProperties:false}),execute:async(_id:string,_args:unknown)=>++calls}]
  const tools=domainTools(original,name=>name!=='resource_register'||enabled),tool=tools[0]
- assert.equal(tool.name,'resource_manage');assert(!Check(tool.parameters,{action:'register',kind:'file'}));assert(Check(tool.parameters,{action:'register',kind:'file',name:'proof'}));assert(!Check(tool.parameters,{action:'nope'}));await tool.execute('id',{action:'list'});enabled=false;await assert.rejects(async()=>tool.execute('id',{action:'register',kind:'file',name:'proof'}),/disabled/);assert.equal(calls,1)
+ assert.equal(tool.name,'resource_manage');await assert.rejects(async()=>tool.execute('id',{action:'register',kind:'file'}),/required: kind,name/);assert(Check(tool.parameters,{action:'register',kind:'file',name:'proof'}));assert(!Check(tool.parameters,{action:'nope'}));await tool.execute('id',{action:'list'});enabled=false;await assert.rejects(async()=>tool.execute('id',{action:'register',kind:'file',name:'proof'}),/disabled/);assert.equal(calls,1)
  const readonly=domainTools(original.slice(0,1))[0];assert.deepEqual((readonly.parameters as any).properties.action.enum,['list']);assert(!Object.keys(readonly.parameters.properties).includes('name'),'role aggregation cannot grant missing write action')
  const settings={resource_manage:{enabled:true,actions:{register:{enabled:false}}}};assert(!toolAllowed(settings,'resource_list','scout'));assert(toolAllowed(settings,'resource_list','soldier'));assert(!toolAllowed(settings,'resource_register','soldier'));assert(!domainAction('bash'));assert(Object.keys(TOOL_DOMAINS).length>10)
 })
@@ -75,10 +75,10 @@ test('legacy per-tool settings migrate to domain action policy without enabling 
 test('legacy General Step migrates once into Graph actor without losing Session, STATE, Todos, evidence or delegation lineage',()=>{
  const root=mkdtempSync(path.join(os.tmpdir(),'planner-migration-'));let store=new Store(root+'/db')
  try{const p=store.createProject({mode:'benchmark',title:'legacy',origin:'local',goal:'verify'}).project,g=store.createGraph(p.id,{taskKey:'A',title:'A',origin:'local',goal:'verify'}),scope=store.forGraph(p.id,g.id)
- const legacy=scope.addStep(p.id,{role:'soldier',taskKey:'A',description:'legacy General',sourceIds:[g.originId]}),run=store.claim(p.id,'execute',worker,legacy.id);const child=scope.addStep(p.id,{role:'soldier',taskKey:'A',description:'delegate',sourceIds:[g.originId],parentStepId:legacy.id});
+ const legacy=scope.addStep(p.id,{role:'soldier',taskKey:'A',description:'legacy General',sourceIds:[g.originId]}),run=store.claim(p.id,'execute',worker,legacy.id);const child=scope.addStep(p.id,{role:'soldier',taskKey:'A',description:'delegate',sourceIds:[g.originId]}) as Step & {parentStepId?:string};child.parentStepId=legacy.id;store.saveNode(child);
  const fact=scope.addFact(p.id,'Retained observation',{runId:run.id});
  const finding=scope.addFinding(p.id,{title:'Retained finding',description:'Fixture record',factIds:[fact.id],runId:run.id});
- legacy.role='general';legacy.handoff='retain exact next action';store.saveNode(legacy);new LegionStore(store).planningTodos(p.id).replace(g.id,[{content:'multi-stage chain',status:'in_progress',stepIds:[legacy.id,child.id]}]);store.close()
+ legacy.role='general';legacy.handoff='retain exact next action';store.saveNode(legacy);new LegionStore(store).planningTodos(p.id).replace(g.id,[{content:'multi-stage chain',status:'in_progress'}]);store.close()
  store=new Store(root+'/db');const planner=store.projectGraph(p.id,g.id).planner!
  const reopened = store.forGraph(p.id,g.id)
  const retained = reopened.node(p.id,fact.id,'fact')
@@ -88,7 +88,7 @@ test('legacy General Step migrates once into Graph actor without losing Session,
  assert(edges.some(edge => edge.target===fact.id && edge.relation==='derived' && edge.stepIds.includes(legacy.id)))
  assert(edges.some(edge => edge.source===finding.id && edge.relation==='pursues' && edge.stepIds.includes(legacy.id)))
  assert.equal(planner.handoff,'retain exact next action');assert.equal(store.run(run.id).id,run.id);assert.equal(store.run(run.id).activity,'plan');assert.equal(store.run(run.id).stepId,null);assert.equal(store.forGraph(p.id,g.id).nodeCount(p.id,'step'),1);assert.equal(store.node<Step>(p.id,child.id).plannerId,planner.id);assert.equal(store.readNode(p.id,legacy.id,'doc').description,'legacy General');assert.equal(store.planningCapacity(p.id,1,g.id).activeSteps,0)
- const todos=new LegionStore(store).planningTodos(p.id);todos.replace(g.id,todos.list(g.id));assert.deepEqual(todos.list(g.id)[0].stepIds,[legacy.id,child.id]);store.close();store=new Store(root+'/db');assert.equal(store.projectGraph(p.id,g.id).planner!.legacyAssignments!.length,1)
+ const todos=new LegionStore(store).planningTodos(p.id);todos.replace(g.id,todos.list(g.id));assert.equal(todos.list(g.id)[0].content,'multi-stage chain');store.close();store=new Store(root+'/db');assert.equal(store.projectGraph(p.id,g.id).planner!.legacyAssignments!.length,1)
  }finally{store.close();rmSync(root,{recursive:true,force:true})}
 })
 
@@ -143,17 +143,18 @@ test('tool statistics fold immutable legacy names into domain/action without rew
  }finally{store.close()}
 })
 
-test('domain validation reports only the chosen action while preserving nested and action contracts',async()=>{
+test('a domain call missing a field is told only the chosen action contract; the original tool still validates values',async()=>{
  const {validateToolArguments}=await import('../src/tool-validation.ts')
- const tools=domainTools([
-  {name:'legion_update_goal',description:'Update or accept goal',parameters:{type:'object',properties:{id:{type:'string'},expectedVersion:{type:'integer',minimum:1},evidenceIds:{type:'array',items:{type:'string'},minItems:1}},required:['id','expectedVersion','evidenceIds'],additionalProperties:false},execute:()=>{}},
+ const update={type:'object',properties:{id:{type:'string'},evidenceIds:{type:'array',items:{type:'string'},minItems:1}},required:['id','evidenceIds'],additionalProperties:false}
+ const [tool]=domainTools([
+  {name:'legion_update_goal',description:'Update or accept goal',parameters:update,execute:(args:unknown)=>validateToolArguments('legion_update_goal',update,args)},
   {name:'legion_goal',description:'Create stage',parameters:{type:'object',properties:{description:{type:'string',minLength:1}},required:['description'],additionalProperties:false},execute:()=>{}}
  ])
- const tool=tools[0],valid={action:'update_goal',id:'goal',expectedVersion:1,evidenceIds:['f1']}
- validateToolArguments(tool.name,tool.parameters,valid)
- assert.throws(()=>validateToolArguments(tool.name,tool.parameters,{...valid,extra:'bad'}),error=>{assert.match(String(error),/legion_plan.update_goal/);assert(!String(error).includes('description'));return true})
- for(const args of [{...valid,evidenceIds:[42]},{...valid,expectedVersion:0},{...valid,action:'unknown'},{action:'goal',description:''}])assert.throws(()=>validateToolArguments(tool.name,tool.parameters,args),/Invalid tool arguments/)
- assert.match(tool.description,/update_goal\(id,expectedVersion,evidenceIds\)/)
+ tool.execute({action:'update_goal',id:'goal',evidenceIds:['f1']})
+ assert.throws(()=>tool.execute({action:'update_goal',id:'goal'}),error=>{assert.match(String(error),/legion_plan\.update_goal; required: id,evidenceIds/);assert(!String(error).includes('description'));return true})
+ assert.throws(()=>tool.execute({action:'update_goal',id:'goal',evidenceIds:[42]}),/Invalid tool arguments for legion_update_goal/)
+ assert(!('anyOf' in tool.parameters),'each contract reaches the model once, in the description')
+ assert.match(tool.description,/update_goal\(id,evidenceIds\)/)
 })
 
 test('delivery and scheduler share one deliverable-event filter: audit bookkeeping is recorded but never delivered',()=>{
@@ -200,8 +201,6 @@ test('read-only RedX tools declare isConcurrencySafe, domainTools forwards it by
   assert.equal(find('pivot_manage').isConcurrencySafe?.({action:'paths',target:'10.0.0.1'}),true)
   assert.equal(find('pivot_manage').isConcurrencySafe?.({action:'close',via:'p1'}),false)
   assert.equal(find('legion_messages').isConcurrencySafe?.({action:'read'}),false)
-  assert.equal(find('legion_state').isConcurrencySafe?.({}),true)
-  assert.equal(find('legion_state').isConcurrencySafe?.({summary:'save state'}),false)
   assert.equal(find('evidence_query').isConcurrencySafe?.({action:'run',id:'ev-'+'0'.repeat(64)}),true)
   assert.equal(find('evidence_query').isConcurrencySafe?.({action:'project',artifact_id:'artifact-'+'0'.repeat(64)}),true)
   assert.equal(find('evidence_query').isConcurrencySafe?.({action:'execution'}),true)
@@ -237,7 +236,7 @@ test('evidence_query aggregates run/project/legion reads, PlanGuard allows proje
   assert.ok(eq,'evidence_query domain exposed')
   assert.equal(tools.some(t=>['evidence_read','project_evidence_read','read_execution'].includes(t.name)),false)
   assert.deepEqual((eq.parameters as any).properties.action.enum,['run','project','execution'])
-  assert.match(eq.description,/\nrun\(/)
+  assert.match(eq.description,/^run\(/)
   assert.match(eq.description,/\nproject\(/)
 
   const runRead=await eq.execute('ev1',{action:'run',id:evId}) as any
@@ -249,6 +248,9 @@ test('evidence_query aggregates run/project/legion reads, PlanGuard allows proje
   const std=store.createProject({mode:'standard',title:'std',origin:'local',goal:'verify'}).project
   new LegionStore(store,std.id).claimCommand()
   const cmdDomains=domainTools(legionTools(store,'commander',std.id,null,()=>{},{...config,workspaceRoot:root}))
+  const state=cmdDomains.find(t=>t.name==='legion_state')!
+  assert.equal(state.isConcurrencySafe?.({}),true)
+  assert.equal(state.isConcurrencySafe?.({summary:'save state'}),false)
   const cmdEq=cmdDomains.find(t=>t.name==='evidence_query')!
   assert.deepEqual((cmdEq.parameters as any).properties.action.enum,['legion'])
   assert.doesNotMatch(cmdEq.description,/\nlegion\(/)

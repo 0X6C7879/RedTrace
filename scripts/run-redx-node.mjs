@@ -6,17 +6,17 @@ import { Configuration } from '../packages/redx-engine/src/config.ts'
 
 // DSH ≥0.2.1-alpha.2 refuses wildcard binds (0.0.0.0 would expose the host to
 // the network); pass a concrete local address via --host for LAN access.
-const { values } = parseArgs({ options: { root: { type: 'string', default: process.cwd() }, host: { type: 'string', default: '127.0.0.1' }, port: { type: 'string', default: '8000' }, config: { type: 'string' }, 'copy-config': { type: 'string' }, compat: { type: 'boolean', default: false }, mock: { type: 'boolean', default: false }, help: { type: 'boolean', default: false } } })
+const { values } = parseArgs({ options: { root: { type: 'string', default: process.cwd() }, host: { type: 'string', default: '127.0.0.1' }, port: { type: 'string', default: '8000' }, config: { type: 'string' }, mock: { type: 'boolean', default: false }, help: { type: 'boolean', default: false } } })
 const [major, minor, patch] = process.versions.node.split('.').map(Number)
 if (major < 24 || major === 25 || (major === 24 && (minor < 22 || minor === 22 && patch < 3)) || (major === 26 && (minor < 13 || minor === 13 && patch < 1))) throw new Error('Node 24.22.3+ or 26.13.1+ required')
-if (values.help) { console.log('RedX Node: --root DIR --host 127.0.0.1 --port 8000 --config SOURCE --copy-config SOURCE --mock [--compat]'); process.exit(0) }
+if (values.help) { console.log('RedX Node: --root DIR --host 127.0.0.1 --port 8000 --config SOURCE --mock'); process.exit(0) }
 {
   const root = path.resolve(values.root), managed = path.resolve(process.env.REDX_DATA_ROOT || path.join(root, '.redx'))
   const config = new Configuration(root, path.join(managed, 'redx.yaml'))
   const runtimeRoot = path.resolve(fileURLToPath(new URL('../', import.meta.url)))
   const sourceRoot = path.resolve(process.env.REDX_SOURCE_ROOT || runtimeRoot), codeRoot = path.resolve(process.env.REDX_DSH_ROOT || runtimeRoot)
   await import(pathToFileURL(path.join(codeRoot, 'scripts/build-native.mjs')).href)
-  const source = values['copy-config'] ?? values.config ?? path.join(root, 'redx.yaml')
+  const source = values.config ?? path.join(root, 'redx.yaml')
   await mkdir(managed, { recursive: true }); config.initialize(path.resolve(root, source))
   try { await access(path.join(managed, 'capabilities-imported.json')) }
   catch { console.error('==> first run: using project skills/ and importing MCP configuration') }

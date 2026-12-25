@@ -40,7 +40,7 @@ const model = createServer(async (req, res) => {
         name = 'bash'; args = { command: `curl -sS -i '${target}/private' > baseline.http; curl -sS -i '${target}/private?debug=1' > proof.http; cat baseline.http proof.http`, description: 'Verify authorized loopback-only fixture baseline and proof' }
       } else if (facts.length < 2) {
         const proof = facts.length === 1
-        name = 'submit_fact'; args = { title: proof ? 'Debug bypass verified' : 'Baseline requires login', description: proof ? 'Loopback fixture debug request returned HTTP 200 and dummy marker without login' : 'Loopback fixture baseline returned HTTP 401', doc: proof ? 'Executed curl -sS -i '+target+'/private?debug=1; full response in proof.http. Fixture only.' : 'Executed curl -sS -i '+target+'/private; full response in baseline.http. Fixture only.', evidence: [{ path: proof ? 'proof.http' : 'baseline.http', description: proof ? 'Real loopback fixture proof response' : 'Real loopback fixture baseline response' }] }
+        name = 'submit_fact'; args = { title: proof ? 'Debug bypass verified' : 'Baseline requires login', description: proof ? 'Loopback fixture debug request returned HTTP 200 and dummy marker without login' : 'Loopback fixture baseline returned HTTP 401', evidence: [{ path: proof ? 'proof.http' : 'baseline.http', description: proof ? 'Real loopback fixture proof response' : 'Real loopback fixture baseline response' }] }
       } else if (!graph.findings.length) {
         name = 'submit_finding'; args = { title: 'Local fixture debug authentication bypass', type: 'CWE-287', severity: 'low', description: 'Verified only in the intentionally vulnerable local fixture: debug query exposes a dummy marker without login', assetIds: [target+'/private'], factIds: facts.map(f => f.id) }
       } else { name = 'finish_step'; args = { summary: 'Verified fixture; report can be requested in the retained Worker Session' } }
@@ -62,7 +62,7 @@ const model = createServer(async (req, res) => {
         const baseline = read.map(o => o.value.content).find(s => s.startsWith('HTTP/1.1 401')), proof = read.map(o => o.value.content).find(s => s.startsWith('HTTP/1.1 200'))
         assert.ok(baseline && proof); assert.match(proof, /FIXTURE_ONLY_NOT_A_SECRET/)
         assert.ok(Array.isArray(trace.events),JSON.stringify(trace));assert.ok(trace.events.some(e => e.kind === 'tool.completed' && e.title === 'bash'))
-        const report = `## 摘要\n本地故意脆弱测试夹具的 debug 参数绕过认证，仅用于回归。\n\n## 内容\n1. 执行 curl -sS -i '${target}/private'，实际返回 401。证据 ${artifacts[1].artifactId}。\n2. 执行 curl -sS -i '${target}/private?debug=1'，实际返回 200 和虚拟标记。证据 ${artifacts[3].artifactId}。\n原始基线响应：\n${baseline}\n原始利用响应：\n${proof}\nProducer Run: ${listed.runs.find(r => r.intent_id === detail.stepId).id}。\n`
+        const report = `## 摘要\n本地故意脆弱测试夹具的 debug 参数绕过认证，仅用于回归。\n\n## 内容\n1. 执行 curl -sS -i '${target}/private'，实际返回 401。证据 ${artifacts[0].artifactId}。\n2. 执行 curl -sS -i '${target}/private?debug=1'，实际返回 200 和虚拟标记。证据 ${artifacts[1].artifactId}。\n原始基线响应：\n${baseline}\n原始利用响应：\n${proof}\nProducer Run: ${listed.runs.find(r => r.intent_id === detail.stepId).id}。\n`
         name = 'update_finding_report'; args = { finding_id: findingId, expectedVersion: detail.version, report }
       }
       reportCalls.push(name)

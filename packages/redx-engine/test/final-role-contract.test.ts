@@ -2,8 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {Store} from '../src/store.ts'
 import {LegionStore} from '../src/legion-store.ts'
-import {graphTools,launchContext,taskPlanningContext} from '../src/runner.ts'
-import {executorRole,plannerRole} from '../../redx-dsh/src/roles.ts'
+import {graphTools,launchContext} from '../src/runner.ts'
+import {executorRole} from '../../redx-dsh/src/roles.ts'
 import type {EngineConfig,Step,Run} from '../src/types.ts'
 const worker={name:'fixture',backend:'mock' as const,provider:'mock',model:'mock',enabled:true,maxRunning:4,priority:0}
 const config={workspaceRoot:'/tmp/redx-final-contract',maxSteps:2} as EngineConfig
@@ -14,7 +14,7 @@ for(const mode of ['standard','benchmark'] as const)test(mode+' Executor receive
  if(mode==='benchmark')store.addPlanner(p.id,g.id,{description:'plan',sourceIds:[g.originId]})
  const prun=s.claim(p.id,'plan',worker)
  const step=s.addStep(p.id,{role:executorRole(mode),taskKey:mode==='benchmark'?'T':g.id,description:'execute',sourceIds:[g.originId]}),run=store.claim(p.id,'execute',worker,step.id),payload=launchContext(s,run.id)
- assert.equal(payload.taskPlanner?.receiver,prun.id);assert.equal(payload.taskPlanner?.role,plannerRole(mode))
+ assert.equal(new LegionStore(store,p.id).message(p.id,run.id,'taskPlanner','MESSAGE','coordinate').receiver,prun.id)
  for(const key of ['acknowledgementBoundary','planningCapacity','planningTodos'])assert(!(key in payload),key)
  const tools=graphTools({store:s,run,worker,config,signal:new AbortController().signal},()=>{})
  for(const name of ['legion_roster','legion_experience_capture','legion_experience_search','TodoWrite','legion_step'])assert(!tools.some(t=>t.name===name),name)
@@ -23,8 +23,7 @@ for(const mode of ['standard','benchmark'] as const)test(mode+' Executor receive
  for(const key of ['acknowledgementBoundary','planningCapacity','planningTodos'])assert(!(key in result),name+':'+key)
  if(name==='read_graph_delta')assert('cursor' in result)
  }
- {const names=graphTools({store:s,run:prun,worker,config,signal:new AbortController().signal},()=>{});assert((await names.find(t=>t.name==='read_graph')!.execute('planner',{})).details);assert('acknowledgementBoundary' in ((await names.find(t=>t.name==='read_graph')!.execute('planner',{})).details as object))}
- assert(taskPlanningContext(store,step).taskPlanner)
+ {const names=graphTools({store:s,run:prun,worker,config,signal:new AbortController().signal},()=>{});assert((await names.find(t=>t.name==='read_graph')!.execute('planner',{})).details);assert('planningCapacity' in ((await names.find(t=>t.name==='read_graph')!.execute('planner',{})).details as object))}
  }finally{store.close()}
 })
 
@@ -61,6 +60,6 @@ test('unknown-flag Soldier upgrades to General on the same Graph without recreat
  assert.equal(general.role,'general');assert.equal(general.graphId,g.id);assert.deepEqual(s.graph(p.id).facts,before.facts);assert.deepEqual(s.graph(p.id).steps,before.steps);assert.deepEqual(l.planningTodos(p.id).list(g.id),todos)
  const tools=graphTools({store:s,run,worker,config,signal:new AbortController().signal},()=>{})
  for(const name of ['TodoWrite','legion_accept','legion_roster','legion_experience_search'])assert(!tools.some(t=>t.name===name),name)
- assert.throws(()=>s.addStep(p.id,{role:'general',taskKey:'T',description:'never execute',sourceIds:[g.originId],specialist:{name:'wrong',responsibilities:'execute',scope:'local',capabilities:[]}}),/Invalid benchmark role/)
+ assert.throws(()=>s.addStep(p.id,{role:'general',taskKey:'T',description:'never execute',sourceIds:[g.originId]}),/Invalid benchmark role/)
  }finally{store.close()}
 })

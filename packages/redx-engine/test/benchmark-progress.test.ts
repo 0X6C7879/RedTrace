@@ -63,7 +63,7 @@ else:
   const round = f.scoped.claim(f.p.id, 'plan', worker); t.mock.timers.reset()
   let finished = false
   const accept = f.tools(round.id, () => { finished = true }).find(tool => tool.name === 'legion_update_goal')!
-  const args = { id: f.graph.goalId, status: 'achieved', expectedVersion: 1, evidenceIds: [proof.id] }
+  const args = { id: f.graph.goalId, status: 'achieved', evidenceIds: [proof.id] }
   await assert.rejects(accept.execute('early', args), /1\/2 flags/)
   assert.equal(finished, false); assert.equal(f.scoped.node<Goal>(f.p.id, f.graph.goalId, 'goal').status, 'open')
   assert.equal(f.store.run(exec.id).status, 'running')
@@ -199,24 +199,41 @@ test('idle questions are offered untouched first, then easier, closer to solved 
 test('General cannot queue the same work twice without new evidence; one repeat does not drop the batch', async t => {
   const f = fixture(t); f.store.addPlanner(f.p.id, f.graph.id, { description: 'plan', sourceIds: [f.graph.originId] })
   const plan = f.scoped.claim(f.p.id, 'plan', worker), queue = f.tools(plan.id).find(tool => tool.name === 'legion_step')!
-  const origin = [f.graph.originId], send = async (args: object) => (await queue.execute('x', args)).details as any
-  const first = await send({ description: 'Check the login form', sourceIds: origin, coverage: 'login | weak credentials' })
-  await assert.rejects(send({ description: ' check  the LOGIN form ', sourceIds: ['origin'] }), new RegExp(first.id + ' \\(pending\\) already covers'))
-  await assert.rejects(send({ description: 'Try default accounts', sourceIds: origin, coverage: 'Login |  weak credentials' }), /already covers/)
-  const batch = await send({ steps: [{ description: 'Check the login form', sourceIds: origin }, { description: 'Map the API', sourceIds: origin }, { description: 'Map the API', sourceIds: origin }] })
+  const origin = [f.graph.originId], goalId = f.graph.goalId, send = async (...steps: object[]) => (await queue.execute('x', { steps: steps.map(step => ({ goalId, ...step })) })).details as any
+  await assert.rejects(queue.execute('x', { steps: [{ description: 'no path', sourceIds: origin }] }), /goalId/)
+  const [first] = (await send({ description: 'Check the login form', sourceIds: origin, coverage: 'login | weak credentials' })).steps
+  const repeated = async (step: object, status: string) => assert.deepEqual(await send(step), { steps: [], duplicates: [{ index: 0, duplicateOf: first.id, status }] })
+  await repeated({ description: ' check  the LOGIN form ', sourceIds: ['origin'] }, 'pending')
+  await repeated({ description: 'Try default accounts', sourceIds: origin, coverage: 'Login |  weak credentials' }, 'pending')
+  const batch = await send({ description: 'Check the login form', sourceIds: origin }, { description: 'Map the API', sourceIds: origin }, { description: 'Map the API', sourceIds: origin })
   assert.deepEqual(batch.steps.map((step: Step) => step.description), ['Map the API'])
   assert.deepEqual(batch.duplicates, [{ index: 0, duplicateOf: first.id, status: 'pending' }, { index: 2, duplicateOf: batch.steps[0].id, status: 'pending' }])
   const count = () => f.scoped.nodeCount(f.p.id, 'step'), before = count()
-  await assert.rejects(send({ steps: [{ description: 'valid', sourceIds: origin }, { description: 'broken', sourceIds: ['missing'] }] }))
+  await assert.rejects(send({ description: 'valid', sourceIds: origin }, { description: 'broken', sourceIds: ['missing'] }))
   assert.equal(count(), before, 'a failed batch leaves nothing half queued')
 
   const run = f.store.claim(f.p.id, 'execute', worker, first.id), result = f.fact(run.id); f.store.finishRun(run.id, 'succeeded')
   const again = { description: 'Check the login form', sourceIds: origin, coverage: 'login | weak credentials' }
-  await assert.rejects(send(again), /\(done\) already covers/)
-  assert.ok((await send({ ...again, sourceIds: [result.id] })).id, 'new evidence reopens the same direction')
+  await repeated(again, 'done')
+  assert.ok((await send({ ...again, sourceIds: [result.id] })).steps[0], 'new evidence reopens the same direction')
   const other = f.finishStep()
   f.scoped.supersedeFact(f.p.id, other.fact.id, { reason: 'refuted' })
-  assert.ok((await send({ description: other.step.description, sourceIds: origin })).id, 'work whose result was superseded may be redone')
+  assert.ok((await send({ description: other.step.description, sourceIds: origin })).steps[0], 'work whose result was superseded may be redone')
   f.scoped.updateStep(f.p.id, batch.steps[0].id, { status: 'cancelled' })
-  assert.ok((await send({ description: 'Map the API', sourceIds: origin })).id, 'cancelled work may be redone')
+  assert.ok((await send({ description: 'Map the API', sourceIds: origin })).steps[0], 'cancelled work may be redone')
+})
+
+test('legion_update_step needs only id and op; Run bookkeeping between read and edit is no conflict', async t => {
+  const f = fixture(t); f.store.addPlanner(f.p.id, f.graph.id, { description: 'plan', sourceIds: [f.graph.originId] })
+  const plan = f.scoped.claim(f.p.id, 'plan', worker), update = f.tools(plan.id).find(tool => tool.name === 'legion_update_step')!
+  const edit = async (args: object) => (await update.execute('x', args)).details as Step
+  const step = f.scoped.addStep(f.p.id, { description: 'probe', sourceIds: [f.graph.originId], goalId: f.graph.goalId, role: 'soldier', taskKey: f.graph.taskKey! })
+  const run = f.store.claim(f.p.id, 'execute', worker, step.id); f.fact(run.id)
+  assert.equal((await edit({ id: step.id, op: 'amend', description: 'probe /admin' })).description, 'probe /admin')
+  await assert.rejects(edit({ id: step.id, op: 'amend' }), /needs description or sourceIds/)
+  f.store.finishRun(run.id, 'failed', 'boom')
+  assert.equal((await edit({ id: step.id, op: 'retry' })).status, 'pending')
+  const replacement = await edit({ id: step.id, op: 'replace', description: 'probe /api' })
+  assert.notEqual(replacement.id, step.id); assert.equal(f.scoped.node<Step>(f.p.id, step.id).replacedBy, replacement.id)
+  assert.equal((await edit({ id: replacement.id, op: 'cancel' })).status, 'cancelled')
 })

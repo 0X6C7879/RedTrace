@@ -22,7 +22,8 @@ test('Reporter launch contains only the assigned Finding and its supporting Fact
       const run = scoped.claim(project.id, 'execute', { name: 'fixture', backend: 'mock' }, step.id)
       const payload = reportContext(store, run, step.sourceIds[0])
       assert.deepEqual(payload, {
-        reportTrigger: { tool: 'submit_finding', finding_id: finding.id, finding: scoped.readNode(project.id, finding.id) },
+        reportTrigger: { finding_id: finding.id, finding: { kind: 'finding', id: finding.id, title: 'Assigned Finding', description: 'Fixture only', type: 'fixture', severity: 'low', factIds: [fact.id], factCount: 1, version: scoped.node(project.id, finding.id).version,
+          facts: [{ kind: 'fact', id: fact.id, title: fact.title, description: 'Assigned evidence' }] } },
       })
     }
   } finally { store.close() }

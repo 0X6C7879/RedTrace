@@ -198,7 +198,7 @@ Root and Engine npm lockfiles own their explicit npm install/ci paths. The root 
 
 ## Mission isolation mutation (Batch61)
 
-The workspace uses `PATCH /v2/projects/:project/steps/:node` with native `executionProfile`, `expectedVersion` and revision `mode`. Unclaimed Steps amend in place; previously claimed ordinary Steps use Store's existing replacement lifecycle and the UI selects the returned Step ID. A paused Run with pending tools remains `unknown`, its replacement remains `blocked`, and existing resolution releases it. Claimed bootstrap Steps cannot be replaced; unclaimed bootstrap settings remain editable. The legacy execution-profile route has no remaining caller and is deleted. The separate conclude route retains its atomic claim/Fact/finish contract; it is not a generic Step edit.
+The workspace uses `PATCH /v2/projects/:project/steps/:node` with native `expectedVersion` and revision `mode`. Unclaimed Steps amend in place; previously claimed ordinary Steps use Store's existing replacement lifecycle and the UI selects the returned Step ID. A paused Run with pending tools remains `unknown`, its replacement remains `blocked`, and existing resolution releases it. Claimed bootstrap Steps cannot be replaced; unclaimed bootstrap settings remain editable. The separate conclude route retains its atomic claim/Fact/finish contract; it is not a generic Step edit.
 
 ## Project metadata responses (Batch62)
 
@@ -212,7 +212,7 @@ Conversation polling returns audit/events, cursors, usage, planning state and sc
 
 ## Manual Step creation (Batch65)
 
-Manual HTTP creation uses `POST /v2/projects/:project/steps` and native `sourceIds`/`executionProfile`; Store owns Step creation and Scheduler owns execution claims. The unused legacy `POST /projects/:project/intents` route and its implicit claim/bootstrap creation conventions are deleted. The separately consumed Intent conclude route retains its atomic claim/evidence/finish transaction and legacy representation. Legacy list/detail/export projections also retain actual consumers; deleting creation does not transfer or remove their responsibilities.
+Manual HTTP creation uses `POST /v2/projects/:project/steps` and native `sourceIds`; Store owns Step creation and Scheduler owns execution claims. The unused legacy `POST /projects/:project/intents` route and its implicit claim/bootstrap creation conventions are deleted. The separately consumed Intent conclude route retains its atomic claim/evidence/finish transaction and legacy representation. Legacy list/detail/export projections also retain actual consumers; deleting creation does not transfer or remove their responsibilities.
 
 ## Project creation (Batch66)
 

@@ -121,16 +121,6 @@ test('the first Commander board is compact and leaves FGS details on demand', as
 })
 
 
-test('Benchmark General squads inherit isolated execution and cannot weaken their parent profile', t => {
-  const {store}=fixture(t),project=store.createProject({mode:'benchmark',title:'isolation',origin:'local',goal:'verify'}).project,legion=new LegionStore(store,project.id)
-  store.createGraph(project.id,{taskKey:'isolated',title:'isolated',origin:'local',goal:'verify'})
-  const step = spawnTask(legion,project.id, { role: 'general', taskKey: 'isolated', description: 'isolated parent', sourceIds: ['origin'], executionProfile: 'isolated' })
-  const run = store.forGraph(project.id,step.graphId!).claim(project.id, 'plan', worker)
-  const mission = { role: 'soldier' as const, taskKey: 'isolated', description: 'bounded squad', sourceIds: ['origin'], parentRunId: run.id }
-  assert.equal(spawnTask(legion,project.id, mission).executionProfile, 'isolated')
-  assert.throws(() => spawnTask(legion,project.id, { ...mission, executionProfile: 'direct' }), /weaken execution isolation/)
-})
-
 test('native current context meter triggers automatic compaction and continues in place with persisted summary', {timeout:90000},async()=>{const result=await exec(process.execPath,[new URL('./legion-context.fixture.mjs',import.meta.url).pathname],{maxBuffer:2*1024*1024});assert.match(result.stdout,/NATIVE_CONTEXT_ACCEPTANCE=true/);assert.match(result.stdout,/in_place_continuation=true/);assert.match(result.stdout,/summary_persisted=true/);assert.match(result.stdout,/automatic_compaction=true/)})
 
 test('Commander native automatic compaction continues in place on the same Session without recursive STATE growth',{timeout:90000},async()=>{const r=await exec(process.execPath,[new URL('./legion-commander-context.fixture.mjs',import.meta.url).pathname],{maxBuffer:2*1024*1024});assert.match(r.stdout,/COMMANDER_NATIVE_RELAY=true/);assert.match(r.stdout,/same_session_continues=true/);assert.match(r.stdout,/successor_finishes=true/);assert.match(r.stdout,/no_recursive_state_growth=true/)})

@@ -16,9 +16,10 @@
 - id: compaction-basic
   name: '../../vendor/deepseek-harness/packages/compaction/compaction-basic/lib/index.js'
   config:
-    thresholdRatio: 0.80
+    # 250K on a 1M window; smaller windows get modelPolicies from compactionPolicies().
+    thresholdRatio: 0.25
     headroomTokens: 4096
-    maxTokens: 4096
+    maxTokens: 16384
 - id: compaction-tool-result-pruner
   name: '../../vendor/deepseek-harness/packages/compaction/compaction-tool-result-pruner/lib/index.js'
 - id: subprocess

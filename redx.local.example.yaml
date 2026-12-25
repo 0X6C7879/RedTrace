@@ -1,4 +1,4 @@
-role_version: 3
+role_version: 5
 # Local deployment example. Workers run in the Node process on Windows/macOS/Linux.
 #
 # Usage:
@@ -14,6 +14,7 @@ tasks:
   commander: { timeout: 300, conclude_timeout: 30, max_intents: 4 }
   general: { timeout: 1800, conclude_timeout: 300 }
   soldier: { timeout: 1800, conclude_timeout: 300 }
+  main: { timeout: 300, conclude_timeout: 30 }
   planner: { timeout: 300, conclude_timeout: 30 }
   worker: { timeout: 1800, conclude_timeout: 300 }
 
